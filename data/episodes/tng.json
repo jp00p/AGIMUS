@@ -1120,6 +1120,13 @@
             "memoryalpha": "Loud_As_A_Whisper_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.11.23",
+                    "episode": "Three is None, Six is One",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/three-is-none-six-is-one-tng-s2e5",
+                    "order": 652,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.09",
                     "episode": "Dick Valet",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f1195e526757e10b6be6ef",

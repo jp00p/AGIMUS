@@ -807,7 +807,15 @@
             "episode": "03",
             "imdb": "tt0708454",
             "memoryalpha": "The_Changeling_(episode)",
-            "podcasts": [],
+            "podcasts": [
+                {
+                    "airdate": "2026.11.20",
+                    "episode": "NO WARP I",
+                    "link": "https://shows.acast.com/greatest-trek/episodes/no-warp-i-tos-s2e3",
+                    "order": 401,
+                    "title": "Greatest Trek"
+                }
+            ],
             "season": "02",
             "stills": [
                 "https://image.tmdb.org/t/p/original/A8HtPgJXvtSAgYiVrnN8jy17sez.jpg",
