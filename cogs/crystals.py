@@ -159,7 +159,7 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     container.add_item(discord.ui.Separator())
     container.add_gallery(discord.MediaGalleryItem(url=f'attachment://{filename}', description='Bulk Replication Sequence'))
   container.add_item(discord.ui.Separator())
-  container.add_item(discord.ui.TextDisplay(f'{summary}\n### {success}'))
+  container.add_item(discord.ui.TextDisplay(f'{summary}\n> **{success}**'))
   container.add_item(discord.ui.Separator())
   container.add_item(discord.ui.TextDisplay('## REPLICATED'))
 
