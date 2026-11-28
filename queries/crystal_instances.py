@@ -1,5 +1,8 @@
 # queries.crystal_instances
-from utils.database import AgimusDB
+from utils.database import AgimusDB, AgimusTransactionDB
+
+
+MAX_REPLICATION_QUANTITY = 9
 
 
 async def db_get_harmonized_crystal(badge_instance_id: int):
@@ -35,7 +38,7 @@ async def db_get_harmonized_crystal(badge_instance_id: int):
     await db.execute(sql, (badge_instance_id,))
     return await db.fetchone()
 
-async def db_get_crystal_by_id(crystal_id: int) -> dict | None:
+async def db_get_crystal_by_id(crystal_id: int, *, cursor=None) -> dict | None:
   sql = """
     SELECT
       bc.id AS badge_crystal_id,
@@ -64,6 +67,9 @@ async def db_get_crystal_by_id(crystal_id: int) -> dict | None:
     LEFT JOIN badge_crystals bc ON bc.crystal_instance_id = ci.id
     WHERE ci.id = %s
   """
+  if cursor is not None:
+    await cursor.execute(sql, (crystal_id,))
+    return await cursor.fetchone()
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (crystal_id,))
     return await db.fetchone()
@@ -457,6 +463,43 @@ async def db_decrement_user_crystal_buffer(user_discord_id: str) -> bool:
   async with AgimusDB() as db:
     await db.execute(sql, (user_discord_id,))
     return db.rowcount > 0
+
+async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids: list[int]) -> list[dict] | None:
+  """Spend buffers and mint the entire batch atomically; None means insufficient buffers."""
+  quantity = len(crystal_type_ids)
+  if not 1 <= quantity <= MAX_REPLICATION_QUANTITY:
+    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
+
+  async with AgimusTransactionDB(dictionary=True) as db:
+    await db.begin()
+    await db.execute("""
+      UPDATE crystal_pattern_buffers
+      SET buffer_count = buffer_count - %s
+      WHERE user_discord_id = %s AND buffer_count >= %s
+    """, (quantity, user_discord_id, quantity))
+    if db.cursor.rowcount != 1:
+      await db.rollback()
+      return None
+
+    crystals = []
+    for crystal_type_id in crystal_type_ids:
+      await db.execute("""
+        INSERT INTO crystal_instances (crystal_type_id, owner_discord_id, status)
+        VALUES (%s, %s, 'available')
+      """, (crystal_type_id, user_discord_id))
+      instance_id = db.cursor.lastrowid
+      await db.execute("""
+        INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id)
+        VALUES (%s, 'replicated', %s)
+      """, (instance_id, user_discord_id))
+      crystal = await db_get_crystal_by_id(instance_id, cursor=db.cursor)
+      if crystal is None:
+        raise RuntimeError(f"Replicated crystal {instance_id} could not be loaded.")
+      crystals.append(crystal)
+
+    await db.commit()
+    return crystals
+
 
 async def db_set_user_crystal_buffer(user_discord_id: str, amount: int):
   sql = """

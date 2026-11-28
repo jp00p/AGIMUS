@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from io import BytesIO
+from pathlib import Path
 
 import discord
 from colorama import Style
@@ -22,11 +23,10 @@ from queries.badge_instances import (
   db_get_user_badge_instances,
 )
 from queries.crystal_instances import (
-  db_decrement_user_crystal_buffer,
+  MAX_REPLICATION_QUANTITY,
   db_get_attuned_crystal_type_ids,
   db_get_attuned_crystals,
   db_get_crystal_by_id,
-  db_get_crystal_rarity_weights,
   db_get_unattuned_crystals_by_rarity,
   db_get_unattuned_crystals_by_type,
   db_get_user_attuned_badge_count,
@@ -34,22 +34,153 @@ from queries.crystal_instances import (
   db_get_user_unattuned_crystal_count,
   db_get_user_unattuned_crystal_rarities,
   db_get_user_unattuned_crystals,
-  db_select_random_crystal_type_by_rarity_rank,
   db_set_harmonized_crystal,
 )
 from utils.check_channel_access import access_check
 from utils.crystal_instances import (
   attune_crystal_to_badge,
-  create_new_crystal_instance,
-  weighted_random_choice,
+  replicate_crystals,
 )
 from utils.image_utils import (
   generate_badge_preview,
   generate_crystal_manifest_images,
   generate_crystal_replicator_confirmation_frames,
+  get_bulk_replication_animation,
 )
 from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
 from utils.string_utils import strip_bullshit
+
+
+BULK_RARITY_SUCCESS_MESSAGES = {
+  'common': [
+    "Well, that's certainly a uh, pile of Crystals, {user}.",
+    "Quantity over quality! That's the spirit, {user}!",
+    "Behold! An abundance of adequacy!",
+    "Keep stackin' 'em, {user}! Maybe just some fuel for the Rematerializer."
+  ],
+  'uncommon': [
+    "Heyyy! A little extra shimmer in that batch, {user}!",
+    "Not too shabby! Some of those are downright purty!",
+    "Uncommonly shiny, not TOO bad {user}..",
+    "A little more sparkle for your buck, {user}!"
+  ],
+  'rare': [
+    "Shiny! Some rare crystalline goodness in that batch, {user}!",
+    "Sparkly! Ordered that crystal medium-rare it seems!",
+    "Well well well! Little background radiation in that pile, eh {user}?",
+    "Glittery! Not half bad, not half bad!"
+  ],
+  'legendary': [
+    "Well goddayum!! There's LEGENDARY goodness in that pile, {user}!",
+    "Fiyah!! Somebody check the replicator's temperature!",
+    "My GOODNESS!! Legendarily good haul!",
+    "Hell YEAH! We've got LEGENDARY materialization!!!"
+  ],
+  'mythic': [
+    "HOLY **FUCKING** SHIT!!!!! There's a **MYTHIC** in that pile, {user}!?!?",
+    "PELDOR JOI!!!!! **MYTHIC** MATERIALIZATION DETECTED!!!",
+    "RED ALERT!!! RED ALERT!!! {user} just pulled a **MYTHIC**!!!",
+    "WHAT IN THE NAME OF THE PROPHETS?!?! A **MYTHIC**?! IN A BULK PULL?!"
+  ],
+  'unobtainium': [
+    "∴ [CRITICAL ARRAY ANOMALY] ∷ receipt:{user} ∴",
+    "↯↯↯ [PATTERN BUFFER OVERFLOW] ↯↯↯ ",
+    "∷⧗∷ [PROBABILITY MATRIX CORRUPTED] ∷⧗∷ replication threshold breach ∷⧗∷"
+  ]
+}
+
+BULK_MULTI_RARITY_SUCCESS_MESSAGES = {
+  'legendary': [
+    "**{count} Legendaries**?!?! Who authorized this, {user}?!?",
+    "Get the Chief Engineer!!! The replicator's doin that THING again! {count} LEGENDARIES!?!"
+  ],
+  'mythic': [
+    "**{count} MYTHICS**?!?! {user}, STEP AWAY FROM THE REPLICATOR!!!",
+    "Computer, run a level-one diagnostic! {user} just materialized **{count} MYTHICS**???"
+  ],
+  'unobtainium': [
+    "↯↯↯ [FATAL PROBABILITY ERROR] ↯↯↯ **{count} UNOBTAINIUM** ∷ receipt:{user} ↯↯↯",
+    "∴ [REALITY BREACH] ∷ {count} impossible signatures detected ∷ {user} ∴"
+  ],
+  'mixed': [
+    "**{count} LEGENDARY+**?!? Wow whoa wee wah!!!",
+    "Computer, check for corrupt data sectors! {user} just pulled **{count}** Legendary+ Crystals?!?"
+  ]
+}
+
+
+def _bulk_replication_results(crystals: list[dict], user_mention: str, animation: BytesIO | None):
+  """Build the public results, grouping types without losing individual rarity counts."""
+  ordered = sorted(crystals, key=lambda c: (-c['rarity_rank'], c['crystal_name'].casefold(), c['crystal_type_id']))
+  rarity_counts = Counter(c['rarity_name'].lower() for c in ordered)
+  type_counts = Counter(c['crystal_type_id'] for c in ordered)
+  ranks = {c['rarity_name'].lower(): c for c in reversed(ordered)}
+  grouped = {c['crystal_type_id']: c for c in ordered}
+  highest = ordered[0]['rarity_name'].lower()
+  high_count = sum(rarity_counts[r] for r in ('legendary', 'mythic', 'unobtainium'))
+  count = rarity_counts[highest]
+  messages = BULK_RARITY_SUCCESS_MESSAGES[highest]
+  if highest in BULK_MULTI_RARITY_SUCCESS_MESSAGES and count > 1:
+    messages = BULK_MULTI_RARITY_SUCCESS_MESSAGES[highest]
+  elif high_count > 1 and highest != 'unobtainium':
+    messages = BULK_MULTI_RARITY_SUCCESS_MESSAGES['mixed']
+    count = high_count
+  success = random.choice(messages).format(user=user_mention, count=count)
+
+  header = (
+    '# BULK CRYSTAL REPLICATION COMPLETE\n'
+    f'{user_mention} has redeemed **{len(crystals)} Crystal Pattern Buffers** and '
+    f'materialized **{len(crystals)} new Crystals!**'
+  )
+  summary = '## REPLICATION SUMMARY\n' + '\n'.join(
+    f"{ranks[rarity]['emoji']} **{ranks[rarity]['rarity_name']}** — **{qty}**"
+    for rarity, qty in rarity_counts.items()
+  )
+  footer = '-# Use `/crystals attach` to attune Crystals to your Badges, then `/crystals activate` to harmonize them!'
+  headings = [f"### {c['emoji']} {c['crystal_name']} (*x{type_counts[tid]}*)\n" for tid, c in grouped.items()]
+  descriptions = [c['description'] or '' for c in grouped.values()]
+  # Preserve all headings and counts if future descriptions exceed the message text budget.
+  fixed_length = sum(len(text.encode('utf-16-le')) // 2 for text in [header, success, summary, '## REPLICATED', footer, *headings])
+  budget = max(0, 4000 - fixed_length - len(headings) - 2)
+  texts = []
+  for heading, description in zip(headings, descriptions):
+    if len(description.encode('utf-16-le')) // 2 > budget:
+      description = description.encode('utf-16-le')[:max(0, budget - 1) * 2].decode('utf-16-le', errors='ignore') + ('…' if budget else '')
+    budget -= len(description.encode('utf-16-le')) // 2
+    texts.append(f'{heading}\n{description}' if description else heading)
+
+  view = discord.ui.DesignerView(timeout=None, store=False)
+  container = discord.ui.Container(color=discord.Color.green().value)
+  files = []
+  container.add_item(discord.ui.TextDisplay(header))
+  if animation is not None:
+    filename = 'bulk_replication.webp'
+    files.append(discord.File(animation, filename=filename))
+    container.add_item(discord.ui.Separator())
+    container.add_gallery(discord.MediaGalleryItem(url=f'attachment://{filename}', description='Bulk Replication Sequence'))
+  container.add_item(discord.ui.Separator())
+  container.add_item(discord.ui.TextDisplay(f'{summary}\n### {success}'))
+  container.add_item(discord.ui.Separator())
+  container.add_item(discord.ui.TextDisplay('## REPLICATED'))
+
+  # The replication limit reserves one attachment for the animation.
+  for (tid, crystal), text in zip(grouped.items(), texts):
+    icon = crystal['icon']
+    if icon:
+      icon_path = Path('./images/templates/crystals/icons') / icon
+    else:
+      icon_path = None
+    if icon_path is not None and icon_path.is_file():
+      filename = f'crystal_type_{tid}.png'
+      files.append(discord.File(icon_path, filename=filename))
+      thumb = discord.ui.Thumbnail(url=f'attachment://{filename}', description=crystal['crystal_name'])
+      container.add_item(discord.ui.Section(discord.ui.TextDisplay(text), accessory=thumb))
+    else:
+      container.add_item(discord.ui.TextDisplay(text))
+  container.add_item(discord.ui.Separator())
+  container.add_item(discord.ui.TextDisplay(footer))
+  view.add_item(container)
+  return view, files
 
 
 # _________
@@ -241,7 +372,7 @@ class Crystals(commands.Cog):
   #  |    |   \  ___/|  |_> >  |_|  \  \___ / __ \|  | \  ___/
   #  |____|_  /\___  >   __/|____/__|\___  >____  /__|  \___  >
   #         \/     \/|__|                \/     \/          \/
-  @crystals_group.command(name='replicate', description='Roll up to the Crystal Replicator, consume a Pattern Buffer, get a new Crystal!')
+  @crystals_group.command(name='replicate', description=f'Redeem up to {MAX_REPLICATION_QUANTITY} Crystal Pattern Buffers for randomized Crystals!')
   @commands.check(access_check)
   async def replicate(self, ctx: discord.ApplicationContext):
     await ctx.defer(ephemeral=True)
@@ -251,44 +382,120 @@ class Crystals(commands.Cog):
 
     logger.info(f"{ctx.user.display_name} is using the {Style.BRIGHT}Crystal Pattern Buffer Replicator{Style.RESET_ALL} with {Style.BRIGHT}`/crystals replicate`{Style.RESET_ALL}!")
 
-    unattuned_crystal_count = await db_get_user_unattuned_crystal_count(user_id)
-    attuned_badges_count = await db_get_user_attuned_badge_count(user_id)
-
-    buffer_credits = await db_get_user_crystal_buffer_count(user_id)
-    if not buffer_credits:
-      embed = discord.Embed(
-        title='No Pattern Buffers!',
-        description=f"Sorry {user.mention}, you don't currently possess any Crystal Pattern Buffers to redeem!\n\nBetter get out of here before O'Brien calls security... {get_emoji('obrien_omg_jaysus')}",
-        color=discord.Color.orange()
+    def build_inventory_text(buffers, unattuned, attuned):
+      return (
+        '## Crystal Inventory\n'
+        f'**{buffers:,}** Crystal Pattern Buffer{"s" if buffers != 1 else ""} available to redeem\n'
+        f'**{unattuned:,}** Unattuned Crystal{"s" if unattuned != 1 else ""}\n'
+        f'**{attuned:,}** Badge{"s" if attuned != 1 else ""} with attuned Crystals'
       )
-      embed.add_field(name="Crystal Pattern Buffers", value=f"You possess **ZERO** *Crystal Pattern Buffers*!", inline=False)
-      embed.add_field(name="Unattuned Crystals", value=f"You possess **{unattuned_crystal_count}** *Crystal{'s' if unattuned_crystal_count > 1 else ''}* which have not yet been attached to a Badge.", inline=False)
-      embed.add_field(name=f"Attuned Badges", value=f"You possess **{attuned_badges_count}** *Badges* with Crystals attached to them.", inline=False)
-      embed.set_footer(text="You can earn more buffer credits through leveling up!")
-      embed.set_image(url="https://i.imgur.com/q6Wls8n.gif")
-      await ctx.respond(embed=embed, ephemeral=True)
-      return
 
-    replicator_embed = discord.Embed(
-      title=f"Crystallization Replication Station!",
-      description=f"You may redeem **one** Pattern Buffer in exchange for **one** randomized Crystal.\n\nAre you ready to smack this thing and see what falls out?",
-      color=discord.Color.teal()
-    )
-    replicator_embed.add_field(name="Crystal Pattern Buffers", value=f"You possess **{buffer_credits}** *Crystal Pattern Buffer{'s' if buffer_credits > 1 else ''}* to redeem!", inline=False)
-    replicator_embed.add_field(name="Unattuned Crystals", value=f"You possess **{unattuned_crystal_count}** *Crystal{'s' if unattuned_crystal_count > 1 else ''}* which have not yet been attached to a Badge.", inline=False)
-    replicator_embed.add_field(name=f"Attuned Badges", value=f"You possess **{attuned_badges_count}** *Badge{'s' if attuned_badges_count > 1 else ''}* with Crystals attached to them.", inline=False)
-    replicator_embed.set_footer(
-      text="Use `/crystals manifest` to view your currently unattuned Crystals\nUse `/crystals attach` attach them to your Badges!"
-    )
-    replicator_embed.set_image(url="https://i.imgur.com/bbdDUfo.gif")
+    def build_status_view(title, description, color, *, image=None, inventory=None, footer=None):
+      view = discord.ui.DesignerView(timeout=None, store=False)
+      container = discord.ui.Container(color=color.value)
+      container.add_item(discord.ui.TextDisplay(f'# {title}\n{description}'))
+      if image:
+        container.add_item(discord.ui.Separator())
+        container.add_gallery(discord.MediaGalleryItem(url=image, description=title))
+      if inventory:
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(inventory))
+      if footer:
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(f'-# {footer}'))
+      view.add_item(container)
+      return view
+
+    def build_no_buffers_view(unattuned, attuned, *, exhausted=False, insufficient=False):
+      if exhausted:
+        title = 'No Pattern Buffers Left!'
+        description = (
+          f"Welp {user.mention}, you've run out of Crystal Pattern Buffers to redeem... {get_emoji('beverly_frustrated')}\n\n"
+          'Better go get some more!'
+        )
+        color = discord.Color.from_rgb(0, 77, 77)
+        image = 'https://i.imgur.com/rtlG2aV.gif'
+      else:
+        title = 'No Pattern Buffers!'
+        description = (
+          f"Sorry {user.mention}, you don't currently possess any Crystal Pattern Buffers to redeem!\n\n"
+          f"Better get out of here before O'Brien calls security... {get_emoji('obrien_omg_jaysus')}"
+        )
+        color = discord.Color.orange()
+        image = 'https://i.imgur.com/q6Wls8n.gif'
+      if insufficient:
+        description = '**Your Pattern Buffer balance has changed. No Crystals were replicated.**\n\n' + description
+      return build_status_view(
+        title, description, color,
+        image=image,
+        inventory=build_inventory_text(0, unattuned, attuned),
+        footer='You can earn more buffer credits through leveling up!'
+      )
 
     #  __   ___
     #  \ \ / (_)_____ __ __
     #   \ V /| / -_) V  V /
     #    \_/ |_\___|\_/\_/
-    class ConfirmCancelView(discord.ui.View):
-      def __init__(self):
+    class ConfirmCancelView(discord.ui.DesignerView):
+      def __init__(self, available_buffers, unattuned, attuned, *, insufficient=False):
         super().__init__(timeout=120)
+        self.message = None
+        self.available_buffers = available_buffers
+        self.quantity = 1
+        self.max_quantity = min(MAX_REPLICATION_QUANTITY, available_buffers)
+        self.finished = False
+        self.lock = asyncio.Lock()
+
+        container = discord.ui.Container(color=discord.Color.teal().value)
+        description = (
+          f'You may redeem up to **{MAX_REPLICATION_QUANTITY}** Pattern Buffers in exchange for randomized Crystals.'
+        )
+        if insufficient:
+          description = (
+            '**Your Pattern Buffer balance has changed. No Crystals were replicated.**\n'
+            'Please select a new quantity.\n\n' + description
+          )
+        container.add_item(discord.ui.TextDisplay(f'# Crystallization Replication Station!\n{description}'))
+        container.add_item(discord.ui.Separator())
+        container.add_gallery(discord.MediaGalleryItem(
+          url='https://i.imgur.com/bbdDUfo.gif',
+          description='Crystal Replicator'
+        ))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(build_inventory_text(available_buffers, unattuned, attuned)))
+        container.add_item(discord.ui.Separator())
+        self.selection_details = discord.ui.TextDisplay(self._selection_text())
+        container.add_item(self.selection_details)
+
+        self.quantity_select = discord.ui.Select(
+          placeholder='Select replication quantity',
+          min_values=1,
+          max_values=1,
+          options=[
+            discord.SelectOption(label=f"{n} Crystal{'s' if n != 1 else ''}", value=str(n), default=n == 1)
+            for n in range(1, self.max_quantity + 1)
+          ]
+        )
+        self.quantity_select.callback = self.select_quantity
+        select_row = discord.ui.ActionRow()
+        select_row.add_item(self.quantity_select)
+        container.add_item(select_row)
+
+        self.cancel_button = discord.ui.Button(label='Cancel', style=discord.ButtonStyle.gray)
+        self.engage_button = discord.ui.Button(label='Engage', style=discord.ButtonStyle.blurple)
+        self.cancel_button.callback = self.cancel
+        self.engage_button.callback = self.engage
+        button_row = discord.ui.ActionRow()
+        button_row.add_item(self.cancel_button)
+        button_row.add_item(self.engage_button)
+        container.add_item(button_row)
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+          '-# Use `/crystals manifest` to view your currently unattuned Crystals.\n'
+          '-# Use `/crystals attach` to attach them to your Badges!'
+        ))
+        self.add_item(container)
+
         self.RARITY_SUCCESS_MESSAGES = {
           'common': [
             "Another day, another Crystal for {user}.",
@@ -356,75 +563,128 @@ class Crystals(commands.Cog):
           ]
         }
 
-      async def on_timeout(self):
-        for child in self.children:
-          child.disabled = True
-        if self.message:
-          try:
-            await self.message.edit(view=self)
-          except discord.errors.NotFound:
-            pass
-
-      @discord.ui.button(label='Cancel', style=discord.ButtonStyle.gray)
-      async def cancel(self, button, interaction):
-        embed = discord.Embed(
-          title='Replication Canceled',
-          description='No Pattern Buffers expended.',
-          color=discord.Color.orange()
+      def _selection_text(self):
+        remaining = self.available_buffers - self.quantity
+        return (
+          '## Replication Controls\n'
+          f'**{self.quantity}** Pattern Buffer{"s" if self.quantity != 1 else ""} to redeem → '
+          f'**{self.quantity}** Crystal{"s" if self.quantity != 1 else ""}\n'
+          f'-# Pattern Buffers remaining after replication: **{remaining:,}**'
         )
-        await interaction.response.edit_message(embed=embed, attachments=[], view=None)
 
-      @discord.ui.button(label='Engage', style=discord.ButtonStyle.blurple)
-      async def engage(self, button, interaction):
-        # Roll rarity and mint crystal
-        ranks = await db_get_crystal_rarity_weights()
-        rolled_rank = weighted_random_choice({r['rarity_rank']: float(r['drop_chance']) for r in ranks})
-        crystal_type = await db_select_random_crystal_type_by_rarity_rank(rolled_rank)
-        crystal = await create_new_crystal_instance(user_id, crystal_type['id'])
-        await db_decrement_user_crystal_buffer(user_id)
+      async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == user_id
 
-        logger.info(f"{ctx.user.display_name} received the {Style.BRIGHT}{crystal['crystal_name']}{Style.RESET_ALL} Crystal from the {Style.BRIGHT}Crystal Replicator{Style.RESET_ALL}!")
+      async def on_timeout(self):
+        async with self.lock:
+          if self.finished:
+            return
+          self.finished = True
+          self.disable_all_items()
+          if self.message:
+            try:
+              await self.message.edit(view=self)
+            except discord.errors.NotFound:
+              pass
+
+      async def select_quantity(self, interaction: discord.Interaction):
+        quantity = int(interaction.data['values'][0])
+        async with self.lock:
+          if self.finished:
+            await interaction.response.defer()
+            return
+          if not 1 <= quantity <= self.max_quantity:
+            await interaction.response.send_message('Invalid replication quantity.', ephemeral=True)
+            return
+          self.quantity = quantity
+          for option in self.quantity_select.options:
+            option.default = int(option.value) == quantity
+          self.engage_button.label = 'Engage' if quantity == 1 else f'Engage ({quantity})'
+          self.selection_details.content = self._selection_text()
+          await interaction.response.edit_message(view=self)
+
+      async def cancel(self, interaction: discord.Interaction):
+        async with self.lock:
+          if self.finished:
+            await interaction.response.defer()
+            return
+          self.finished = True
+          self.stop()
+          canceled_view = build_status_view(
+            'Replication Canceled', 'No Pattern Buffers expended.', discord.Color.orange()
+          )
+          await interaction.response.edit_message(view=canceled_view)
+
+      async def engage(self, interaction: discord.Interaction):
+        async with self.lock:
+          if self.finished:
+            await interaction.response.defer()
+            return
+          self.finished = True
+          quantity = self.quantity
+          self.stop()
 
         # Show in-progress animation on the ephemeral message and clear controls
-        confirmation_embed = discord.Embed(
-          title='Crystal Replication In Progress!',
-          description=f"{random.choice(cog.REPLICATION_ENGAGE_VERBIAGES)}, results incoming momentarily!",
-          color=discord.Color.teal()
-        )
         lcars_slider_gifs = [
           "https://i.imgur.com/jQBRK9N.gif",
           "https://i.imgur.com/sVaOYLs.gif",
           "https://i.imgur.com/IaC8ovb.gif"
         ]
-        confirmation_embed.set_image(url=random.choice(lcars_slider_gifs))
-        await interaction.response.edit_message(embed=confirmation_embed, attachments=[], view=None)
-
-        # Build and post the public completion message in #gelrak-v
-        discord_file, replicator_confirmation_filename = await generate_crystal_replicator_confirmation_frames(crystal)
-        success_message = random.choice(self.RARITY_SUCCESS_MESSAGES[crystal['rarity_name'].lower()]).format(user=user.mention)
-
-        channel_embed = discord.Embed(
-          title='CRYSTAL MATERIALIZATION COMPLETE',
-          description=(
-            "A fresh Crystal Pattern Buffer shunts into the replicator, the familiar hum fills the air, and the result is...\n\n"
-            f"> **{crystal['crystal_name']}**!\n\n{success_message}"
-          ),
-          color=discord.Color.teal()
+        confirmation_view = build_status_view(
+          'Crystal Replication In Progress!',
+          f"{random.choice(cog.REPLICATION_ENGAGE_VERBIAGES)}, results incoming momentarily!",
+          discord.Color.teal(),
+          image=random.choice(lcars_slider_gifs)
         )
-        channel_embed.add_field(name='Rank', value=f"> {crystal['emoji']}  {crystal['rarity_name']}", inline=False)
-        channel_embed.add_field(name='Description', value=f"> {crystal['description']}", inline=False)
-        channel_embed.set_image(url=f"attachment://{replicator_confirmation_filename}")
-        channel_embed.set_footer(text="Use `/crystals attach` to attune it to one of your Badges, then `/crystals activate` to harmonize it!")
+        await interaction.response.edit_message(view=confirmation_view)
+
+        crystals = await replicate_crystals(user_id, quantity)
+        if crystals is None:
+          await self.refresh_panel(interaction, insufficient=True)
+          return
+
+        for crystal in crystals:
+          logger.info(f"{ctx.user.display_name} received the {Style.BRIGHT}{crystal['crystal_name']}{Style.RESET_ALL} Crystal from the {Style.BRIGHT}Crystal Replicator{Style.RESET_ALL}!")
 
         gelrak_v = await cog.bot.fetch_channel(get_channel_id('gelrak-v'))
-        await gelrak_v.send(embed=channel_embed, files=[discord_file])
+        if quantity == 1:
+          crystal = crystals[0]
+          # Build and post the public completion message in #gelrak-v
+          discord_file = None
+          try:
+            discord_file, replicator_confirmation_filename = await generate_crystal_replicator_confirmation_frames(crystal)
+          except Exception:
+            logger.exception("Crystal Replicator animation generation failed")
+          success_message = random.choice(self.RARITY_SUCCESS_MESSAGES[crystal['rarity_name'].lower()]).format(user=user.mention)
 
-        # Remove the ephemeral "in progress" message to keep the flow clean
-        try:
-          await interaction.delete_original_response()
-        except discord.errors.NotFound:
-          pass
+          channel_embed = discord.Embed(
+            title='CRYSTAL MATERIALIZATION COMPLETE',
+            description=(
+              "A fresh Crystal Pattern Buffer shunts into the replicator, the familiar hum fills the air, and the result is...\n\n"
+              f"> **{crystal['crystal_name']}**!\n\n{success_message}"
+            ),
+            color=discord.Color.teal()
+          )
+          channel_embed.add_field(name='Rank', value=f"> {crystal['emoji']}  {crystal['rarity_name']}", inline=False)
+          channel_embed.add_field(name='Description', value=f"> {crystal['description']}", inline=False)
+          if discord_file is not None:
+            channel_embed.set_image(url=f"attachment://{replicator_confirmation_filename}")
+          channel_embed.set_footer(text="Use `/crystals attach` to attune it to one of your Badges, then `/crystals activate` to harmonize it!")
 
+          await gelrak_v.send(embed=channel_embed, files=[discord_file] if discord_file is not None else [])
+
+        else:
+          animation = None
+          try:
+            animation = await get_bulk_replication_animation(crystals)
+          except Exception:
+            logger.exception("Bulk Crystal Replicator animation generation failed")
+          public_view, files = _bulk_replication_results(crystals, user.mention, animation)
+          await gelrak_v.send(view=public_view, files=files)
+
+        await self.refresh_panel(interaction)
+
+      async def refresh_panel(self, interaction, *, insufficient=False):
         # Recompute counts and either re-open Replicator or show No Buffers
         remaining_buffers = await db_get_user_crystal_buffer_count(user_id)
         unattuned_crystal_count = await db_get_user_unattuned_crystal_count(user_id)
@@ -432,67 +692,34 @@ class Crystals(commands.Cog):
 
         if remaining_buffers:
           # Fresh Replicator panel so the user can immediately roll again
-          replicator_embed = discord.Embed(
-            title='Crystallization Replication Station!',
-            description='You may redeem **one** Pattern Buffer in exchange for **one** randomized Crystal.\n\nAre you ready to smack this thing and see what falls out?',
-            color=discord.Color.teal()
+          new_view = ConfirmCancelView(
+            remaining_buffers, unattuned_crystal_count, attuned_badges_count,
+            insufficient=insufficient
           )
-          replicator_embed.add_field(
-            name='Crystal Pattern Buffers',
-            value=f"You possess **{remaining_buffers}** *Crystal Pattern Buffer{'s' if remaining_buffers > 1 else ''}* to redeem!",
-            inline=False
-          )
-          replicator_embed.add_field(
-            name='Unattuned Crystals',
-            value=f"You possess **{unattuned_crystal_count}** *Crystal{'s' if unattuned_crystal_count > 1 else ''}* which have not yet been attached to a Badge.",
-            inline=False
-          )
-          replicator_embed.add_field(
-            name='Attuned Badges',
-            value=f"You possess **{attuned_badges_count}** *Badge{'s' if attuned_badges_count > 1 else ''}* with Crystals attached to them.",
-            inline=False
-          )
-          replicator_embed.set_footer(
-            text="Use `/crystals manifest` to view your currently unattuned Crystals\nUse `/crystals attach` attach them to your Badges!"
-          )
-          replicator_embed.set_image(url='https://i.imgur.com/bbdDUfo.gif')
-
-          new_view = ConfirmCancelView()
-          followup_msg = await interaction.followup.send(embed=replicator_embed, view=new_view, ephemeral=True)
-          new_view.message = followup_msg
+          new_view.message = await interaction.edit_original_response(view=new_view)
         else:
           # No buffers left - show a final "No Pattern Buffers Left!" panel
-          no_buffer_embed = discord.Embed(
-            title='No Pattern Buffers Left!',
-            description=(
-              f"Welp {user.mention}, you've run out of Crystal Pattern Buffers to redeem... {get_emoji('beverly_frustrated')}\n\n"
-              "Better go get some more!"
-            ),
-            color=discord.Color.from_rgb(0, 77, 77)
+          no_buffer_view = build_no_buffers_view(
+            unattuned_crystal_count, attuned_badges_count,
+            exhausted=True, insufficient=insufficient
           )
-          no_buffer_embed.add_field(name='\nCrystal Pattern Buffers', value='You now possess **ZERO** *Crystal Pattern Buffers*!', inline=False)
-          no_buffer_embed.add_field(
-            name='Unattuned Crystals',
-            value=f"You possess **{unattuned_crystal_count}** *Crystal{'s' if unattuned_crystal_count > 1 else ''}* which have not yet been attached to a Badge.",
-            inline=False
-          )
-          no_buffer_embed.add_field(
-            name='Attuned Badges',
-            value=f"You possess **{attuned_badges_count}** *Badges* with Crystals attached to them.",
-            inline=False
-          )
-          no_buffer_embed.set_footer(text='You can earn more buffer credits through leveling up!')
-          no_buffer_embed.set_image(url='https://i.imgur.com/rtlG2aV.gif')
-
-          await interaction.followup.send(embed=no_buffer_embed, ephemeral=True)
+          await interaction.edit_original_response(view=no_buffer_view)
 
     #   ___                          _
     #  | _ \___ ____ __  ___ _ _  __| |
     #  |   / -_|_-< '_ \/ _ \ ' \/ _` |
     #  |_|_\___/__/ .__/\___/_||_\__,_|
     #             |_|
-    view = ConfirmCancelView()
-    await ctx.respond(embed=replicator_embed, view=view, ephemeral=True)
+    unattuned_crystal_count = await db_get_user_unattuned_crystal_count(user_id)
+    attuned_badges_count = await db_get_user_attuned_badge_count(user_id)
+    buffer_credits = await db_get_user_crystal_buffer_count(user_id)
+    if not buffer_credits:
+      view = build_no_buffers_view(unattuned_crystal_count, attuned_badges_count)
+      await ctx.respond(view=view, ephemeral=True)
+      return
+
+    view = ConfirmCancelView(buffer_credits, unattuned_crystal_count, attuned_badges_count)
+    await ctx.respond(view=view, ephemeral=True)
     view.message = await ctx.interaction.original_response()
 
 
