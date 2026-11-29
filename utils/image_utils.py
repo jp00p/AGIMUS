@@ -1929,6 +1929,32 @@ async def get_rematerialization_animation(
   anim_buf.seek(0)
   return anim_buf
 
+async def get_bulk_replication_animation(crystals: list[dict]) -> io.BytesIO:
+  """Materialize a pile on the Rematerializer pad without a dematerialization phase."""
+  if not 2 <= len(crystals) <= 10:
+    raise ValueError("Bulk replication requires between 2 and 10 crystals.")
+
+  bg_path = './images/templates/rematerialize/rematerializer.png'
+  canvas_size = _get_rematerializer_canvas_size(bg_path)
+  for crystal in crystals:
+    icon_path = f"./images/templates/crystals/icons/{crystal['icon']}"
+    if not os.path.isfile(icon_path):
+      raise FileNotFoundError(icon_path)
+
+  loop = asyncio.get_running_loop()
+  pile_buf = await loop.run_in_executor(
+    THREAD_POOL,
+    lambda: build_rematerialization_pile(items=crystals, canvas_size=canvas_size)
+  )
+  return await build_rematerialization_animation(
+    pile_bytes=pile_buf.getvalue(),
+    materialize_pile=True,
+    result_cy_offset=0,
+    fx_mat_w=440,
+    fx_mat_h=320
+  )
+
+
 def _frames_are_opaque(frames: list[Image.Image]) -> bool:
   for im in frames:
     if im.mode != 'RGBA':
@@ -2358,7 +2384,8 @@ def build_rematerialization_pile(
 async def build_rematerialization_animation(
   *,
   pile_bytes: io.BytesIO | bytes,
-  result_crystal_path: str,
+  result_crystal_path: str | None = None,
+  materialize_pile: bool = False,
   hold_start_frames: int = 10,
   hold_mid_frames: int = 8,
   hold_end_frames: int = 24,
@@ -2492,25 +2519,30 @@ async def build_rematerialization_animation(
     if pile_full.size != (w, h):
       pile_full = pile_full.resize((w, h), resample=Image.Resampling.LANCZOS)
 
-    pile_trim = _pil_trim_alpha(pile_full)
+    if materialize_pile:
+      result_frame = pile_full
+    else:
+      if result_crystal_path is None:
+        raise ValueError('A result crystal is required for rematerialization.')
+      pile_trim = _pil_trim_alpha(pile_full)
 
-    result_icon = _load_rgba(result_crystal_path)
-    result_icon = _pil_trim_alpha(result_icon)
+      result_icon = _load_rgba(result_crystal_path)
+      result_icon = _pil_trim_alpha(result_icon)
 
-    eff_icon_px = int(icon_px)
-    if pile_trim.size[0] > 0 and pile_trim.size[1] > 0:
-      pile_ref = max(pile_trim.size)
-      eff_icon_px = int(round(max(eff_icon_px, min(140, pile_ref * 0.28))))
+      eff_icon_px = int(icon_px)
+      if pile_trim.size[0] > 0 and pile_trim.size[1] > 0:
+        pile_ref = max(pile_trim.size)
+        eff_icon_px = int(round(max(eff_icon_px, min(140, pile_ref * 0.28))))
 
-    rm = max(result_icon.size)
-    if rm > 0:
-      s = eff_icon_px / float(rm)
-      result_icon = _pil_scale_xy(result_icon, s, s)
+      rm = max(result_icon.size)
+      if rm > 0:
+        s = eff_icon_px / float(rm)
+        result_icon = _pil_scale_xy(result_icon, s, s)
 
-    result_icon = _pil_rotate_rgba(result_icon, float(pile_tilt))
+      result_icon = _pil_rotate_rgba(result_icon, float(pile_tilt))
 
-    result_frame = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-    _pil_composite_center(result_frame, result_icon, result_cx, result_cy)
+      result_frame = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+      _pil_composite_center(result_frame, result_icon, result_cx, result_cy)
 
     max_fx_w = max(1, win_w - (win_pad * 2))
     max_fx_h = max(1, win_h - (win_pad * 2))
@@ -2549,7 +2581,6 @@ async def build_rematerialization_animation(
 
       return out
 
-    demat_fx = _get_scaled_fx(fx_demat_w_eff, fx_demat_h_eff)
     mat_fx = _get_scaled_fx(fx_mat_w_eff, fx_mat_h_eff)
 
     n = len(effect_frames)
@@ -2614,26 +2645,31 @@ async def build_rematerialization_animation(
 
     frames: list[Image.Image] = []
 
-    start_frame = bg.copy()
-    start_frame.alpha_composite(pile_full)
-    for _ in range(max(0, hold_start_frames)):
-      frames.append(start_frame)
+    if materialize_pile:
+      for _ in range(max(0, hold_start_frames)):
+        frames.append(bg.copy())
+    else:
+      demat_fx = _get_scaled_fx(fx_demat_w_eff, fx_demat_h_eff)
+      start_frame = bg.copy()
+      start_frame.alpha_composite(pile_full)
+      for _ in range(max(0, hold_start_frames)):
+        frames.append(start_frame)
 
-    for i in range(n):
-      pile_layer = _alpha_mul(pile_full, _fade_out_alpha(i))
-      frames.append(_compose_payload_fx(
-        payload_layer=pile_layer,
-        fx_src=demat_fx[i],
-        fx_center_x=int(pile_cx),
-        fx_floor_y_px=int(fx_floor_y),
-        fx_target_w=fx_demat_w_eff,
-        fx_target_h=fx_demat_h_eff,
-        fx_ox=int(fx_demat_ox),
-        fx_oy=int(fx_demat_oy)
-      ))
+      for i in range(n):
+        pile_layer = _alpha_mul(pile_full, _fade_out_alpha(i))
+        frames.append(_compose_payload_fx(
+          payload_layer=pile_layer,
+          fx_src=demat_fx[i],
+          fx_center_x=int(pile_cx),
+          fx_floor_y_px=int(fx_floor_y),
+          fx_target_w=fx_demat_w_eff,
+          fx_target_h=fx_demat_h_eff,
+          fx_ox=int(fx_demat_ox),
+          fx_oy=int(fx_demat_oy)
+        ))
 
-    for _ in range(max(0, hold_mid_frames)):
-      frames.append(bg.copy())
+      for _ in range(max(0, hold_mid_frames)):
+        frames.append(bg.copy())
 
     for i in range(n):
       crystal_layer = _alpha_mul(result_frame, _fade_in_alpha(i))

@@ -1,7 +1,13 @@
 import random
 from datetime import datetime
 
-from queries.crystal_instances import db_get_crystal_by_id
+from queries.crystal_instances import (
+  MAX_REPLICATION_QUANTITY,
+  db_get_crystal_by_id,
+  db_get_crystal_rarity_weights,
+  db_replicate_crystal_instances,
+  db_select_random_crystal_type_by_rarity_rank,
+)
 from utils.database import AgimusDB
 
 async def create_new_crystal_instance(user_discord_id: str, crystal_type_id: int, event_type: str = 'replicated') -> dict:
@@ -151,3 +157,21 @@ def weighted_random_choice(weight_map: dict[str, float]) -> str:
   choices = list(weight_map.keys())
   weights = list(weight_map.values())
   return random.choices(choices, weights=weights, k=1)[0]
+
+
+async def replicate_crystals(user_discord_id: str, quantity: int) -> list[dict] | None:
+  """Roll each crystal independently and redeem the batch in one transaction."""
+  if not 1 <= quantity <= MAX_REPLICATION_QUANTITY:
+    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
+
+  ranks = await db_get_crystal_rarity_weights()
+  weights = {r['rarity_rank']: float(r['drop_chance']) for r in ranks}
+  crystal_type_ids = []
+  for _ in range(quantity):
+    rolled_rank = weighted_random_choice(weights)
+    crystal_type = await db_select_random_crystal_type_by_rarity_rank(rolled_rank)
+    if crystal_type is None:
+      raise RuntimeError(f"No crystal types found for rarity rank {rolled_rank}.")
+    crystal_type_ids.append(crystal_type['id'])
+
+  return await db_replicate_crystal_instances(user_discord_id, crystal_type_ids)
