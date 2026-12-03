@@ -32,12 +32,14 @@ def better(ref, previous):
   return previous is None or (ref["total"], -ref["id"]) > (previous["total"], -previous["id"])
 
 
-async def scan_channel(channel, start, end, boards, overrides_before=None):
-  users = {}
-  if isinstance(channel, discord.ForumChannel):
-    return users  # Messages are in its post threads.
+async def scan_channel(channel, start, end, boards, overrides_before=None, users=None):
+  if users is None:
+    users = {}
+  # Forums store their messages in post threads. An empty interval can reuse the checkpoint as-is.
+  if isinstance(channel, discord.ForumChannel) or start >= end:
+    return users
   temba = is_temba(channel)
-  earlier_overrides = {}
+  earlier_overrides = users.get("_earlier_overrides", {})
   after = discord.Object(id=discord.utils.time_snowflake(start) - 1)
   async for msg in channel.history(after=after, before=end, oldest_first=True, limit=None):
     if overrides_before and msg.created_at < overrides_before and msg.author.id == channel.guild.me.id:
@@ -63,7 +65,8 @@ async def scan_channel(channel, start, end, boards, overrides_before=None):
       continue
     key = "shaka" if meme else "target_lock"
     ref = {"id": msg.id, "channel": channel.id, "total": reactions}
-    if better(ref, user.get(key)):
+    previous = target_lock_source(user) if key == "target_lock" else user.get(key)
+    if better(ref, previous):
       if meme:
         ref["emoji"] = [
           {
@@ -115,7 +118,7 @@ async def progress(guild_id, year):
   return f"{info['done']:,}/{info['total']:,} channels and threads checkpointed."
 
 
-async def start_scan(guild, year, refresh=False):
+async def start_scan(guild, year, refresh=False, full_rebuild=False):
   key = (guild.id, year)
   if key in _running:
     return f"Scan already running. {await progress(*key)}"
@@ -130,7 +133,7 @@ async def start_scan(guild, year, refresh=False):
         ready.set_result(f"Scan already running. {await progress(*key)}")
         return
       try:
-        await run_locked(db, guild, year, refresh, ready)
+        await run_locked(db, guild, year, refresh, ready, full_rebuild)
       finally:
         await db.execute("SELECT RELEASE_LOCK(%s)", (lock,))
 
@@ -153,29 +156,42 @@ async def start_scan(guild, year, refresh=False):
   return await asyncio.shield(ready)
 
 
-async def run_locked(db, guild, year, refresh, ready):
+async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
   await db.execute(
     """
-    SELECT id, cutoff, published_at FROM wrapped_scans
+    SELECT id, cutoff, published_at, IF(published_at IS NULL, channel_totals, NULL) AS draft_plan FROM wrapped_scans
      WHERE guild_id = %s AND recap_year = %s ORDER BY id DESC LIMIT 1
   """,
     (guild.id, year),
   )
   row = await db.fetchone()
-  if row and row["published_at"] and not refresh:
+  if row and row["published_at"] and not (refresh or full_rebuild):
     ready.set_result(f"Wrapped {year} is ready. Use refresh:True to build a new snapshot.")
     return
   start = year_start(year)
+  baseline = None
   if row and not row["published_at"]:
     scan_id, cutoff = row["id"], row["cutoff"]
-    ready.set_result(f"Resuming the {year} scan. {await progress(guild.id, year)}")
+    baseline = json.loads(row["draft_plan"]) if row["draft_plan"] else None
+    mode = "incremental" if baseline else "full"
+    ready.set_result(f"Resuming the {year} {mode} scan. {await progress(guild.id, year)}")
   else:
     cutoff = min(int(datetime.now(timezone.utc).timestamp()), int(year_start(year + 1).timestamp()))
+    if row and not full_rebuild and row["cutoff"] <= cutoff:
+      await db.execute(
+        "SELECT 1 FROM wrapped_scan_channels WHERE scan_id = %s AND result IS NOT NULL LIMIT 1", (row["id"],)
+      )
+      if await db.fetchone():
+        baseline = {"scan_id": row["id"], "cutoff": row["cutoff"]}
+    # Only published rows expose channel totals. Drafts use this JSON field to
+    # remember the source snapshot across restarts until publication replaces it.
     await db.execute(
-      "INSERT INTO wrapped_scans (guild_id, recap_year, cutoff) VALUES (%s, %s, %s)", (guild.id, year, cutoff)
+      "INSERT INTO wrapped_scans (guild_id, recap_year, cutoff, channel_totals) VALUES (%s, %s, %s, %s)",
+      (guild.id, year, cutoff, json.dumps(baseline) if baseline else None),
     )
     scan_id = db.lastrowid
-    ready.set_result(f"Started the {year} scan. Run this command again to check progress.")
+    mode = "incremental" if baseline else "full"
+    ready.set_result(f"Started the {year} {mode} scan. Run this command again to check progress.")
   end = datetime.fromtimestamp(cutoff, timezone.utc)
   channels = await discover(guild, start, end)
   if not channels:
@@ -209,9 +225,10 @@ async def run_locked(db, guild, year, refresh, ready):
   """,
     (scan_id,),
   )
+  checkpoints = await db.fetchall()
   pending = [
     r["channel_id"]
-    for r in await db.fetchall()
+    for r in checkpoints
     if r["pending"] or (r["channel_id"] in zeks and not r["checked_overrides"])
   ]
   await db.execute(
@@ -226,8 +243,21 @@ async def run_locked(db, guild, year, refresh, ready):
     channel = channels.get(cid)
     if channel is None or not public_source(channel):
       continue
+    since, prior = start, None
+    if baseline:
+      await db.execute(
+        "SELECT result FROM wrapped_scan_channels WHERE scan_id = %s AND channel_id = %s AND parent_id = %s",
+        (baseline["scan_id"], cid, parents[cid]),
+      )
+      saved = await db.fetchone()
+      if saved and saved["result"] is not None:
+        prior = json.loads(saved["result"])
+        if cid in zeks and "_earlier_overrides" not in prior:
+          prior = None
+        else:
+          since = datetime.fromtimestamp(baseline["cutoff"], timezone.utc)
     try:
-      result = await scan_channel(channel, start, end, boards, overrides_before if cid in zeks else None)
+      result = await scan_channel(channel, since, end, boards, overrides_before if cid in zeks else None, prior)
     except (discord.Forbidden, discord.NotFound):
       # Discard partial results from channels that became inaccessible.
       parents.pop(cid, None)
@@ -239,6 +269,9 @@ async def run_locked(db, guild, year, refresh, ready):
 
   # A channel removed between attempts cannot contribute its old checkpoint.
   parents = {cid: pid for cid, pid in parents.items() if public_source(channels[cid])}
+  discarded = [(scan_id, r["channel_id"]) for r in checkpoints if r["channel_id"] not in parents]
+  if discarded:
+    await db.executemany("DELETE FROM wrapped_scan_channels WHERE scan_id = %s AND channel_id = %s", discarded)
   period = (int(start.timestamp()), cutoff)
   facts, crew = await statistics.activity(db, period, parents)
   ranks = await statistics.crystals(db, period, facts)
@@ -304,7 +337,6 @@ async def run_locked(db, guild, year, refresh, ready):
     "UPDATE wrapped_scans SET channel_totals = %s, published_at = CURRENT_TIMESTAMP WHERE id = %s",
     (json.dumps(crew), scan_id),
   )
-  await db.execute("DELETE FROM wrapped_scan_channels WHERE scan_id = %s", (scan_id,))
   await db.execute(
     "DELETE FROM wrapped_scans WHERE guild_id = %s AND recap_year = %s AND id < %s", (guild.id, year, scan_id)
   )

@@ -78,17 +78,18 @@ async def get_image(scan_id, uid, card, fingerprint):
 
 async def store_image(scan_id, uid, card, fingerprint, png):
   # A concurrent refresh/opt-out may have removed the source after rendering.
+  # Bind hex text so the driver never needs to escape arbitrary PNG bytes.
   async with AgimusDB() as db:
     await db.execute(
       """
       INSERT INTO wrapped_card_images (scan_id, user_id, card, fingerprint, png)
       SELECT r.scan_id, r.user_id, %s, incoming.stamp, incoming.image_bytes
         FROM wrapped_recaps r JOIN users u ON u.discord_id = %s
-        CROSS JOIN (SELECT %s AS stamp, %s AS image_bytes) AS incoming
+        CROSS JOIN (SELECT %s AS stamp, UNHEX(%s) AS image_bytes) AS incoming
        WHERE r.scan_id = %s AND r.user_id = %s AND u.xp_enabled
          AND (%s <> 'translator' OR (u.log_messages AND r.translator IS NOT NULL
            AND EXISTS (SELECT 1 FROM message_history h WHERE h.id = r.word_anchor AND h.user_discord_id = u.discord_id)))
       ON DUPLICATE KEY UPDATE fingerprint = incoming.stamp, png = incoming.image_bytes
     """,
-      (card, str(uid), fingerprint, png, scan_id, uid, card),
+      (card, str(uid), fingerprint, png.hex(), scan_id, uid, card),
     )

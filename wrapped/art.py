@@ -222,7 +222,7 @@ def overview(c, p, year):
   c.box(78, 230, 1080, 231)
   c.text(107, 255, "ECHELON XP EARNED", 19, MONO, AMBER)
   c.text(100, 306, f"{p['xp']:,}", 112, BOLD, width=390)
-  c.text(530, 255, "Your Year on the Ship", 25, BOLD)
+  c.text(530, 255, "Your Year Visualized!", 25, BOLD)
   first = date(year, 1, 1)
   monday = first - timedelta(days=first.weekday())
   weeks = (date(year, 12, 31) - monday).days // 7 + 1
