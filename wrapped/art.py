@@ -27,7 +27,7 @@ CUSTOM_EMOJI = regex.compile(r"<a?:(?P<name>[A-Za-z0-9_]{1,32}):(?P<id>[0-9]{13,
 GRAPHEME = regex.compile(r"\X")
 QUOTE_UNIT = regex.compile(rf"{CUSTOM_EMOJI.pattern}|\X")
 TITLES = {
-  "overview": "There’s Coffee in That Data",
+  "overview": "There's Coffee in That Data ☕",
   "months": "The Measure of a Month",
   "duty": "Duty Shift",
   "hailing": "Hailing Frequencies",
@@ -268,7 +268,7 @@ def overview(c, p, year):
   c.box(78, 230, 1080, 231)
   c.text(107, 255, "ECHELON XP EARNED", 19, MONO, AMBER)
   c.text(100, 306, f"{p['xp']:,}", 112, BOLD, width=390)
-  c.text(530, 255, "Your Year on the Ship", 25, BOLD)
+  c.text(530, 255, "Your Year Visualized!", 25, BOLD)
   first = date(year, 1, 1)
   monday = first - timedelta(days=first.weekday())
   weeks = (date(year, 12, 31) - monday).days // 7 + 1
@@ -578,7 +578,7 @@ def target_lock(c, p, name, images):
 def render(key, year, name, page, images):
   c = Card()
   subs = {
-    "overview": f"A year aboard The Hood, brewed for {name}. ☕",
+    "overview": f"A year aboard The Hood, brewed for {name}.",
     "months": "The Long-Range Scan",
     "duty": "Were you on Alpha, Beta, Gamma, or Delta Shift?",
     "hailing": "Which channels were your usual hangs?",
