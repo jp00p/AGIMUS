@@ -74,7 +74,7 @@ class Admin(commands.Cog):
 
   admin_group = discord.SlashCommandGroup('zed_ops', 'Admin-only commands for Badge and Tongo Management.')
 
-  @admin_group.command(name="scan_year", description="Build or resume the annual AGIMUS Wrapped snapshot.")
+  @admin_group.command(name="scan_year", description="Build or resume the annual yearly stats snapshot.")
   @option("year", int, description="The year to scan.", required=True, min_value=FIRST_YEAR)
   @option("refresh", bool, description="Update a published year using retained channel history.", default=False)
   @option("full_rebuild", bool, description="Rescan the entire year, including reactions on older posts.", default=False)
@@ -83,7 +83,7 @@ class Admin(commands.Cog):
     self, ctx: discord.ApplicationContext, year: int, refresh: bool = False, full_rebuild: bool = False
   ):
     await ctx.defer(ephemeral=True)
-    title = "AGIMUS Wrapped / Year Scan"
+    title = "AGIMUS Wrapped - Year Scan"
     if ctx.guild is None or ctx.guild != getattr(self.bot, "current_guild", None):
       return await ctx.followup.send(
         embed=notice_embed("Run this command aboard The Hood.", title=title), ephemeral=True
