@@ -2,9 +2,11 @@
 
 import calendar
 import math
+from collections import Counter
 from datetime import date, timedelta
 from functools import lru_cache
 from io import BytesIO
+from itertools import islice
 from pathlib import Path
 
 import regex
@@ -18,9 +20,12 @@ from wrapped.dividends import spend_details
 BG, PANEL, SHADE = "#09090C", "#251317", "#1E1418"
 INK, MUTED, RED, AMBER = "#F1EDF0", "#C2B5BD", "#DE3946", "#FFB347"
 TRACK, LINE = "#442A33", "#50313B"
-HEAT = ("#351F26", "#53232D", "#792935", "#A93242", "#C63543", RED)
+HEAT = ("#351F26", "#53232D", "#792935", "#A93242", "#CE4449", "#EF6256")
 FONTS = Path(get_data_path()) / "fonts" / "ttf"
 SANS, BOLD, SERIF, MONO = "DejaVuSans", "DejaVuSans-Bold", "DejaVuSerif-Italic", "DejaVuSansMono"
+CUSTOM_EMOJI = regex.compile(r"<a?:(?P<name>[A-Za-z0-9_]{1,32}):(?P<id>[0-9]{13,20})>")
+GRAPHEME = regex.compile(r"\X")
+QUOTE_UNIT = regex.compile(rf"{CUSTOM_EMOJI.pattern}|\X")
 TITLES = {
   "overview": "There’s Coffee in That Data",
   "months": "The Measure of a Month",
@@ -69,16 +74,23 @@ def pictogram(cluster):
   return None
 
 
-def runs(text):
-  """Keep emoji sequences together and use the server's actual channel spelling."""
+def runs(text, custom_ids=None):
+  """Keep Unicode sequences and Discord custom emoji together during layout."""
   plain = []
-  for cluster in regex.findall(r"\X", text):
-    icon = pictogram(cluster)
-    if icon or cluster in ("〔", "〕"):
+  pattern = GRAPHEME if custom_ids is None else QUOTE_UNIT
+  for unit in pattern.finditer(text):
+    cluster = unit[0]
+    if custom_ids is not None and unit["id"]:
+      emoji_id = int(unit["id"])
+      cluster = f":{unit['name']}:"
+      icon = emoji_id if emoji_id in custom_ids else None
+    else:
+      icon = "bracket" if cluster in ("〔", "〕") else pictogram(cluster)
+    if icon:
       if plain:
         yield "".join(plain), None
         plain.clear()
-      yield cluster, icon or "bracket"
+      yield cluster, icon
     else:
       plain.append(cluster)
   if plain:
@@ -90,6 +102,65 @@ def length(parts, face):
     face.getlength(text) if not icon else face.size * (0.55 if icon == "bracket" else 1)
     for text, icon in parts
   )
+
+
+def fit_line(text, size, face, width, custom_ids=None):
+  text = " ".join(str(text).split())
+  parts = list(runs(text, custom_ids))
+  f = font(face, size)
+  if width:
+    while f.size > max(13, size // 2) and length(parts, f) > width:
+      f = font(face, f.size - 1)
+    if length(parts, f) > width:
+      pattern = GRAPHEME if custom_ids is None else QUOTE_UNIT
+      units = [unit[0] for unit in pattern.finditer(text)]
+      lo, hi = 0, len(units)
+      while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if length(runs("".join(units[:mid]) + "…", custom_ids), f) <= width:
+          lo = mid
+        else:
+          hi = mid - 1
+      parts = list(runs("".join(units[:lo]) + "…", custom_ids))
+  return f, parts
+
+
+def wrap_lines(words_by_line, width, f, custom_ids):
+  for words in words_by_line:
+    line = ""
+    for word in words:
+      candidate = f"{line} {word}" if line else word
+      if line and length(runs(candidate, custom_ids), f) > width:
+        yield line
+        line = word
+      else:
+        line = candidate
+    yield line
+
+
+def paragraph_layout(paragraphs, width, height, size, face, custom_ids=None):
+  words_by_line = [paragraph.split() for paragraph in paragraphs]
+  for n in range(size, 16, -2):
+    step = round(n * 1.4)
+    limit = max(1, height // step)
+    lines = list(islice(wrap_lines(words_by_line, width, font(face, n), custom_ids), limit + 1))
+    if len(lines) * step <= height:
+      break
+  if len(lines) > limit:
+    lines[limit - 1] = lines[limit - 1].rstrip(".,; ") + "…"
+  for index, line in enumerate(lines[:limit]):
+    f, parts = fit_line(line, n, face, width, custom_ids)
+    yield index * step, f, parts
+
+
+def quote_lines(quote, custom_ids):
+  return paragraph_layout(f"“{quote}”".splitlines(), 642, 264, 39, SERIF, custom_ids)
+
+
+def visible_quote_emoji(quote, custom_ids):
+  return {
+    icon for _, _, parts in quote_lines(quote, custom_ids) for _, icon in parts if isinstance(icon, int)
+  }
 
 
 def result_colors(values):
@@ -128,22 +199,10 @@ class Card:
     self.draw.line((x, y, end, y), fill=LINE, width=2)
 
   def text(self, x, y, text, size, face=SANS, color=INK, *, width=None, align="left"):
-    text = " ".join(str(text).split())
-    parts = list(runs(text))
-    f = font(face, size)
-    if width:
-      while f.size > max(13, size // 2) and length(parts, f) > width:
-        f = font(face, f.size - 1)
-      if length(parts, f) > width:
-        clusters = regex.findall(r"\X", text)
-        lo, hi = 0, len(clusters)
-        while lo < hi:
-          mid = (lo + hi + 1) // 2
-          if length(list(runs("".join(clusters[:mid]) + "…")), f) <= width:
-            lo = mid
-          else:
-            hi = mid - 1
-        parts = list(runs("".join(clusters[:lo]) + "…"))
+    f, parts = fit_line(text, size, face, width)
+    self.draw_line(x, y, f, parts, color, align)
+
+  def draw_line(self, x, y, f, parts, color=INK, align="left", custom_emoji=None):
     advance = length(parts, f)
     if align == "right":
       x -= advance
@@ -166,6 +225,9 @@ class Card:
           width=max(1, f.size // 14),
         )
         x += f.size * 0.55
+      elif isinstance(icon, int):
+        self.paste(custom_emoji[icon], round(x), round(y - 2), f.size, f.size)
+        x += f.size
       elif icon:
         with Image.open(icon) as source:
           stamp = source.convert("RGBA").resize((f.size, f.size), Image.Resampling.LANCZOS)
@@ -176,24 +238,8 @@ class Card:
         x += f.getlength(text)
 
   def paragraph(self, x, y, text, width, height, size=32, face=SERIF, color=INK, *, align="left"):
-    words = text.split()
-    for n in range(size, 16, -2):
-      f = font(face, n)
-      lines = [""]
-      for word in words:
-        line = (lines[-1] + " " + word).strip()
-        if lines[-1] and length(list(runs(line)), f) > width:
-          lines.append(word)
-        else:
-          lines[-1] = line
-      step = round(n * 1.4)
-      if len(lines) * step <= height:
-        break
-    limit = max(1, height // step)
-    if len(lines) > limit:
-      lines[limit - 1] = lines[limit - 1].rstrip(".,; ") + "…"
-    for index, line in enumerate(lines[:limit]):
-      self.text(x, y + index * step, line, n, face, color, width=width, align=align)
+    for dy, f, parts in paragraph_layout([text], width, height, size, face):
+      self.draw_line(x, y + dy, f, parts, color, align)
 
   def stat(self, x, y, value, label, width, color=INK):
     self.text(x, y, value, 56, BOLD, color, width=width)
@@ -222,7 +268,7 @@ def overview(c, p, year):
   c.box(78, 230, 1080, 231)
   c.text(107, 255, "ECHELON XP EARNED", 19, MONO, AMBER)
   c.text(100, 306, f"{p['xp']:,}", 112, BOLD, width=390)
-  c.text(530, 255, "Your Year Visualized!", 25, BOLD)
+  c.text(530, 255, "Your Year on the Ship", 25, BOLD)
   first = date(year, 1, 1)
   monday = first - timedelta(days=first.weekday())
   weeks = (date(year, 12, 31) - monday).days // 7 + 1
@@ -268,19 +314,50 @@ def months(c, p):
     c.text(x, 617, calendar.month_abbr[i + 1], 18, MONO, label_color, align="center")
 
 
+def duty_heat_colors(heat):
+  """Rank this member's active hours across the red shades, with all peak hours in amber."""
+  frequencies = Counter(count for row in heat for count in row if count > 0)
+  colors = {0: HEAT[0]}
+  if not frequencies:
+    return colors
+
+  peak = max(frequencies)
+  colors[peak] = AMBER
+  del frequencies[peak]
+
+  # Tied counts share the midpoint of the ranks occupied by those day/hour slots.
+  ranks = {}
+  slots_seen = 0
+  for count, frequency in sorted(frequencies.items()):
+    ranks[count] = slots_seen + (frequency - 1) / 2
+    slots_seen += frequency
+  if ranks:
+    lowest = min(ranks.values())
+    span = max(ranks.values()) - lowest or 1
+    reds = HEAT[1:]
+    for count, rank in ranks.items():
+      colors[count] = reds[round((rank - lowest) / span * (len(reds) - 1))]
+  return colors
+
+
 def duty(c, p):
   c.box(78, 224, 1080, 304)
   c.text(105, 243, "XP-Earning Posts by Day and Hour", 24, BOLD)
+  c.text(668, 247, "Quieter", 16, SANS, MUTED)
+  for i, color in enumerate(HEAT[1:]):
+    c.box(734 + i * 17, 246, 13, 14, color, 3)
+  c.text(826, 247, "Busier", 16, SANS, MUTED)
+  c.box(908, 246, 13, 14, AMBER, 3)
+  c.text(929, 247, "Peak", 16, SANS, MUTED)
   c.text(1129, 247, "PACIFIC TIME", 16, MONO, MUTED, align="right")
   heat = p["heat"]
-  biggest = max(max(row) for row in heat)
+  colors = duty_heat_colors(heat)
   for hour in range(0, 24, 3):
     c.text(187 + hour * 39.6, 287, f"{hour:02}:00", 16, MONO, MUTED)
   for day, row in enumerate(heat):
     c.text(106, 316 + day * 28, calendar.day_abbr[day], 17, BOLD, MUTED)
     for hour, val in enumerate(row):
-      color = AMBER if val and val == biggest else HEAT[math.ceil(val / max(1, biggest) * 5)]
-      c.box(186 + hour * 39.6, 313 + day * 28, 34, 21, color, 3)
+      c.box(186 + hour * 39.6, 313 + day * 28, 34, 21, colors[val], 3)
   shift, desc = duty_shift(heat)
   c.box(78, 544, 533, 130, SHADE)
   c.box(627, 544, 531, 130, SHADE)
@@ -483,10 +560,11 @@ def translator(c, p):
     c.text(813, 333, "One signature word this year.", 21, SANS, MUTED, width=312)
 
 
-def target_lock(c, p, name):
+def target_lock(c, p, name, images):
   c.box(78, 224, 708, 451, SHADE)
   c.text(109, 255, f"{name} / {p['date']}", 18, MONO, MUTED, width=640)
-  c.paragraph(109, 316, "“" + p["quote"] + "”", 642, 264, 39)
+  for dy, f, parts in quote_lines(p["quote"], images):
+    c.draw_line(109, 316 + dy, f, parts, custom_emoji=images)
   c.text(109, 626, "#" + p["channel_name"], 20, SANS, MUTED, width=645)
   c.box(806, 224, 352, 451)
   c.text(832, 259, "CREW RESPONSE", 18, MONO)
@@ -525,7 +603,7 @@ def render(key, year, name, page, images):
   elif key == "shaka":
     shaka(c, page, images)
   elif key == "target_lock":
-    target_lock(c, page, name)
+    target_lock(c, page, name, images)
   else:
     {
       "months": months,
