@@ -26,15 +26,15 @@ from wrapped.sources import (
 
 LAYOUT_VERSION = 1
 CARD_REVISIONS = {
-  "overview": 3,
+  "overview": 4,
   "months": 2,
   "duty": 4,
   "hailing": 1,
-  "subspace": 1,
-  "shaka": 1,
+  "subspace": 2,
+  "shaka": 2,
   "crystals": 3,
-  "ferengi": 1,
-  "target_lock": 1,
+  "ferengi": 2,
+  "target_lock": 2,
 }
 _image_locks = WeakValueDictionary()
 
