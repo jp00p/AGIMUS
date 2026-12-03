@@ -1149,6 +1149,13 @@
             "memoryalpha": "The_Schizoid_Man_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.11.30",
+                    "episode": "Soft Trolley Problem",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/soft-trolley-problem-tng-s2e6",
+                    "order": 653,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.11",
                     "episode": "A Case of the Spaceys",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f1195f526757e10b6be72e",
