@@ -457,16 +457,17 @@ def shaka(c, p, images):
   c.box(546, 617, 612, 26, "#60222F", 0)
   data = source["emoji"]
   slots = len(data)
-  left = 852 - (162 + slots * 105) / 2
+  slot_width = 95
+  left = 852 - (162 + slots * slot_width) / 2
   c.text(left, 639, f"{source['total']:,} Reactions", 20, BOLD, width=156)
   for i, r in enumerate(data):
-    x = left + 166 + i * 105
+    x = left + 166 + i * slot_width
     if images.get(str(r["id"])):
       c.paste(images[str(r["id"])], int(x), 629, 33, 33)
     else:
       name = f":{r['name']}:" if r["id"] else r["name"]
-      c.text(x, 637, name, 23, color=INK, width=52)
-    c.text(x + 54, 638, f"{r['count']:,}", 20, BOLD, width=47)
+      c.text(x, 637, name, 23, color=INK, width=42)
+    c.text(x + 44, 638, f"{r['count']:,}", 20, BOLD, width=47)
 
 
 def crystals(c, p):
@@ -533,9 +534,9 @@ def ferengi(c, p):
     c.text(1126, y, f"{p[key]:,}", 26, BOLD, align="right", width=92)
   c.rule(789, 414, 1127)
   c.text(789, 445, "RETURN TO SENDER", 18, MONO)
-  c.text(784, 485, f"{p['returned']:,}", 63, BOLD, AMBER, width=339)
-  c.text(789, 579, "time the Continuum" if p["returned"] == 1 else "times the Continuum", 23, BOLD, width=339)
-  c.text(789, 615, "returned your own badge.", 22, BOLD, width=339)
+  c.text(784, 485, f"{p['returned']:,}", 80, BOLD, AMBER, width=339)
+  c.text(789, 566, "time the Continuum" if p["returned"] == 1 else "times the Continuum", 23, BOLD, width=339)
+  c.text(789, 602, "returned your own badge.", 22, BOLD, width=339)
 
 
 def translator(c, p):
@@ -572,7 +573,7 @@ def target_lock(c, p, name, images):
   c.text(832, 420, "Total Reactions", 24)
   c.rule(832, 484, 1129)
   c.text(832, 521, f"{p['source']['crew']:,}", 48, BOLD, width=290)
-  c.text(832, 594, "Distinct Crewmates Reacted", 20, SANS, MUTED, width=299)
+  c.text(832, 594, "Individual Crewmates Reacted", 20, SANS, MUTED, width=299)
 
 
 def render(key, year, name, page, images):
@@ -582,7 +583,7 @@ def render(key, year, name, page, images):
     "months": "The Long-Range Scan",
     "duty": "Were you on Alpha, Beta, Gamma, or Delta Shift?",
     "hailing": "Which channels were your usual hangs?",
-    "subspace": "The corners of The Hood you kept coming back to.",
+    "subspace": "The less-traveled corners of The Hood you kept coming back to.",
     "shaka": "Darmok and Jalad on The Hood",
     "ferengi": "A year of questionable investments at Zek’s Table.",
     "translator": "The words that gave you away.",
