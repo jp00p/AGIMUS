@@ -28,12 +28,13 @@ LAYOUT_VERSION = 1
 CARD_REVISIONS = {
   "overview": 3,
   "months": 2,
-  "duty": 2,
+  "duty": 4,
   "hailing": 1,
   "subspace": 1,
   "shaka": 1,
   "crystals": 3,
   "ferengi": 1,
+  "target_lock": 1,
 }
 _image_locks = WeakValueDictionary()
 
@@ -64,39 +65,68 @@ class CardImage:
 
 
 async def download_image(session, url):
+  """Return the image and whether a failed request should be retried."""
   if not discord_image_url(url):
-    return None
+    return None, False
   limit = 24 * 1024 * 1024
   try:
     async with session.get(url, allow_redirects=False) as response:
-      if (
-        response.status != 200
-        or response.content_type.startswith("video/")
-        or (response.content_length or 0) > limit
-      ):
-        return None
+      if response.status != 200:
+        return None, response.status not in (404, 410)
+      if response.content_type.startswith("video/") or (response.content_length or 0) > limit:
+        return None, False
       data = bytearray()
       async for chunk in response.content.iter_chunked(65536):
         data.extend(chunk)
         if len(data) > limit:
-          return None
-    return await asyncio.to_thread(art.decoded_image, data)
+          return None, False
+    image = await asyncio.to_thread(art.decoded_image, data)
+    return image, image is None
   except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
     logger.warning(f"Wrapped image temporarily unavailable ({type(exc).__name__}).")
-    return None
+    return None, True
 
 
 async def illustrations(url, emoji):
   images = {}
   async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
-    images["meme"] = await download_image(session, url)
+    images["meme"], _ = await download_image(session, url)
     for reaction in emoji:
       eid = reaction["id"]
       if eid is not None:
-        images[str(eid)] = await download_image(
+        images[str(eid)], _ = await download_image(
           session, f"https://cdn.discordapp.com/emojis/{int(eid)}.png?size=64"
         )
   return images
+
+
+async def quote_illustrations(quote):
+  available = {int(match["id"]) for match in art.CUSTOM_EMOJI.finditer(quote)}
+  images = {}
+  cacheable = True
+  if not available:
+    return images, cacheable
+  connector = aiohttp.TCPConnector(limit_per_host=4)
+  async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=15)) as session:
+    while True:
+      visible = await asyncio.to_thread(art.visible_quote_emoji, quote, available)
+      pending = sorted(visible.difference(images))
+      if not pending:
+        break
+      requests = [
+        download_image(session, f"https://cdn.discordapp.com/emojis/{eid}.webp?size=64") for eid in pending
+      ]
+      for eid, (image, retry) in zip(pending, await asyncio.gather(*requests)):
+        if image is None:
+          available.remove(eid)
+        else:
+          images[eid] = image
+        if retry:
+          cacheable = False
+      # A missing icon's :name: can change wrapping and expose a different line.
+      if all(eid in images for eid in pending):
+        break
+  return images, cacheable
 
 
 def alt_text(key, p, name, year):
@@ -109,6 +139,7 @@ def alt_text(key, p, name, year):
     info = ", ".join(f"{month_abbr[i]} {v:,}" for i, v in enumerate(p["months"], 1))
   elif key == "duty":
     info = ". ".join(duty_shift(p["heat"])) + f". Biggest XP day: {p['peak'] or 'none'}, {p['amount']:,} XP."
+    info += " Empty slots are dark. Red shades rank your active hours by post count, with amber for the busiest."
   elif key == "hailing":
     info = ", ".join(f"#{n}: {xp:,} XP" for n, xp in p["xp"])
     info += f". Recorded reactions: {p['given']:,} given, {p['received']:,} received."
@@ -136,7 +167,8 @@ def alt_text(key, p, name, year):
   elif key == "translator":
     info = ", ".join(f"{word}: {n} of {p['documents']} saved messages" for word, n, _ in p["words"])
   else:
-    info = f"#{p['channel_name']} · {p['source']['total']} reactions. {p['source']['crew']} distinct crewmates reacted. {p['quote']}"
+    quote = art.CUSTOM_EMOJI.sub(r":\g<name>:", p["quote"])
+    info = f"#{p['channel_name']} · {p['source']['total']} reactions. {p['source']['crew']} distinct crewmates reacted. {quote}"
   text = f"AGIMUS Wrapped {year} / {name} / {title}. {info}"
   # Discord counts UTF-16 units for the 1024-character gallery description.
   return text.encode("utf-16-le")[:2048].decode("utf-16-le", errors="ignore")
@@ -178,8 +210,13 @@ async def prepare_card(scan, member, key, data):
   async with lock:
     png = await storage.get_image(*cache_key, stamp)
     if png is None:
-      images = await illustrations(media_url, source["emoji"]) if media_url else {}
+      images, cacheable = {}, True
+      if media_url:
+        images = await illustrations(media_url, source["emoji"])
+        cacheable = images.get("meme") is not None
+      elif key == "target_lock":
+        images, cacheable = await quote_illustrations(page["quote"])
       png = await asyncio.to_thread(art.render, key, year, name, page, images)
-      if not media_url or images.get("meme") is not None:
+      if cacheable:
         await storage.store_image(*cache_key, stamp, png)
   return CardImage(png, stamp, alt_text(key, page, name, year), jump)
