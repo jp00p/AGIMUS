@@ -168,7 +168,7 @@ def can_share(channel, member):
   )
 
 
-@bot.slash_command(name="wrapped", description="Open your private AGIMUS Wrapped recap.")
+@bot.slash_command(name="wrapped", description="Open your AGIMUS Wrapped recap.")
 async def wrapped(ctx: discord.ApplicationContext):
   await ctx.defer(ephemeral=True)
   if ctx.guild is None or ctx.guild != getattr(bot, "current_guild", None):

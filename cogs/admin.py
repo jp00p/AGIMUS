@@ -76,9 +76,12 @@ class Admin(commands.Cog):
 
   @admin_group.command(name="scan_year", description="Build or resume the annual AGIMUS Wrapped snapshot.")
   @option("year", int, description="The year to scan.", required=True, min_value=FIRST_YEAR)
-  @option("refresh", bool, description="Rebuild an already published year.", required=False, default=False)
+  @option("refresh", bool, description="Update a published year using retained channel history.", default=False)
+  @option("full_rebuild", bool, description="Rescan the entire year, including reactions on older posts.", default=False)
   @commands.check(user_check)
-  async def scan_year(self, ctx: discord.ApplicationContext, year: int, refresh: bool = False):
+  async def scan_year(
+    self, ctx: discord.ApplicationContext, year: int, refresh: bool = False, full_rebuild: bool = False
+  ):
     await ctx.defer(ephemeral=True)
     title = "AGIMUS Wrapped / Year Scan"
     if ctx.guild is None or ctx.guild != getattr(self.bot, "current_guild", None):
@@ -90,7 +93,7 @@ class Admin(commands.Cog):
         embed=notice_embed(f"Choose a recap year from {FIRST_YEAR} through the current year.", title=title),
         ephemeral=True,
       )
-    status = await start_scan(ctx.guild, year, refresh)
+    status = await start_scan(ctx.guild, year, refresh, full_rebuild)
     await ctx.followup.send(
       embed=notice_embed(status, title=title, color=discord.Color.blurple()), ephemeral=True
     )
