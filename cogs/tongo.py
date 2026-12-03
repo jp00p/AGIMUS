@@ -1,69 +1,52 @@
+import asyncio
 import math
 import random
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import discord
-import humanize
 from PIL import Image, ImageDraw
 from discord import option
-from discord.ext import commands, pages, tasks
+from discord.ext import commands, pages
+from pymysql.err import OperationalError
 
 from common.channel_utils import get_channel_id
-from common.config_utils import config
 from common.db import get_user
 from common.emoji_utils import get_emoji
 from common.logs import logger
 from queries.badge_info import db_get_special_badge_info
-from queries.badge_instances import (
-  db_get_badge_instance_by_badge_info_id,
-  db_get_badge_instance_by_id,
-  db_get_owned_badge_filenames,
-  db_get_unlocked_and_unattuned_badge_instances,
-  db_get_user_badge_instances,
-)
-from queries.crystal_instances import (
-  db_increment_user_crystal_buffer,
-  db_select_random_crystal_type_by_rarity_rank,
-)
+from queries.badge_instances import db_get_badge_instance_by_id
+from queries.crystal_instances import db_get_crystal_by_id
 from queries.echelon_xp import db_get_echelon_progress
 from queries.tongo import (
-  db_add_game_player,
-  db_add_game_reward,
-  db_add_to_continuum,
-  db_create_tongo_game,
-  db_decrement_user_tongo_dividends,
+  TONGO_DURATION_SECONDS,
+  db_make_consortium_investment,
+  db_get_active_game,
   db_get_consortium_tiers_for_game,
-  db_get_continuum_badge_info_prestige_pairs,
   db_get_full_continuum_badges,
   db_get_grouped_continuum_badge_info_ids_by_prestige,
-  db_get_last_n_game_ids,
   db_get_open_game,
   db_get_players_for_game,
   db_get_tongo_dividends,
   db_get_tongo_settings,
-  db_increment_tongo_dividends,
   db_is_user_in_game,
-  db_remove_from_continuum,
+  db_place_tongo_wager,
   db_set_tongo_block_new_games,
-  db_update_game_status,
 )
-from queries.trade import db_cancel_trade, db_get_global_in_progress_trade_instance_ids
-from queries.wishlists import db_get_active_wants, db_get_simple_wishlist_badges
+from queries.tongo_payouts import (
+  DIVIDEND_REWARDS,
+  MINIMUM_AVARICE_QUOTIENT,
+  db_redeem_tongo_dividends,
+  db_settle_tongo_game,
+)
+from queries.trade import db_cancel_trade
+from queries.wishlists import db_get_active_wants
 from utils.badge_cache import get_cached_base_badge_canvas
-from utils.badge_instances import (
-  create_new_badge_instance,
-  liquidate_badge_instance,
-  transfer_badge_instance,
-)
 from utils.badge_trades import get_offered_and_requested_badge_names
 from utils.check_channel_access import access_check
 from utils.check_user_access import user_check
-from utils.crystal_instances import create_new_crystal_instance, weighted_random_choice
-from utils.database import AgimusDB, AgimusTransactionDB
+from utils.database import AgimusDB
 from utils.encode_utils import encode_webp
-from utils.exception_logger import log_manual_exception
 from utils.image_utils import (
   buffer_image_to_discord_file,
   generate_badge_preview,
@@ -73,7 +56,7 @@ from utils.image_utils import (
   get_theme_colors,
   load_fonts,
 )
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
+from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid, parse_prestige_tier
 from utils.string_utils import escape_discord_formatting as edf
 from utils.thread_utils import threaded_image_open
 
@@ -83,16 +66,6 @@ rules_of_acquisition = data.split("\n")
 f.close()
 
 
-TONGO_AUTO_CONFRONT_TIMEOUT = timedelta(hours=6)
-MINIMUM_LIQUIDATION_CONTINUUM = 25
-MINIMUM_LIQUIDATION_PLAYERS = 5
-MINIMUM_AVARICE_QUOTIENT = 21
-DIVIDEND_REWARDS = {
-  "buffer": {"cost": 3, "label": "Crystal Pattern Buffer"},
-  "wishlist": {"cost": 7, "label": "Guaranteed Wishlist Badge"},
-  "replication": {"cost": 11, "label": "Ferengi Crystal Replicator Override"},
-}
-
 class TongoDividendsView(discord.ui.View):
   def __init__(self, cog, balance: int):
     super().__init__(timeout=120)
@@ -100,10 +73,6 @@ class TongoDividendsView(discord.ui.View):
     self.redeem_buffer.disabled = balance < DIVIDEND_REWARDS['buffer']['cost']
     self.redeem_wishlist.disabled = balance < DIVIDEND_REWARDS['wishlist']['cost']
     self.redeem_replication.disabled = balance < DIVIDEND_REWARDS['replication']['cost']
-
-  async def interaction_check(self, interaction: discord.Interaction) -> bool:
-    self.interaction_user = interaction.user
-    return True
 
   @discord.ui.button(label=f"{DIVIDEND_REWARDS['buffer']['label']}", custom_id="redeem_buffer", style=discord.ButtonStyle.blurple)
   async def redeem_buffer(self, button, interaction: discord.Interaction):
@@ -121,57 +90,32 @@ class TongoDividendsView(discord.ui.View):
     await interaction.response.defer()
 
     user_id = interaction.user.id
-    reward = DIVIDEND_REWARDS.get(reward_id)
-    if not reward:
-      await interaction.followup.edit_message(
-        message_id=interaction.message.id,
-        embed=discord.Embed(
-          title="Invalid Reward!",
-          color=discord.Color.red()
-        ), ephemeral=True
-      )
+    reward = DIVIDEND_REWARDS[reward_id]
+    purchase = await db_redeem_tongo_dividends(user_id, interaction.message.id, reward_id)
+    if purchase.status == "already_redeemed":
+      label = DIVIDEND_REWARDS[purchase.reward_type]["label"]
+      await interaction.followup.send(f"This menu already redeemed **{label}**.", ephemeral=True)
       return
-
-    record = await db_get_tongo_dividends(user_id)
-    balance = record['current_balance'] if record else 0
-    if balance < reward['cost']:
-      await interaction.followup.edit_message(
-        message_id=interaction.message.id,
-        embed=discord.Embed(
-          title="Insufficient Dividend Balance!",
-          description="You don't have enough Dividends to redeem that Reward!\n\n"
-                     f"You currently possess **{balance}** Dividends and this reward requires **{reward['cost']}**!",
-          color=discord.Color.red()
+    if purchase.status != "redeemed":
+      if purchase.status == "insufficient":
+        title = "Insufficient Dividend Balance!"
+        description = f"You have **{purchase.balance}** Dividends. This reward costs **{reward['cost']}**."
+      elif purchase.status == "no_wants":
+        title = "No Wishlist (or Wishlist Already Fulfilled)!"
+        description = "Add badges with `/wishlist add` before redeeming this reward."
+      else:
+        title = "You're not greedy ENOUGH!"
+        description = f"Zek requires at least **{MINIMUM_AVARICE_QUOTIENT}** eligible wishlist badges."
+      await interaction.edit_original_response(
+        embed=discord.Embed(title=title, description=description, color=discord.Color.red()).set_footer(
+          text="No Dividends were deducted."
         ),
-        view=None,
-        ephemeral=True
+        view=None
       )
       return
 
-    await interaction.followup.edit_message(
-      message_id=interaction.message.id,
-      embed=discord.Embed(
-        title="Dividends Deducting...",
-        description="I love the sound of Latinum clinking.",
-        color=discord.Color.gold()
-      ),
-      view=None
-    )
-
-    # Reward fulfillment logic
-    result_successful = False
-    if reward_id == "buffer":
-      result_successful = await self._reward_crystal_buffer(interaction, user_id)
-    elif reward_id == "wishlist":
-      result_successful = await self._reward_wishlist(interaction, user_id)
-    elif reward_id == "replication":
-      result_successful = await self._reward_replication(interaction, user_id)
-
-    if not result_successful:
-      return
-
-    await db_decrement_user_tongo_dividends(user_id, reward['cost'])
-
+    # Confirm the committed purchase before rendering the public reward announcement.
+    self.stop()
     confirmation_embed = discord.Embed(
       title="Transaction Complete",
       description=f"A **{reward['label']}** has been granted and your Dividends balance has been deducted by **{reward['cost']}**.",
@@ -182,18 +126,17 @@ class TongoDividendsView(discord.ui.View):
       icon_url="https://i.imgur.com/scVHPNm.png"
     )
     confirmation_embed.set_image(url=random.choice(["https://i.imgur.com/s10kcx3.gif", "https://i.imgur.com/FTPiLy0.gif"]))
-    # Edit the original message to show confirmation and remove this buttons view entirely
-    await interaction.followup.edit_message(
-      message_id=interaction.message.id,
-      embed=confirmation_embed,
-      view=None
-    )
+    await interaction.edit_original_response(embed=confirmation_embed, view=None)
+    if reward_id == "buffer":
+      await self._announce_crystal_buffer(user_id)
+    elif reward_id == "wishlist":
+      await self._announce_wishlist(user_id, purchase.instance_id)
+    else:
+      await self._announce_replication(user_id, purchase.instance_id)
 
 
-  async def _reward_crystal_buffer(self, interaction, user_id):
+  async def _announce_crystal_buffer(self, user_id):
     member = await self.cog.bot.current_guild.fetch_member(user_id)
-
-    await db_increment_user_crystal_buffer(user_id)
 
     embed = discord.Embed(
       title="Dividends Redeemed!",
@@ -212,45 +155,10 @@ class TongoDividendsView(discord.ui.View):
 
     zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
     await zeks_table.send(embed=embed)
-    return True
 
-  async def _reward_wishlist(self, interaction, user_id):
-    echelon_progress = await db_get_echelon_progress(user_id)
-    prestige = echelon_progress['current_prestige_tier'] if echelon_progress else 0
-    active_wants = await db_get_active_wants(user_id, prestige)
-
-    inventory_filenames = set(b['badge_filename'] for b in await db_get_owned_badge_filenames(user_id, prestige=prestige))
-    wishlist_to_grant = [b for b in active_wants if b['badge_filename'] not in inventory_filenames]
-
-    if not wishlist_to_grant:
-      await interaction.followup.edit_message(
-        message_id=interaction.message.id,
-        embed=discord.Embed(
-          title="No Wishlist (or Wishlist Already Fulfilled)!",
-          description="You need to set up your wishlist with `/wishlist add` before you can redeem this Dividend Reward!",
-          color=discord.Color.red()
-        ).set_footer(text="(No Dividends have been deducted)"),
-        view=None
-      )
-      return False
-
-    if len(wishlist_to_grant) < MINIMUM_AVARICE_QUOTIENT:
-      await interaction.followup.edit_message(
-        message_id=interaction.message.id,
-        embed=discord.Embed(
-          title="You're not greedy ENOUGH!",
-          description=f"Zek requires a Minimum Avarice Quotient to grant a wishlist badge!\n\nYou'll need to expand your wishlist in order to redeem this Dividend Reward!",
-          color=discord.Color.red()
-        ).set_footer(text="(No Dividends have been deducted)"),
-        view=None
-      )
-      return False
-
-    random.shuffle(wishlist_to_grant)
-    badge_to_grant = wishlist_to_grant[0]
-    badge_info_id = badge_to_grant['badge_info_id']
-    reward_instance = await create_new_badge_instance(user_id, badge_info_id, prestige_level=prestige, event_type='dividend_reward')
-
+  async def _announce_wishlist(self, user_id, instance_id):
+    reward_instance = await db_get_badge_instance_by_id(instance_id)
+    prestige = reward_instance["prestige_level"]
     discord_file, attachment_url = await generate_badge_preview(user_id, reward_instance)
 
     member = await self.cog.bot.current_guild.fetch_member(user_id)
@@ -278,21 +186,10 @@ class TongoDividendsView(discord.ui.View):
       embed=embed,
       file=discord_file
     )
-    return True
 
-  async def _reward_replication(self, interaction, user_id):
+  async def _announce_replication(self, user_id, instance_id):
     member = await self.cog.bot.current_guild.fetch_member(user_id)
-
-    # Override regular rank choices for Rare+ Chances
-    rolled_rank = weighted_random_choice({
-      3: 60,  # Rare
-      4: 25,  # Legendary
-      5: 12,  # Mythic
-      6: 3    # Unobtanium
-    })
-    crystal_type = await db_select_random_crystal_type_by_rarity_rank(rolled_rank)
-    crystal = await create_new_crystal_instance(user_id, crystal_type['id'])
-
+    crystal = await db_get_crystal_by_id(instance_id)
     discord_file, replicator_confirmation_filename = await generate_crystal_replicator_confirmation_frames(crystal, replicator_type='ferengi')
 
     FERENGI_RARITY_SUCCESS_MESSAGES = {
@@ -340,7 +237,6 @@ class TongoDividendsView(discord.ui.View):
       files=[discord_file]
     )
 
-    return True
 
 class TongoPaginator(pages.Paginator):
   async def on_timeout(self):
@@ -365,8 +261,8 @@ class Tongo(commands.Cog):
       ),
       pages.PaginatorButton("next", label="➡", style=discord.ButtonStyle.primary, row=1),
     ]
-    self.first_auto_confront = True
-    self.block_new_games = False
+    self._confront_timers = {}
+    self._timer_tasks = set()
 
   tongo = discord.SlashCommandGroup("tongo", "Commands for Tongo Badge Game")
 
@@ -376,12 +272,16 @@ class Tongo(commands.Cog):
   #  |____|_/__/\__\___|_||_\___|_| /__/
   @commands.Cog.listener()
   async def on_ready(self):
-    settings = await db_get_tongo_settings()
-    self.block_new_games = settings['block_new_games']
-    if not self.block_new_games:
-      confront_needed = await self._ensure_auto_confront_active_or_confront_needed("reboot")
-      if confront_needed:
-        await self._trigger_necessary_autoconfront("reboot")
+    game = await db_get_open_game()
+    if game:
+      await self._recover_confront(game, "reboot")
+
+  def cog_unload(self):
+    for timer in self._confront_timers.values():
+      timer.cancel()
+    self._confront_timers.clear()
+    for task in self._timer_tasks:
+      task.cancel()
 
   #   _   __         __
   #  | | / /__ ___  / /___ _________
@@ -401,17 +301,8 @@ class Tongo(commands.Cog):
   async def venture(self, ctx: discord.ApplicationContext, prestige: str):
     await ctx.defer(ephemeral=True)
 
-    if self.block_new_games:
-      zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-      megalomaniacal = await self.bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Tongo Temporarily Disabled",
-          description=f"Tongo games are currently on hiatus for a minute.\n\nStay tuned to messages here is {zeks_table.mention} and/or {megalomaniacal.mention} for updates.",
-          color=discord.Color.orange()
-        ),
-        ephemeral=True
-      )
+    if (await db_get_tongo_settings())["block_new_games"]:
+      await self._send_games_blocked(ctx)
       return
 
     user_id = ctx.author.id
@@ -419,74 +310,18 @@ class Tongo(commands.Cog):
 
     if not await is_prestige_valid(ctx, prestige):
       return
-    prestige = int(prestige)
+    prestige = parse_prestige_tier(prestige)
     prestige_tier = PRESTIGE_TIERS[prestige]
 
-    existing_game = await db_get_open_game()
+    existing_game = await db_get_active_game()
     if existing_game:
-      if await db_is_user_in_game(existing_game['id'], user_id):
-        description = "You've already joined this Tongo game!"
-        if user_id == existing_game['chair_user_id']:
-          description += f"\n\nPlus you're the one that started it!"
-        await ctx.followup.send(embed=discord.Embed(
-          title="Already Participating",
-          description=description,
-          color=discord.Color.red()
-        ), ephemeral=True)
-        return
-      else:
-        await ctx.followup.send(embed=discord.Embed(
-          title="Tongo Already In Progress",
-          description="There's already an ongoing Tongo game!\n\nUse `/tongo risk` to join!",
-          color=discord.Color.red()
-        ), ephemeral=True)
-        return
-
-    badge_instances = await db_get_unlocked_and_unattuned_badge_instances(user_id, prestige=prestige)
-    special_badge_ids = [b['id'] for b in await db_get_special_badge_info()]
-    in_progress_trade_instance_ids = await db_get_global_in_progress_trade_instance_ids()
-    existing_pairs = await db_get_continuum_badge_info_prestige_pairs()
-    potential = [
-      b for b in badge_instances
-      if (b['badge_info_id'], b['prestige_level']) not in existing_pairs and
-        b['badge_info_id'] not in special_badge_ids
-    ]
-    eligible = [
-      b for b in potential
-      if b['badge_instance_id'] not in in_progress_trade_instance_ids
-    ]
-
-    if len(eligible) < 3:
-      description = f"You only have {len(eligible)} {prestige_tier} badges eligible to throw in — you need at least 3!"
-      num_removed_due_to_trade = len(potential) - len(eligible)
-      if num_removed_due_to_trade >= 1:
-        description += (
-          f"\n\n-# Note that {num_removed_due_to_trade} badges were deemed ineligible because they are involved in pending trades. "
-          "You may want to review your outgoing or incoming trades with `/trade send` and `/trade incoming` before attempting again!"
-        )
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"Not Enough Viable {prestige_tier} Badges to Venture!",
-          description=description,
-          color=discord.Color.red()
-        ).set_footer(text="Try unlocking some others!"),
-        ephemeral=True
-      )
+      await self._send_existing_game(ctx, existing_game)
       return
 
-    selected = random.sample(eligible, 3)
-
-    game_id = await db_create_tongo_game(user_id)
-    await db_add_game_player(game_id, user_id)
-
-    ventured_badges = [await db_get_badge_instance_by_badge_info_id(user_id, b['badge_info_id'], prestige=prestige) for b in selected]
-
-    # Toss the badges in!
-    for instance in selected:
-      await throw_badge_into_continuum(instance, user_id, current_game_id=game_id)
-    # Grant the user a dividend for playing
-    await self._cancel_tongo_related_trades(user_id, selected)
-    await db_increment_tongo_dividends(user_id)
+    ventured_badges = await self._place_wager(ctx, prestige)
+    if not ventured_badges:
+      return
+    await self._cancel_tongo_related_trades(user_id, ventured_badges)
 
     await ctx.followup.send(
       embed=discord.Embed(
@@ -567,12 +402,6 @@ class Tongo(commands.Cog):
     )
     await continuum_paginator.respond(ctx.interaction, ephemeral=False)
 
-    # Autoconfront
-    self.auto_confront.cancel()
-    self.first_auto_confront = True
-    self.auto_confront.change_interval(seconds=TONGO_AUTO_CONFRONT_TIMEOUT.total_seconds())
-    self.auto_confront.start()
-
   #    ___  _     __
   #   / _ \(_)__ / /__
   #  / , _/ (_-</  '_/
@@ -591,31 +420,19 @@ class Tongo(commands.Cog):
   async def risk(self, ctx: discord.ApplicationContext, prestige: str):
     await ctx.defer(ephemeral=True)
 
-    zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-    if self.block_new_games:
-      megalomaniacal = await self.bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Tongo Temporarily Disabled",
-          description=f"Tongo games are currently on hiatus for a minute.\n\nStay tuned to messages here is {zeks_table.mention} and/or {megalomaniacal.mention} for updates.",
-          color=discord.Color.orange()
-        ),
-        ephemeral=True
-      )
+    if (await db_get_tongo_settings())["block_new_games"]:
+      await self._send_games_blocked(ctx)
       return
-
-    # Ensure that the FUCKING TIMER is working
-    confront_needed = await self._ensure_auto_confront_active_or_confront_needed("risk")
 
     user_id = ctx.author.id
     member = await self.bot.current_guild.fetch_member(user_id)
 
     if not await is_prestige_valid(ctx, prestige):
       return
-    prestige = int(prestige)
+    prestige = parse_prestige_tier(prestige)
     prestige_tier = PRESTIGE_TIERS[prestige]
 
-    game = await db_get_open_game()
+    game = await db_get_active_game()
     if not game:
       await ctx.followup.send(embed=discord.Embed(
         title="No Ongoing Tongo Game",
@@ -623,61 +440,20 @@ class Tongo(commands.Cog):
         color=discord.Color.red()
       ), ephemeral=True)
       return
-
-    if await db_is_user_in_game(game['id'], user_id):
-      description = "You've already joined this Tongo game!"
-      if user_id == game['chair_user_id']:
-        description += f"\n\nPlus you're the one that started it!"
-      await ctx.followup.send(embed=discord.Embed(
-        title="Already Participating",
-        description=description,
-        color=discord.Color.red()
-      ), ephemeral=True)
+    if game["status"] != "open":
+      await self._send_existing_game(ctx, game)
       return
 
-    badge_instances = await db_get_unlocked_and_unattuned_badge_instances(user_id, prestige=prestige)
-    special_badge_ids = [b['id'] for b in await db_get_special_badge_info()]
-    in_progress_trade_instance_ids = await db_get_global_in_progress_trade_instance_ids()
-    existing_pairs = await db_get_continuum_badge_info_prestige_pairs()
-    potential = [
-      b for b in badge_instances
-      if (b['badge_info_id'], b['prestige_level']) not in existing_pairs and
-        b['badge_info_id'] not in special_badge_ids
-    ]
-    eligible = [
-      b for b in potential
-      if b['badge_instance_id'] not in in_progress_trade_instance_ids
-    ]
-
-    if len(eligible) < 3:
-      description = f"You only have {len(eligible)} {prestige_tier} badges eligible to throw in — you need at least 3!"
-      num_removed_due_to_trade = len(potential) - len(eligible)
-      if num_removed_due_to_trade >= 1:
-        description += (
-          f"\n\n-# Note that {num_removed_due_to_trade} badges were deemed ineligible because they are involved in pending trades. "
-          "You may want to review your outgoing or incoming trades with `/trade send` and `/trade incoming` before attempting again!"
-        )
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"Not Enough Viable {prestige_tier} Badges to Venture!",
-          description=description,
-          color=discord.Color.red()
-        ).set_footer(text="Try unlocking some others!"),
-        ephemeral=True
-      )
+    if game["seconds_remaining"] <= 0:
+      await ctx.followup.send("This game's six hours are up. Your wager was not placed.", ephemeral=True)
+      await self._confront_game(game, "risk")
       return
+    self._schedule_confront(game)
 
-    selected = random.sample(eligible, 3)
-    await db_add_game_player(game['id'], user_id)
-
-    risked_badges = [await db_get_badge_instance_by_badge_info_id(user_id, b['badge_info_id'], prestige=prestige) for b in selected]
-
-    # Toss the badges in!
-    for instance in selected:
-      await throw_badge_into_continuum(instance, user_id, current_game_id=game['id'])
-    await self._cancel_tongo_related_trades(user_id, selected)
-    # Grant the user a dividend for playing
-    await db_increment_tongo_dividends(user_id)
+    risked_badges = await self._place_wager(ctx, prestige, game=game)
+    if not risked_badges:
+      return
+    await self._cancel_tongo_related_trades(user_id, risked_badges)
 
     await ctx.followup.send(embed=discord.Embed(
       title="Risk Acknowledged!",
@@ -696,8 +472,7 @@ class Tongo(commands.Cog):
 
     # Embed flavor
     description = f"### **{edf(member.display_name)}** has joined the table!\n\nA new challenger appears! Player {player_count} has entered the game with **3 {prestige_tier} Badges** from their unlocked/uncrystallized inventory, and they have been granted **1** Tongo Dividend!"
-    if self.auto_confront.next_iteration:
-      description += f"\n\nThis Tongo game will confront {humanize.naturaltime(self.auto_confront.next_iteration)}."
+    description += f"\n\nThis Tongo game will confront <t:{game['created_epoch'] + TONGO_DURATION_SECONDS}:R>."
 
     embed = discord.Embed(
       title=f"TONGO! {prestige_tier} Badges Risked!",
@@ -775,9 +550,75 @@ class Tongo(commands.Cog):
         badge_info_id, prestige_level = consortium_result
         await self._invoke_zek_consortium(badge_info_id, prestige_level, game_id=game['id'])
 
-    if confront_needed:
-      await self._trigger_necessary_autoconfront("risk")
 
+
+  async def _send_games_blocked(self, ctx: discord.ApplicationContext):
+    zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
+    megalomaniacal = await self.bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
+    await ctx.followup.send(embed=discord.Embed(
+      title="Tongo Temporarily Disabled",
+      description=f"Tongo games are currently on hiatus for a minute.\n\nStay tuned to {zeks_table.mention} and/or {megalomaniacal.mention} for updates.",
+      color=discord.Color.orange()
+    ), ephemeral=True)
+
+  async def _send_existing_game(self, ctx: discord.ApplicationContext, game):
+    if game and game["status"] == "in_progress":
+      title = "Tongo Already In Progress"
+      description = f"Tongo game #{game['id']} is in progress and is closed to new wagers."
+    elif game and await db_is_user_in_game(game["id"], ctx.author.id):
+      title = "Already Participating"
+      description = "You've already joined this Tongo game!"
+      if ctx.author.id == int(game["chair_user_id"]):
+        description += "\n\nPlus you're the one that started it!"
+    elif game:
+      title = "Tongo Already In Progress"
+      description = "There's already an ongoing Tongo game!\n\nUse `/tongo risk` to join!"
+    else:
+      title = "Tongo Table Changed"
+      description = "Another game started first and has since closed. Use `/tongo index` to check the table."
+
+    await ctx.followup.send(embed=discord.Embed(
+      title=title, description=description, color=discord.Color.red()
+    ), ephemeral=True)
+
+  async def _place_wager(self, ctx: discord.ApplicationContext, prestige: int, *, game=None):
+    game_id = game["id"] if game else None
+    result = await db_place_tongo_wager(ctx.author.id, prestige, game_id=game_id)
+    if result.status == "placed":
+      if game is None:
+        self._schedule_confront(result.game)
+      return result.badges
+    if result.status == "blocked":
+      await self._send_games_blocked(ctx)
+      return
+    if result.status == "game_active":
+      await self._send_existing_game(ctx, await db_get_active_game())
+      return
+    if result.status == "already_joined":
+      await self._send_existing_game(ctx, game)
+      return
+    if result.status == "game_closed":
+      await ctx.followup.send(embed=discord.Embed(
+        title="Tongo Game Closed",
+        description="That game closed before your wager was placed. Use `/tongo index` to check the table.",
+        color=discord.Color.red()
+      ), ephemeral=True)
+      await self._confront_game(game, "risk")
+      return
+
+    tier = PRESTIGE_TIERS[prestige]
+    description = f"You only have {len(result.badges)} {tier} badges eligible to throw in — you need at least 3!"
+    if result.trade_count:
+      description += (
+        f"\n\n-# Note that {result.trade_count} badges were deemed ineligible because they are involved in pending trades. "
+        "You may want to review your outgoing or incoming trades with `/trade send` and `/trade incoming` before attempting again!"
+      )
+    action = "Risk" if game else "Venture"
+    await ctx.followup.send(embed=discord.Embed(
+      title=f"Not Enough Viable {tier} Badges to {action}!",
+      description=description,
+      color=discord.Color.red()
+    ).set_footer(text="Try unlocking some others!"), ephemeral=True)
 
   async def _cancel_tongo_related_trades(self, user_discord_id, selected_badges: list[dict]):
     trades_to_cancel = await db_get_related_tongo_badge_trades(user_discord_id, selected_badges)
@@ -873,9 +714,11 @@ class Tongo(commands.Cog):
 
 
   async def _invoke_zek_consortium(self, badge_info_id: int, prestige_level: int, game_id: int):
-    # Create a Consortium Reward with specified prestige level
-    instance = await create_new_badge_instance(None, badge_info_id, prestige_level=prestige_level, event_type="tongo_consortium_investment")
-    await db_add_to_continuum(instance['badge_instance_id'], None, game_id=game_id, via_consortium=True)
+    # Create a Consortium reward only while this specific game is still open.
+    instance_id = await db_make_consortium_investment(game_id, badge_info_id, prestige_level)
+    if instance_id is None:
+      return
+    instance = await db_get_badge_instance_by_id(instance_id)
 
     consortium_embed = discord.Embed(
       title=f"A *{PRESTIGE_TIERS[prestige_level]} Consortium* has been formed!",
@@ -923,7 +766,7 @@ class Tongo(commands.Cog):
     user_discord_id = ctx.user.id
     user_member = await self.bot.current_guild.fetch_member(user_discord_id)
 
-    active_tongo = await db_get_open_game()
+    active_tongo = await db_get_active_game()
     if not active_tongo:
       await ctx.followup.send(embed=discord.Embed(
         title="No Tongo Game In Progress",
@@ -931,9 +774,15 @@ class Tongo(commands.Cog):
         color=discord.Color.red()
       ), ephemeral=True)
       return
+    if active_tongo["status"] != "open":
+      await self._send_existing_game(ctx, active_tongo)
+      return
 
-    # Ensure that the piece-of-shit timer is running or if we need to confront the damn game if it's expired somehow
-    confront_needed = await self._ensure_auto_confront_active_or_confront_needed("index")
+    if active_tongo["seconds_remaining"] <= 0:
+      await ctx.followup.send("This game's six hours are up. Checking its results.", ephemeral=True)
+      await self._confront_game(active_tongo, "index")
+      return
+    self._schedule_confront(active_tongo)
 
     await ctx.followup.send(embed=discord.Embed(
       title="Index Request Processed!",
@@ -953,8 +802,7 @@ class Tongo(commands.Cog):
     tongo_continuum_chunks = [tongo_continuum_badges[i:i + 20] for i in range(0, len(tongo_continuum_badges), 20)]
 
     description = f"Index requested by **{edf(user_member.display_name)}**! Displaying the status of the current game of Tongo!"
-    if self.auto_confront.next_iteration:
-      description += f"\n\nThis Tongo game will confront {humanize.naturaltime(self.auto_confront.next_iteration)}."
+    description += f"\n\nThis Tongo game will confront <t:{active_tongo['created_epoch'] + TONGO_DURATION_SECONDS}:R>."
 
     # First embed
     confirmation_embed = discord.Embed(
@@ -1015,8 +863,6 @@ class Tongo(commands.Cog):
     zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
     await send_continuum_images_to_channel(zeks_table, continuum_images)
 
-    if confront_needed:
-      await self._trigger_necessary_autoconfront("index")
 
   @tongo.command(
     name="dividends",
@@ -1072,454 +918,143 @@ class Tongo(commands.Cog):
   #   / _ |__ __/ /____  ____/ ___/__  ___  / _/______  ___  / /_
   #  / __ / // / __/ _ \/___/ /__/ _ \/ _ \/ _/ __/ _ \/ _ \/ __/
   # /_/ |_\_,_/\__/\___/    \___/\___/_//_/_//_/  \___/_//_/\__/
-  @tasks.loop(hours=6)
-  async def auto_confront(self):
-    try:
-      if self.first_auto_confront:
-        self.first_auto_confront = False
-        return
+  async def _confront_game(self, game, source: str):
+    settlement = await db_settle_tongo_game(game["id"], force=(source == "referee"))
+    if settlement is None:
+      return None
 
-      active_tongo = await db_get_open_game()
-      if not active_tongo:
-        self.auto_confront.cancel()
-        return
+    # Only the winner of the database claim announces this game's result.
+    timer = self._confront_timers.pop(game["id"], None)
+    if timer:
+      timer.cancel()
+    if settlement.status == "cancelled":
+      chair = await self.bot.current_guild.fetch_member(int(game["chair_user_id"]))
+      await self._announce_cancellation(chair)
+    else:
+      await self._announce_settlement(settlement)
+    return settlement.status
 
-      tongo_players = await db_get_players_for_game(active_tongo['id'])
-      active_tongo_chair_id = int(active_tongo['chair_user_id'])
-      active_chair = await self.bot.current_guild.fetch_member(active_tongo_chair_id)
-
-      # If we never got enough players, end the game and notify the chair
-      if len(tongo_players) < 2:
-        await db_update_game_status(active_tongo['id'], 'cancelled')
-        # Alert the channel
-        zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-        await zeks_table.send(embed=discord.Embed(
-            title="TONGO! Auto-Canceled!",
-            description=f"Whoops, the Tongo game started by {active_chair.display_name} didn't get any other takers and the "
-                        "time has run out! Game has been automatically canceled.",
-            color=discord.Color.red()
-          )
-        )
-        # Alert the chair
-        try:
-          canceled_embed = discord.Embed(
-            title="TONGO! Auto-Canceled!",
-            description=f"Hey there {active_chair.display_name}, looks like time ran out on your Tongo game and there were not "
-                  "enough players. Your game has been automatically canceled.",
-            color=discord.Color.red()
-          )
-          canceled_embed.set_footer(
-            text="Note: You can use /settings to enable or disable these messages."
-          )
-          await active_chair.send(embed=canceled_embed)
-        except discord.Forbidden as e:
-          logger.info(f"Unable to Tongo auto-cancel message to {active_chair.display_name}, they have their DMs closed.")
-          pass
-        self.auto_confront.cancel()
-        self.first_auto_confront = True
-        return
-
-      await self._perform_confront(active_tongo, active_chair)
-      self.auto_confront.cancel()
-      self.first_auto_confront = True
-    except Exception as e:
-      log_manual_exception(e, 'auto_confront error')
-
-  async def _perform_confront(self, active_tongo, active_chair):
-    try:
-      players = await db_get_players_for_game(active_tongo['id'])
-      player_ids = [int(p['user_discord_id']) for p in players]
-      liquidation_result = None
-
-      # Build wishlist snapshots before any transfer take place
-      wishlist_snapshots = {}
-      for p in players:
-        user_id = int(p['user_discord_id'])
-        raw_wishlist = await db_get_simple_wishlist_badges(user_id)
-        wishlist_filenames = {b['badge_filename'] for b in raw_wishlist}
-        wishlist_snapshots[user_id] = wishlist_filenames
-
-      # Execute the transfers
-      player_distribution = await self._execute_confront_distribution(active_tongo['id'], player_ids)
-      remaining_badges = await db_get_full_continuum_badges()
-      # Execute potential liquidation
-      try:
-        liquidation_result = await self._handle_liquidation(active_tongo['id'], remaining_badges, player_ids)
-      except Exception as e:
-        liquidation_result = None
-        log_manual_exception(e, 'Liquidation Error')
-        pass
-      # Executions complete, mark game as resolved
-      await db_update_game_status(active_tongo['id'], 'resolved')
-
-      # Send main channel results embed
-      results_embeds = await build_confront_results_embeds(active_chair, remaining_badges)
-      zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-
-      channel_message = None
-      if len(results_embeds) > 0:
-        continuum_paginator = TongoPaginator(
-          pages=results_embeds,
-          show_indicator=True,
-          custom_buttons=self.tongo_buttons,
-          use_default_buttons=False,
-          timeout=300,
-          author_check=False
-        )
-        channel_message = await zeks_table.send(embed=continuum_paginator.pages[0], view=continuum_paginator)
-        continuum_paginator.message = channel_message
-        await continuum_paginator.edit(channel_message) # Replace contents of the message with the actual Paginator
-
-      # Send per-player results embeds
-      for user_id, badge_instance_ids in player_distribution.items():
-        member = await self.bot.current_guild.fetch_member(user_id)
-
-        if badge_instance_ids:
-          badges_received = [
-            await db_get_badge_instance_by_id(instance_id)
-            for instance_id in badge_instance_ids
-          ]
-          wishlist_filenames = wishlist_snapshots.get(user_id, set())
-          wishlist_filenames_received = [
-            b['badge_filename'] for b in badges_received if b['badge_filename'] in wishlist_filenames
-          ]
-
-          received_image, received_image_url = await generate_badge_trade_images(
-            badges_received,
-            f"Badges Won By {member.display_name}",
-            f"{len(badges_received)} Badges"
-          )
-
-          dividends_rewarded = 0
-          if len(badge_instance_ids) < 3:
-            dividends_rewarded = 3 - len(badge_instance_ids)
-            await db_increment_tongo_dividends(user_id, amount=dividends_rewarded)
-
-          player_embed = await build_confront_player_embed(member, badges_received, wishlist_filenames_received, dividends_rewarded)
-          player_embed.set_image(url=received_image_url)
-          player_message = await zeks_table.send(embed=player_embed, file=received_image)
-
-          jump_url = channel_message.jump_url if channel_message else player_message.jump_url
-          dm_embed = build_confront_dm_embed(member, badges_received, wishlist_filenames_received, jump_url, dividends_rewarded)
-          try:
-            await member.send(embed=dm_embed)
-          except discord.Forbidden:
-            logger.info(f"Unable to DM {member.display_name} — DMs closed.")
-        else:
-          dividends_rewarded = 3
-          await db_increment_tongo_dividends(user_id, amount=dividends_rewarded)
-
-          channel_embed = build_confront_no_rewards_embed(member, dividends_rewarded)
-          await zeks_table.send(embed=channel_embed)
-
-          dm_embed = build_confront_dm_embed(member, [], [], channel_message.jump_url, dividends_rewarded)
-          try:
-            await member.send(embed=dm_embed)
-          except discord.Forbidden:
-            logger.info(f"Unable to DM {member.display_name} — DMs closed.")
-
-      # Send liquidation results embeds (if a liquidation did in fact occur)
-      if liquidation_result:
-        member = await self.bot.current_guild.fetch_member(liquidation_result['beneficiary_id'])
-        reward = liquidation_result['beneficiary_reward']
-        removed = liquidation_result['tongo_badges_to_remove']
-
-        # Main embed
-        await zeks_table.send(embed=build_liquidation_embed(member, reward, removed))
-
-        # Liquidated image
-        removal_image, removal_image_url = await generate_badge_trade_images(removed, "Badges Liquidated", f"{len(removed)} Badges Liquidated")
-        await zeks_table.send(embed=build_liquidation_removal_embed(removed, removal_image_url), file=removal_image)
-
-        # Endowment image
-        main_color_tuple = discord.Color.gold().to_rgb()
-        badge_frames = await generate_singular_badge_slot(reward, border_color=main_color_tuple)
-
-        endowment_file = None
-        if len(badge_frames) > 1:
-          # We might throw a crystallized one in here at some point?
-          buf = await encode_webp(badge_frames)
-          endowment_file = discord.File(buf, filename='liquidation_reward.webp')
-        else:
-          endowment_file = buffer_image_to_discord_file(badge_frames[0], 'liquidation_reward.png')
-
-        endowment_embed = discord.Embed(
-          title=f"{member.display_name}'s Liquidation Endowment",
-          description=f"## {reward['badge_name']} [{PRESTIGE_TIERS[reward['prestige_level']]}]",
-          color=discord.Color.gold()
-        )
-        endowment_embed.set_image(url=f"attachment://{endowment_file.filename}")
-        await zeks_table.send(embed=endowment_embed, file=endowment_file)
-
-        # DM
-        try:
-          await member.send(embed=build_liquidation_dm_embed(member, reward))
-        except discord.Forbidden:
-          logger.info(f"Unable to DM {member.display_name} about liquidation — DMs closed.")
-
-      # Refresh final continuum and send images to channel
-      updated = await db_get_full_continuum_badges()
-      if updated:
-        images = await generate_paginated_continuum_images(updated)
-        await send_continuum_images_to_channel(zeks_table, images)
-    except Exception as e:
-      logger.exception("Unhandled exception in Tongo _perform_confront")
-      log_manual_exception(e, "Unhandled exception in Tongo _perform_confront")
-
-  async def _execute_confront_distribution(self, game_id: int, player_ids: list[int]) -> dict[int, set[int]]:
-    continuum_records = await db_get_full_continuum_badges()
-    if not continuum_records:
-      return {}
-
-    continuum_distribution: set[int] = set()
-    player_distribution: dict[int, set[int]] = {pid: set() for pid in player_ids}
-    player_inventories: dict[int, dict[int, set[int]]] = {}  # {player_id: {prestige_level: set(info_ids)}}
-    player_wishlists: dict[int, set[int]] = {}
-    player_prestige: dict[int, int] = {}
-
-    # Build inventory, active wants (wishlist), and prestige data
-    for player_id in player_ids:
-      # Prestige
-      echelon_progress = await db_get_echelon_progress(player_id)
-      prestige = echelon_progress['current_prestige_tier'] if echelon_progress else 0
-      player_prestige[player_id] = prestige
-
-      # Full inventory across all prestiges (*explictly* pass `prestige=None` here to get all badges at ALL prestiges)
-      inventory = await db_get_user_badge_instances(player_id, prestige=None)
-      prestige_inventory: dict[int, set[int]] = defaultdict(set)
-      for item in inventory:
-        prestige_inventory[item['prestige_level']].add(item['badge_info_id'])
-      player_inventories[player_id] = prestige_inventory
-
-      # Wishlist for *current* prestige only
-      active_wants = await db_get_active_wants(player_id, prestige)
-      wishlist_info_ids = set(b['badge_info_id'] for b in active_wants)
-      player_wishlists[player_id] = wishlist_info_ids
-
-    # Shuffle the deck
-    random.shuffle(player_ids)
-    random.shuffle(continuum_records)
-
-    turn_index = 0
-    players_with_max_badges = set()
-    players_with_no_assignable_badges = set()
-
-    while continuum_records and (len(players_with_max_badges) + len(players_with_no_assignable_badges)) < len(player_ids):
-      current_player = player_ids[turn_index % len(player_ids)]
-      prestige_limit = player_prestige[current_player]
-
-      if current_player in players_with_max_badges or current_player in players_with_no_assignable_badges:
-        turn_index += 1
-        continue
-
-      selected_badge = None
-      for badge in continuum_records:
-        badge_prestige = badge['prestige_level']
-        if badge_prestige > prestige_limit:
-          continue
-
-        info_id = badge['badge_info_id']
-        owned_at_this_prestige = info_id in player_inventories[current_player].get(badge_prestige, set())
-        # wishlist = player_wishlists[current_player]
-
-        if owned_at_this_prestige:
-          continue
-
-        # if info_id in wishlist:
-        #   selected_badge = badge
-        #   break
-
-        selected_badge = badge
-        break
-
-      if not selected_badge:
-        players_with_no_assignable_badges.add(current_player)
-        turn_index += 1
-        continue
-
-      instance_id = selected_badge['source_instance_id']
-      player_distribution[current_player].add(instance_id)
-      continuum_distribution.add(instance_id)
-      continuum_records.remove(selected_badge)
-
-      if len(player_distribution[current_player]) >= 3:
-        players_with_max_badges.add(current_player)
-
-      turn_index += 1
-
-    # Assign badges atomically and record rewards
-    success = await self.transfer_all_tongo_rewards(game_id, player_distribution)
-    if not success:
-      # Sad Trombone Noises
-      await db_update_game_status(game_id, 'error')
-      maintainer = await self.bot.current_guild.fetch_member(config["maintainer_user_id"])
-      await maintainer.send(embed=discord.Embed(title="Tongo Blew Up...", description="Check the logs.", color=discord.Color.red()))
-      failure_embed = discord.Embed(
-        title="Please Stand By",
-        description="Tongo is suffering Technical Difficulties.\n\nNew game creation has been temporarily disabled and the proper authorities have been notified...",
+  async def _announce_cancellation(self, active_chair):
+    # Alert the channel
+    zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
+    await zeks_table.send(embed=discord.Embed(
+        title="TONGO! Auto-Canceled!",
+        description=f"Whoops, the Tongo game started by {active_chair.display_name} didn't get any other takers and the "
+                    "time has run out! Game has been automatically canceled.",
         color=discord.Color.red()
       )
-      failure_embed.set_image(url="https://i.imgur.com/jkm7cnA.gif")
-      zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
-      await zeks_table.send(embed=failure_embed)
-      raise RuntimeError("Tongo reward transfer failed, transaction rolled back")
+    )
+    # Alert the chair
+    try:
+      canceled_embed = discord.Embed(
+        title="TONGO! Auto-Canceled!",
+        description=f"Hey there {active_chair.display_name}, looks like time ran out on your Tongo game and there were not "
+              "enough players. Your game has been automatically canceled.",
+        color=discord.Color.red()
+      )
+      canceled_embed.set_footer(
+        text="Note: You can use /settings to enable or disable these messages."
+      )
+      await active_chair.send(embed=canceled_embed)
+    except discord.Forbidden:
+      logger.info(f"Unable to Tongo auto-cancel message to {active_chair.display_name}, they have their DMs closed.")
 
-    return player_distribution
+  async def _announce_settlement(self, settlement):
+    # Send main channel results embed
+    results_embeds = build_confront_results_embeds(settlement.remaining)
+    zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
 
+    continuum_paginator = TongoPaginator(
+      pages=results_embeds,
+      show_indicator=True,
+      custom_buttons=self.tongo_buttons,
+      use_default_buttons=False,
+      timeout=300,
+      author_check=False
+    )
+    channel_message = await zeks_table.send(embed=continuum_paginator.pages[0], view=continuum_paginator)
+    continuum_paginator.message = channel_message
+    await continuum_paginator.edit(channel_message) # Replace contents of the message with the actual Paginator
 
-  async def transfer_all_tongo_rewards(self, game_id: int, player_distribution: dict[int, set[int]]) -> bool:
-    """
-    Transfers all Tongo rewards to players in a single transaction.
-    Rolls back everything if any one transfer fails.
+    # Send per-player results embeds
+    for user_id, badges_received in settlement.badges.items():
+      member = await self.bot.current_guild.fetch_member(user_id)
+      dividends_rewarded = 3 - len(badges_received)
+      if badges_received:
+        wishlist_filenames = settlement.wishlists.get(user_id, set())
+        wishlist_filenames_received = [
+          b['badge_filename'] for b in badges_received if b['badge_filename'] in wishlist_filenames
+        ]
 
-    Args:
-      game_id (int): ID of the Tongo game
-      player_distribution (dict): Mapping of user_id -> set of badge_instance_ids
+        received_image, received_image_url = await generate_badge_trade_images(
+          badges_received,
+          f"Badges Won By {member.display_name}",
+          f"{len(badges_received)} Badges"
+        )
 
-    Returns:
-      bool: True if successful, False if any failure occurred
-    """
-    async with AgimusTransactionDB(dictionary=True) as db:
+        player_embed = await build_confront_player_embed(member, badges_received, wishlist_filenames_received, dividends_rewarded)
+        player_embed.set_image(url=received_image_url)
+        await zeks_table.send(embed=player_embed, file=received_image)
+
+        dm_embed = build_confront_dm_embed(member, badges_received, wishlist_filenames_received, channel_message.jump_url, dividends_rewarded)
+        try:
+          await member.send(embed=dm_embed)
+        except discord.Forbidden:
+          logger.info(f"Unable to DM {member.display_name} — DMs closed.")
+      else:
+        channel_embed = build_confront_no_rewards_embed(member, dividends_rewarded)
+        await zeks_table.send(embed=channel_embed)
+
+        dm_embed = build_confront_dm_embed(member, [], [], channel_message.jump_url, dividends_rewarded)
+        try:
+          await member.send(embed=dm_embed)
+        except discord.Forbidden:
+          logger.info(f"Unable to DM {member.display_name} — DMs closed.")
+
+    # Send liquidation results embeds (if a liquidation did in fact occur)
+    liquidation_result = settlement.liquidation
+    if liquidation_result:
+      member = await self.bot.current_guild.fetch_member(liquidation_result['beneficiary_id'])
+      reward = await db_get_badge_instance_by_id(liquidation_result['beneficiary_reward_id'])
+      removed = liquidation_result['tongo_badges_to_remove']
+
+      # Main embed
+      await zeks_table.send(embed=build_liquidation_embed(member, reward, removed))
+
+      # Liquidated image
+      removal_image, removal_image_url = await generate_badge_trade_images(removed, "Badges Liquidated", f"{len(removed)} Badges Liquidated")
+      await zeks_table.send(embed=build_liquidation_removal_embed(removed, removal_image_url), file=removal_image)
+
+      # Endowment image
+      main_color_tuple = discord.Color.gold().to_rgb()
+      badge_frames = await generate_singular_badge_slot(reward, border_color=main_color_tuple)
+
+      endowment_file = None
+      if len(badge_frames) > 1:
+        # We might throw a crystallized one in here at some point?
+        buf = await encode_webp(badge_frames)
+        endowment_file = discord.File(buf, filename='liquidation_reward.webp')
+      else:
+        endowment_file = buffer_image_to_discord_file(badge_frames[0], 'liquidation_reward.png')
+
+      endowment_embed = discord.Embed(
+        title=f"{member.display_name}'s Liquidation Endowment",
+        description=f"## {reward['badge_name']} [{PRESTIGE_TIERS[reward['prestige_level']]}]",
+        color=discord.Color.gold()
+      )
+      endowment_embed.set_image(url=f"attachment://{endowment_file.filename}")
+      await zeks_table.send(embed=endowment_embed, file=endowment_file)
+
+      # DM
       try:
-        await db.begin()
+        await member.send(embed=build_liquidation_dm_embed(member, reward))
+      except discord.Forbidden:
+        logger.info(f"Unable to DM {member.display_name} about liquidation — DMs closed.")
 
-        for player_user_id, instance_ids in player_distribution.items():
-          for instance_id in instance_ids:
-            # Fetch instance and validate
-            await db.execute("SELECT owner_discord_id, badge_info_id, prestige_level FROM badge_instances WHERE id = %s", (instance_id,))
-            row = await db.fetchone()
-
-            if not row:
-              logger.error(f"[TONGO] Failed to fetch badge instance {instance_id}")
-              raise RuntimeError("Badge instance missing")
-
-            from_user_id = row['owner_discord_id']
-            badge_info_id = row['badge_info_id']
-            prestige_level = row['prestige_level']
-
-            if from_user_id == player_user_id:
-              logger.warning(f"[TONGO] Instance {instance_id} already owned by {player_user_id}.")
-              raise RuntimeError("Instance already owned by user")
-
-            # Ensure user doesn't already own this badge_info_id at this prestige
-            await db.execute("""
-              SELECT 1 FROM badge_instances
-              WHERE owner_discord_id = %s AND badge_info_id = %s AND prestige_level = %s AND active = TRUE
-            """, (player_user_id, badge_info_id, prestige_level))
-            if await db.fetchone():
-              logger.warning(f"[TONGO] User {player_user_id} already owns badge_info_id {badge_info_id} at prestige {prestige_level}.")
-              raise RuntimeError("Duplicate badge assignment")
-
-            # Perform transfer
-            await db.execute(
-              "UPDATE badge_instances SET owner_discord_id = %s, locked = FALSE WHERE id = %s",
-              (player_user_id, instance_id)
-            )
-
-            await db.execute(
-              """
-              INSERT INTO badge_instance_history (badge_instance_id, from_user_id, to_user_id, event_type)
-              VALUES (%s, %s, %s, 'tongo_reward')
-              """,
-              (instance_id, from_user_id, player_user_id)
-            )
-
-            await db.execute(
-              "DELETE FROM tongo_continuum WHERE source_instance_id = %s",
-              (instance_id,)
-            )
-
-            await db.execute(
-              """
-              INSERT IGNORE INTO tongo_game_rewards (game_id, user_discord_id, badge_instance_id)
-              VALUES (%s, %s, %s)
-              """,
-              (game_id, player_user_id, instance_id)
-            )
-
-            # Check if badge is on the player's wishlist and lock it if so
-            await db.execute("""
-              SELECT 1 FROM badge_instances_wishlists
-              WHERE user_discord_id = %s AND badge_info_id = %s
-            """, (player_user_id, badge_info_id))
-            if await db.fetchone():
-              await db.execute("UPDATE badge_instances SET locked = TRUE WHERE id = %s", (instance_id,))
-
-        await db.commit()
-        return True
-
-      except Exception as e:
-        await db.rollback()
-        logger.exception("[TONGO] Transaction rollback during multi-reward transfer")
-        log_manual_exception(e, "TONGO multi-reward failure")
-        return False
-
-
-  async def _handle_liquidation(self, game_id: int, tongo_continuum: list[dict], player_ids: list[int]) -> Optional[dict]:
-    if len(tongo_continuum) < MINIMUM_LIQUIDATION_CONTINUUM or len(player_ids) < MINIMUM_LIQUIDATION_PLAYERS:
-      return None
-
-    if random.random() > 0.33:
-      return None
-
-    liquidation_result = await self._determine_liquidation(tongo_continuum, player_ids, game_id)
-    if not liquidation_result:
-      return None
-
-    badge_to_grant = liquidation_result['badge_to_grant']
-    badge_info_id = badge_to_grant['badge_info_id']
-    prestige_level = badge_to_grant['prestige_level']
-    beneficiary_id = liquidation_result['beneficiary_id']
-
-    # Create a new instance using utility helper that tracks origin reason
-    reward_instance = await create_new_badge_instance(beneficiary_id, badge_info_id, prestige_level=prestige_level, event_type='liquidation_endowment')
-    if not reward_instance:
-      return None
-    liquidation_result['beneficiary_reward'] = reward_instance
-    await db_add_game_reward(game_id, beneficiary_id, reward_instance['badge_instance_id'])
-
-    # Liquidate the selected badges
-    for badge in liquidation_result['tongo_badges_to_remove']:
-      await db_remove_from_continuum(badge['source_instance_id'])
-      await liquidate_badge_instance(badge['source_instance_id'])
-
-    return liquidation_result
-
-
-  async def _determine_liquidation(self, continuum: list[dict], tongo_players: list[int], game_id: int) -> Optional[dict]:
-    players = tongo_players.copy()
-    random.shuffle(players)
-
-    for player_id in players:
-      echelon_progress = await db_get_echelon_progress(player_id)
-      prestige = echelon_progress['current_prestige_tier'] if echelon_progress else 0
-      active_wants = await db_get_active_wants(player_id, prestige)
-
-      if len(active_wants) < MINIMUM_AVARICE_QUOTIENT / 3:
-        continue
-
-      badge_to_grant = random.choice(active_wants)
-      badge_to_grant['prestige_level'] = prestige
-
-      # Protect consortium-tossed badges from liquidation if they were added in the last 3 games
-      recent_game_ids = await db_get_last_n_game_ids(3)
-      available_badges = [
-        b for b in continuum
-        if not (b.get('added_via_consortium') and b.get('game_id') in recent_game_ids)
-      ]
-      random.shuffle(available_badges)
-      badges_to_remove = available_badges[:3]
-
-      liquidation_result = {
-        'beneficiary_id': player_id,
-        'badge_to_grant': badge_to_grant,
-        'tongo_badges_to_remove': badges_to_remove
-      }
-
-      return liquidation_result
-
-    return None
-
+    # Render the continuum as it stood when this round committed.
+    if settlement.remaining:
+      images = await generate_paginated_continuum_images(settlement.remaining)
+      await send_continuum_images_to_channel(zeks_table, images)
 
   # ___________      .__.__                  _____
   # \_   _____/____  |__|  |   ___________ _/ ____\____
@@ -1527,111 +1062,54 @@ class Tongo(commands.Cog):
   #  |     \   / __ \|  |  |__\___ \  / __ \|  | \  ___/
   #  \___  /  (____  /__|____/____  >(____  /__|  \___  >
   #      \/        \/             \/      \/          \/
-  async def _ensure_auto_confront_active_or_confront_needed(self, source: str):
-    """
-    Going full nuclear on this goddamn thing.
-
-    Ensures that the auto_confront timer is running if a game is active.
-    If time has already elapsed, it triggers confrontation immediately.
-    Used to prevent the timer from being lost due to reboots, or runtime errors,
-    or whatever mysterious bullshit keeps happening that has thus-far been untraceable.
-
-    Args:
-      source: "reboot", "index", or "risk" — for messaging context
-      silent: suppresses output if True (e.g. from /tongo risk)
-    """
-    active_tongo = await db_get_open_game()
-    if not active_tongo:
+  def _schedule_confront(self, game, delay=None):
+    game_id = game["id"]
+    if game_id in self._confront_timers:
       return False
-
-    if self.auto_confront.next_iteration is not None:
-      # Timer is already running — no need to do anything
-      return False
-
-    try:
-      chair_id = int(active_tongo['chair_user_id'])
-      chair = await self.bot.current_guild.fetch_member(chair_id)
-      zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-    except Exception as e:
-      logger.warning(f"Failed to recover Tongo game state: {e}")
-      return False
-
-    # Ensure UTC timezone
-    time_created = active_tongo['created_at']
-    if time_created.tzinfo is None:
-      time_created = time_created.replace(tzinfo=timezone.utc)
-
-    now = datetime.now(timezone.utc)
-    elapsed = now - time_created
-    remaining = TONGO_AUTO_CONFRONT_TIMEOUT - elapsed
-
-    if remaining.total_seconds() <= 0:
-      # True because we need to actually confront the fucking thing
-      return True
-    else:
-      # Still time left, just restart the timer
-      if self.auto_confront.is_running():
-        self.auto_confront.cancel()
-      self.first_auto_confront = True
-      self.auto_confront.change_interval(seconds=remaining.total_seconds())
-      self.auto_confront.start()
-
-      if source == "reboot":
-        # Only give an indication that we recovered,
-        # and lock out further consortium activations (since we don't know prior state),
-        # if the source is a true reboot where we've lost the in-memory flag...
-        embed = discord.Embed(
-          title="REBOOT DETECTED! Resuming Tongo...",
-          description="We had a game in progress! ***Rude!***\n\n"
-                      f"The current game started by **{chair.display_name}** has been resumed.\n\n"
-                      f"This Tongo game has {humanize.naturaltime(now + remaining)} left before it ends!",
-          color=discord.Color.red()
-        )
-        embed.set_image(url="https://i.imgur.com/K4hUjh6.gif")
-        embed.set_footer(
-          text=f"Ferengi Rule of Acquisition {random.choice(rules_of_acquisition)}",
-          icon_url="https://i.imgur.com/GTN4gQG.jpg"
-        )
-        await zeks_table.send(embed=embed)
-      elif source in ("index", "risk"):
-        # Otherwise just log the recovery and play non-chalant while whistling with hands in pockets...
-        logger.info(f"Tongo timer recovered from {source}: {remaining.total_seconds()}s remaining.")
-
-      # No auto-confront triggered, we're safe to return False
-      return False
-
-  async def _trigger_necessary_autoconfront(self, source: str):
-    # Apparently the timer expired, trigger the goddamn confrontation ourselves...
-    active_tongo = await db_get_open_game()
-    if not active_tongo:
-      logger.error("We somehow got into a _trigger_necessary_autoconfront() without an active game... ???")
-      return
-
-    try:
-      chair_id = int(active_tongo['chair_user_id'])
-      chair = await self.bot.current_guild.fetch_member(chair_id)
-      zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
-    except Exception as e:
-      logger.warning(f"Failed to recover Tongo game state: {e}")
-      return False
-
-    title = "DOWNTIME DETECTED! Confronting Tongo..." if source == "reboot" else "Timer Expired! Confronting..."
-    embed = discord.Embed(
-      title=title,
-      description=f"**Heywaitaminute!!!** The game started by **{chair.display_name}** never confronted in time. Confronting now!",
-      color=discord.Color.red()
+    seconds = game["seconds_remaining"] if delay is None else delay
+    self._confront_timers[game_id] = asyncio.get_running_loop().call_later(
+      max(0, seconds), self._timer_expired, game
     )
-    embed.set_image(url="https://i.imgur.com/t5dZu6O.gif")
-    embed.set_footer(
-      text=f"Ferengi Rule of Acquisition {random.choice(rules_of_acquisition)}",
-      icon_url="https://i.imgur.com/GTN4gQG.jpg"
-    )
-    await zeks_table.send(embed=embed)
+    return True
 
-    await self._perform_confront(active_tongo, chair)
-    if self.auto_confront.is_running():
-      self.auto_confront.cancel()
-    self.first_auto_confront = True
+  def _timer_expired(self, game):
+    self._confront_timers.pop(game["id"], None)
+    task = asyncio.create_task(self._run_confront_timer(game))
+    self._timer_tasks.add(task)
+    task.add_done_callback(self._timer_finished)
+
+  def _timer_finished(self, task):
+    self._timer_tasks.discard(task)
+    if not task.cancelled() and (error := task.exception()):
+      logger.error("Tongo auto-confront failed", exc_info=error)
+
+  async def _run_confront_timer(self, game):
+    try:
+      await self._confront_game(game, "timer")
+    except OperationalError as exc:
+      if exc.args[0] in (1205, 1213, 2002, 2003, 2006, 2013):
+        self._schedule_confront(game, delay=60)
+      raise
+
+  async def _recover_confront(self, game, source: str):
+    if game["seconds_remaining"] <= 0:
+      return await self._confront_game(game, source)
+    if self._schedule_confront(game) and source == "reboot":
+      chair = await self.bot.current_guild.fetch_member(int(game["chair_user_id"]))
+      zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
+      embed = discord.Embed(
+        title="REBOOT DETECTED! Resuming Tongo...",
+        description="We had a game in progress! ***Rude!***\n\n"
+                    f"The current game started by **{chair.display_name}** has been resumed.\n\n"
+                    f"This Tongo game will end <t:{game['created_epoch'] + TONGO_DURATION_SECONDS}:R>.",
+        color=discord.Color.red()
+      )
+      embed.set_image(url="https://i.imgur.com/K4hUjh6.gif")
+      embed.set_footer(
+        text=f"Ferengi Rule of Acquisition {random.choice(rules_of_acquisition)}",
+        icon_url="https://i.imgur.com/GTN4gQG.jpg"
+      )
+      await zeks_table.send(embed=embed)
 
   # __________        _____
   # \______   \ _____/ ____\___________   ____   ____
@@ -1644,7 +1122,6 @@ class Tongo(commands.Cog):
   @tongo_referee_group.command(name="toggle_block_tongo", description="(ADMIN RESTRICTED) Enable or disable Tongo games.")
   @commands.check(user_check)
   async def toggle_block_tongo(self, ctx: discord.ApplicationContext, block: bool):
-    self.block_new_games = block
     await db_set_tongo_block_new_games(block)
     await ctx.respond(
       embed=discord.Embed(
@@ -1668,23 +1145,12 @@ class Tongo(commands.Cog):
         color=discord.Color.red()
       ), ephemeral=True)
 
-    try:
-      chair = await self.bot.current_guild.fetch_member(int(active_game['chair_user_id']))
-    except Exception as e:
-      logger.warning(f"Could not fetch Tongo chair user: {e}")
-      return await ctx.respond(embed=discord.Embed(
-        title="Failed to Confront",
-        description="Could not fetch the chair for the current game. Check user ID validity.",
-        color=discord.Color.red()
-      ), ephemeral=True)
-
-    await self._perform_confront(active_game, chair)
-    self.auto_confront.cancel()
-    self.first_auto_confront = True
-
+    status = await self._confront_game(active_game, "referee")
+    if status is None:
+      return await ctx.respond("Another handler already closed or claimed that game.", ephemeral=True)
     await ctx.respond(embed=discord.Embed(
       title="Tongo Game Confronted!",
-      description=f"The current game chaired by {chair.display_name} has been forcefully ended and resolved.",
+      description=f"Game #{active_game['id']} is **{status}**.",
       color=discord.Color.gold()
     ), ephemeral=True)
 
@@ -1728,14 +1194,6 @@ class Tongo(commands.Cog):
 #
 # UTILS
 #
-async def throw_badge_into_continuum(instance, user_id, current_game_id):
-  """
-  Utility to place a badge into the continuum and, importantly, revoke the current user's ownership
-  """
-  await db_add_to_continuum(instance['badge_instance_id'], user_id, game_id=current_game_id, via_consortium=False)
-  await transfer_badge_instance(instance['badge_instance_id'], None, 'tongo_risk')
-
-
 async def send_continuum_images_to_channel(trade_channel, continuum_images):
   # We can only attach up to 10 files per message, so send them in chunks if needed
   file_chunks = [continuum_images[i:i + 10] for i in range(0, len(continuum_images), 10)]
@@ -1752,11 +1210,9 @@ async def send_continuum_images_to_channel(trade_channel, continuum_images):
 
 
 # Messaging Utils
-async def build_confront_results_embeds(active_chair: discord.Member, remaining_badges: list[dict]) -> list[discord.Embed]:
+def build_confront_results_embeds(remaining_badges: list[dict]) -> list[discord.Embed]:
   title = "TONGO! Complete!"
   description= "Distributing Badges from The Great Material Continuum!"
-
-  embeds = []
 
   first_embed = discord.Embed(
     title=title,
@@ -1769,34 +1225,31 @@ async def build_confront_results_embeds(active_chair: discord.Member, remaining_
     icon_url="https://i.imgur.com/GTN4gQG.jpg"
   )
 
-  if remaining_badges:
-    if len(remaining_badges) < 20:
-      if remaining_badges:
-        first_embed.add_field(
-          name="Remaining Badges In The Great Material Continuum!",
-          value="\n".join([f"* {b['badge_name']} [{PRESTIGE_TIERS[b['prestige_level']]}]" for b in remaining_badges]),
-          inline=False
-        )
-      embeds.append(first_embed)
-    else:
-      embeds.append(first_embed)
-      # Chunk the continuum into 20-badge chunks
-      continuum_chunks = [remaining_badges[i:i + 20] for i in range(0, len(remaining_badges), 20)]
-      for page_idx, t_chunk in enumerate(continuum_chunks):
-        embed = discord.Embed(
-          title=f"The Great Material Continuum (Page {page_idx + 1} of {len(continuum_chunks)})",
-          color=discord.Color.dark_purple()
-        )
-        embed.add_field(
-          name="Remaining Badges in the Continuum!",
-          value="\n".join([f"* {b['badge_name']} [{PRESTIGE_TIERS[b['prestige_level']]}]" for b in t_chunk]),
-          inline=False
-        )
-        embed.set_footer(
-          text=f"Ferengi Rule of Acquisition {random.choice(rules_of_acquisition)}",
-          icon_url="https://i.imgur.com/GTN4gQG.jpg"
-        )
-        embeds.append(embed)
+  embeds = [first_embed]
+  if 0 < len(remaining_badges) < 20:
+    first_embed.add_field(
+      name="Remaining Badges In The Great Material Continuum!",
+      value="\n".join(f"* {b['badge_name']} [{PRESTIGE_TIERS[b['prestige_level']]}]" for b in remaining_badges),
+      inline=False
+    )
+  elif remaining_badges:
+    # Chunk the continuum into 20-badge chunks
+    continuum_chunks = [remaining_badges[i:i + 20] for i in range(0, len(remaining_badges), 20)]
+    for page_idx, t_chunk in enumerate(continuum_chunks):
+      embed = discord.Embed(
+        title=f"The Great Material Continuum (Page {page_idx + 1} of {len(continuum_chunks)})",
+        color=discord.Color.dark_purple()
+      )
+      embed.add_field(
+        name="Remaining Badges in the Continuum!",
+        value="\n".join([f"* {b['badge_name']} [{PRESTIGE_TIERS[b['prestige_level']]}]" for b in t_chunk]),
+        inline=False
+      )
+      embed.set_footer(
+        text=f"Ferengi Rule of Acquisition {random.choice(rules_of_acquisition)}",
+        icon_url="https://i.imgur.com/GTN4gQG.jpg"
+      )
+      embeds.append(embed)
 
   return embeds
 
@@ -1949,43 +1402,22 @@ def build_liquidation_removal_embed(badges: list[dict], removal_image_url) -> di
 #        \__>           \/              \/     \/
 
 async def db_get_related_tongo_badge_trades(user_discord_id, selected_user_badges):
-  badge_filenames = [b['badge_filename'] for b in selected_user_badges]
-
-  placeholders = ', '.join(['%s'] * len(badge_filenames))
-
+  instance_ids = [b["badge_instance_id"] for b in selected_user_badges]
+  placeholders = ", ".join(["%s"] * len(instance_ids))
   async with AgimusDB(dictionary=True) as query:
-    sql = f'''
-      SELECT t.*
-
-      FROM badge_instance_trades AS t
-      LEFT JOIN trade_offered_badge_instances AS to_i ON t.id = to_i.trade_id
-      LEFT JOIN trade_requested_badge_instances AS tr_i ON t.id = tr_i.trade_id
-
-      JOIN badge_instances AS b1 ON to_i.badge_instance_id = b1.id
-      JOIN badge_instances AS b2 ON tr_i.badge_instance_id = b2.id
-
-      JOIN badge_info AS bi1 ON b1.badge_info_id = bi1.id
-      JOIN badge_info AS bi2 ON b2.badge_info_id = bi2.id
-
+    await query.execute(f"""
+      SELECT t.* FROM badge_instance_trades t
       WHERE t.status IN ('pending', 'active')
         AND (t.requestor_id = %s OR t.requestee_id = %s)
-        AND (
-          bi1.badge_filename IN ({placeholders})
-          OR bi2.badge_filename IN ({placeholders})
-        )
-      GROUP BY t.id
-    '''
-
-    vals = (
-      user_discord_id,
-      user_discord_id,
-      *badge_filenames,
-      *badge_filenames
-    )
-
-    await query.execute(sql, vals)
-    trades = query.fetchall()
-    return trades
+        AND (EXISTS (
+          SELECT 1 FROM trade_offered_badge_instances o
+          WHERE o.trade_id = t.id AND o.badge_instance_id IN ({placeholders})
+        ) OR EXISTS (
+          SELECT 1 FROM trade_requested_badge_instances r
+          WHERE r.trade_id = t.id AND r.badge_instance_id IN ({placeholders})
+        ))
+    """, (str(user_discord_id), str(user_discord_id), *instance_ids, *instance_ids))
+    return await query.fetchall()
 
 
 # _________                __  .__                           .___

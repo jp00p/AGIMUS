@@ -1,157 +1,195 @@
-from datetime import datetime
+import asyncio
+from contextlib import suppress
+from functools import partial
 
 import discord
 
+from common.config_utils import config
 from common.discord_bot import bot
-from utils.database import AgimusDB
 from utils.settings_utils import db_get_current_xp_enabled_value
-from tasks.wrapped_generation import db_update_wrapped_job_status, db_delete_wrapped_job
+from wrapped import storage
+from wrapped.art import TITLES
+from wrapped.cards import pages_for
+from wrapped.presentation import notice_embed, prepare_card
+from wrapped.sources import public_source
 
-@bot.slash_command(
-  name="wrapped",
-  description="Get your AGIMUS Wrapped for the year!",
-)
-async def wrapped(ctx:discord.ApplicationContext):
+
+class WrappedSession:
+  def __init__(self, scan, owner):
+    self.scan = scan
+    self.owner_id = owner.id
+    self.view = None
+    self.lock = asyncio.Lock()
+    self.unavailable = set()
+
+  async def pages(self, member):
+    row = await storage.recap(self.scan["id"], self.owner_id)
+    if row is None:
+      return {}
+    return {k: v for k, v in pages_for(row, member.guild, member).items() if k not in self.unavailable}
+
+  async def show(self, interaction, pages, key):
+    keys = list(pages)
+    while keys:
+      image = await prepare_card(self.scan, interaction.user, key, pages[key])
+      if image is not None:
+        view = WrappedView(self, keys, key, image, interaction.user)
+        await interaction.edit_original_response(
+          view=view, file=image.file(), attachments=[], allowed_mentions=discord.AllowedMentions.none()
+        )
+        if self.view:
+          self.view.stop()
+        self.view = view
+        return
+      self.unavailable.add(key)
+      index = keys.index(key)
+      keys.remove(key)
+      if keys:
+        key = keys[min(index, len(keys) - 1)]
+    await self.close(interaction)
+
+  async def close(self, interaction):
+    await interaction.followup.send(
+      embed=notice_embed("This recap is no longer available. Run `/wrapped` to open your current recap."),
+      ephemeral=True,
+    )
+    if self.view:
+      # Discord retains the Components V2 flag for the lifetime of the original card.
+      self.view.stop()
+      self.view = None
+      with suppress(discord.NotFound):
+        await interaction.delete_original_response()
+
+
+class WrappedView(discord.ui.DesignerView):
+  def __init__(self, session, keys, key, image, member):
+    super().__init__(timeout=600)
+    self.session, self.key, self.stamp = session, key, image.stamp
+    container = image.container(session.scan["recap_year"], member)
+    index = keys.index(key)
+    controls = discord.ui.ActionRow()
+    for label, offset in (("Back", -1), ("Next", 1)):
+      dest = index + offset
+      button = discord.ui.Button(label=label, disabled=not 0 <= dest < len(keys))
+      button.callback = partial(self.navigate, keys[dest] if 0 <= dest < len(keys) else key)
+      controls.add_item(button)
+    share = discord.ui.Button(label="Share This Card", style=discord.ButtonStyle.primary)
+    share.callback = self.share
+    controls.add_item(share)
+    if image.jump_url:
+      controls.add_item(discord.ui.Button(label="Revisit Original", url=image.jump_url))
+    menu = discord.ui.Select(
+      placeholder=f"Card {index + 1} of {len(keys)}",
+      options=[
+        discord.SelectOption(label=f"{number}/{len(keys)} · {TITLES[k]}", value=k, default=k == key)
+        for number, k in enumerate(keys, 1)
+      ],
+    )
+
+    async def select(interaction):
+      await self.navigate(menu.values[0], interaction)
+
+    menu.callback = select
+    container.add_separator()
+    container.add_item(discord.ui.ActionRow(menu))
+    container.add_item(controls)
+    self.add_item(container)
+
+  async def interaction_check(self, interaction):
+    if interaction.user.id == self.session.owner_id:
+      return True
+    await interaction.response.send_message(
+      embed=notice_embed("Open your own recap with `/wrapped`."), ephemeral=True
+    )
+    return False
+
+  async def navigate(self, target, interaction):
+    await interaction.response.defer()
+    async with self.session.lock:
+      if self.session.view is not self:
+        return
+      pages = await self.session.pages(interaction.user)
+      if not pages:
+        await self.session.close(interaction)
+        return
+      await self.session.show(interaction, pages, target if target in pages else next(iter(pages)))
+
+  async def share(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    async with self.session.lock:
+      if self.session.view is not self:
+        return await interaction.followup.send(
+          embed=notice_embed("Choose Share This Card on the current card."), ephemeral=True
+        )
+      pages = await self.session.pages(interaction.user)
+      if self.key not in pages:
+        return await interaction.followup.send(
+          embed=notice_embed("This card is no longer available to share."), ephemeral=True
+        )
+      channel, member = interaction.channel, interaction.user
+      if not can_share(channel, member):
+        return await interaction.followup.send(
+          embed=notice_embed("Open your recap in a crew-visible channel where you and AGIMUS can post."),
+          ephemeral=True,
+        )
+      image = await prepare_card(self.session.scan, member, self.key, pages[self.key])
+      if image is None or image.stamp != self.stamp:
+        return await interaction.followup.send(
+          embed=notice_embed("This card has changed. Reopen it before sharing."), ephemeral=True
+        )
+      if (
+        not can_share(channel, member) or (await self.session.pages(member)).get(self.key) != pages[self.key]
+      ):
+        return await interaction.followup.send(
+          embed=notice_embed("This card is no longer available to share here."), ephemeral=True
+        )
+      container = image.container(self.session.scan["recap_year"], member)
+      if image.jump_url:
+        container.add_separator()
+        container.add_item(discord.ui.ActionRow(discord.ui.Button(label="Revisit Original", url=image.jump_url)))
+      public = discord.ui.DesignerView(container, store=False)
+      await channel.send(view=public, file=image.file(), allowed_mentions=discord.AllowedMentions.none())
+      await interaction.followup.send(
+        embed=notice_embed("Card shared.", color=discord.Color.green()), ephemeral=True
+      )
+
+
+def can_share(channel, member):
+  if not public_source(channel):
+    return False
+  owner, bot_perms = channel.permissions_for(member), channel.permissions_for(member.guild.me)
+  send = "send_messages_in_threads" if isinstance(channel, discord.Thread) else "send_messages"
+  return (
+    owner.view_channel
+    and owner.attach_files
+    and getattr(owner, send)
+    and getattr(bot_perms, send)
+    and bot_perms.attach_files
+  )
+
+
+@bot.slash_command(name="wrapped", description="Open your private AGIMUS Wrapped recap.")
+async def wrapped(ctx: discord.ApplicationContext):
   await ctx.defer(ephemeral=True)
-  user_discord_id = ctx.author.id
-  user_member = await bot.current_guild.fetch_member(user_discord_id)
-  wrapped_year = datetime.utcnow().year - 1
-
-  xp_enabled = await db_get_current_xp_enabled_value(user_discord_id)
-  if not xp_enabled:
-    await ctx.followup.send(
-      embed=discord.Embed(
-        title="XP Disabled!",
-        description="You have opted out of the XP system so we cannot generate your AGIMUS Wrapped for you.\n\n"
-                    "To re-enable please use `/settings`! Note that it may take some time for enough data to populate for these kinds of reports so you may be out of luck for last year!",
-        color=discord.Color.red()
-      ).set_footer(text="You can always opt-in or opt-out again later on at any time!")
+  if ctx.guild is None or ctx.guild != getattr(bot, "current_guild", None):
+    return await ctx.followup.send(embed=notice_embed("Open your recap aboard The Hood."), ephemeral=True)
+  if not await db_get_current_xp_enabled_value(ctx.author.id):
+    return await ctx.followup.send(
+      embed=notice_embed("Wrapped is available to crew with XP enabled in `/settings`."), ephemeral=True
     )
-    return
-
-  total_wrapped_xp = await db_get_wrapped_total_xp(user_discord_id)
-  if not total_wrapped_xp:
-    await ctx.followup.send(
-      embed=discord.Embed(
-        title=f"No {wrapped_year} Data!",
-        description=f"Sorry, but we didn't record any XP Info for you from {wrapped_year} so we can't generate an AGIMUS Wrapped for you.",
-        color=discord.Color.red()
-      )
+  year = config["commands"]["wrapped"]["year"]
+  scan = await storage.latest_scan(ctx.guild.id, year)
+  if not scan:
+    return await ctx.followup.send(
+      embed=notice_embed(
+        f"The {year} Wrapped recap hasn’t been published yet.", color=discord.Color.blurple()
+      ),
+      ephemeral=True,
     )
-    return
-
-  wrapped_job = await db_get_user_wrapped_job(user_discord_id, wrapped_year)
-
-  if wrapped_job:
-    if wrapped_job['status'] == 'complete' and wrapped_job['video_path']:
-      wrapped_embed = discord.Embed(
-        title=f"{user_member.display_name}'s AGIMUS Wrapped {wrapped_year}",
-        description=f"A look back at {wrapped_year}! Ahhh, memories. The fun, the laughter, the screams as I... wait what were we talking about again?",
-        color=discord.Color.dark_red()
-      )
-      wrapped_embed.set_footer(
-        text="Note: Best viewed in full screen!",
-        icon_url="https://i.imgur.com/DTyVWL2.png"
-      )
-      await ctx.followup.send(
-        embed=wrapped_embed,
-        file=discord.File(wrapped_job['video_path'], filename=f"AGIMUS_Wrapped_{wrapped_year}.mp4")
-      )
-      return
-    elif wrapped_job['status'] in ['pending', 'processing']:
-      queue_position = await db_get_wrapped_queue_position(wrapped_job['job_id'], wrapped_year)
-      queue_embed = discord.Embed(
-        title=f"Your AGIMUS Wrapped {wrapped_year} is still processing.",
-        description=f"You are at position No. {queue_position + 1}.",
-        color=discord.Color.dark_red()
-      )
-      queue_embed.set_footer(
-        text="I'm working as fast as my little robo-tentacles can!",
-        icon_url="https://i.imgur.com/DTyVWL2.png"
-      )
-      await ctx.followup.send(embed=queue_embed)
-      return
-    elif wrapped_job['status'] == 'error':
-      error_embed = discord.Embed(
-        title=f"There was an error processing your Wrapped information.",
-        description=f"Don't worry, we've been notified and VZ is on it (you can DM him too if you want though)! "
-                     "You can queue a new one now and hope for the best, but may want to check with him first too!",
-        color=discord.Color.red()
-      )
-      error_embed.set_footer(
-        text="... fuck.",
-        icon_url="https://i.imgur.com/DTyVWL2.png"
-      )
-      await ctx.followup.send(embed=error_embed)
-
-      # Reset for the next attempt
-      await db_delete_wrapped_job(wrapped_job['job_id'], 'pending')
-      return
-
-  # No job found, add a new one
-  await db_add_new_wrapped_job(user_discord_id, wrapped_year)
-  add_embed = discord.Embed(
-    title=f"Your AGIMUS Wrapped {wrapped_year} request has been added to the queue!",
-    description="I will notify you once it's ready! 🫡",
-    color=discord.Color.dark_red()
-  )
-  add_embed.set_footer(
-    text="This should be interesting!",
-    icon_url="https://i.imgur.com/DTyVWL2.png"
-  )
-  await ctx.followup.send(embed=add_embed)
-
-
-async def db_get_wrapped_total_xp(user_discord_id):
-  async with AgimusDB(dictionary=True) as query:
-    sql = '''
-      SELECT SUM(amount) AS total_xp
-        FROM xp_history
-        WHERE user_discord_id = %s
-          AND time_created >= DATE(CONCAT(YEAR(CURDATE()) - 1, '-01-01'))
-          AND time_created < DATE(CONCAT(YEAR(CURDATE()), '-01-01'));
-    '''
-    vals = (user_discord_id,)
-    await query.execute(sql, vals)
-    row = await query.fetchone()
-  return row['total_xp'] if row['total_xp'] else 0
-
-
-async def db_get_user_wrapped_job(user_discord_id, wrapped_year):
-  async with AgimusDB(dictionary=True) as query:
-    sql = '''
-      SELECT id as job_id, status, video_path
-        FROM wrapped_queue
-          WHERE user_discord_id = %s AND wrapped_year = %s
-          ORDER BY time_created DESC
-        LIMIT 1
-    '''
-    vals = (user_discord_id, wrapped_year)
-    await query.execute(sql, vals)
-    row = await query.fetchone()
-  return row
-
-async def db_get_wrapped_queue_position(job_id, wrapped_year):
-  async with AgimusDB(dictionary=True) as query:
-    sql = '''
-      SELECT COUNT(*) as count
-      FROM wrapped_queue
-      WHERE status = 'pending' AND time_created < (
-        SELECT time_created
-        FROM wrapped_queue
-        WHERE id = %s
-      ) AND wrapped_year = %s
-    '''
-    vals = (job_id, wrapped_year)
-    await query.execute(sql, vals)
-    row = await query.fetchone()
-  return row['count']
-
-async def db_add_new_wrapped_job(user_discord_id, wrapped_year):
-  async with AgimusDB(dictionary=True) as query:
-    sql = '''
-      INSERT INTO wrapped_queue (user_discord_id, status, wrapped_year)
-      VALUES (%s, 'pending', %s)
-    '''
-    vals = (user_discord_id, wrapped_year)
-    await query.execute(sql, vals)
+  session = WrappedSession(scan, ctx.author)
+  pages = await session.pages(ctx.author)
+  if not pages:
+    return await ctx.followup.send(
+      embed=notice_embed(f"No recorded activity for your {scan['recap_year']} recap."), ephemeral=True
+    )
+  await session.show(ctx.interaction, pages, next(iter(pages)))
