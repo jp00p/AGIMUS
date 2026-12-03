@@ -1,4 +1,5 @@
 import random
+from datetime import datetime
 from collections import defaultdict
 
 import discord
@@ -26,12 +27,12 @@ from queries.tongo import (
   db_get_game_by_id,
   db_get_players_for_game,
   db_get_rewards_for_game,
-  db_get_thrown_badge_instance_ids_by_user_for_game,
+  db_get_tongo_refund_users,
+  db_has_tongo_payout,
   db_get_throws_for_game,
   db_remove_from_continuum,
-  db_remove_player_from_game,
+  db_refund_tongo_players,
   db_update_game_status,
-  restore_thrown_badges_to_user,
 )
 from utils.badge_instances import create_new_badge_instance, transfer_badge_instance
 from utils.check_user_access import user_check
@@ -42,6 +43,9 @@ from utils.exception_logger import log_manual_exception
 from utils.prestige import PRESTIGE_TIERS
 from utils.settings_utils import db_get_current_xp_enabled_value
 from utils.string_utils import strip_bullshit
+from wrapped.presentation import notice_embed
+from wrapped.scan import start_scan
+from wrapped.sources import FIRST_YEAR, PACIFIC
 
 
 class Admin(commands.Cog):
@@ -69,6 +73,27 @@ class Admin(commands.Cog):
     return choices
 
   admin_group = discord.SlashCommandGroup('zed_ops', 'Admin-only commands for Badge and Tongo Management.')
+
+  @admin_group.command(name="scan_year", description="Build or resume the annual AGIMUS Wrapped snapshot.")
+  @option("year", int, description="The year to scan.", required=True, min_value=FIRST_YEAR)
+  @option("refresh", bool, description="Rebuild an already published year.", required=False, default=False)
+  @commands.check(user_check)
+  async def scan_year(self, ctx: discord.ApplicationContext, year: int, refresh: bool = False):
+    await ctx.defer(ephemeral=True)
+    title = "AGIMUS Wrapped / Year Scan"
+    if ctx.guild is None or ctx.guild != getattr(self.bot, "current_guild", None):
+      return await ctx.followup.send(
+        embed=notice_embed("Run this command aboard The Hood.", title=title), ephemeral=True
+      )
+    if not FIRST_YEAR <= year <= datetime.now(PACIFIC).year:
+      return await ctx.followup.send(
+        embed=notice_embed(f"Choose a recap year from {FIRST_YEAR} through the current year.", title=title),
+        ephemeral=True,
+      )
+    status = await start_scan(ctx.guild, year, refresh)
+    await ctx.followup.send(
+      embed=notice_embed(status, title=title, color=discord.Color.blurple()), ephemeral=True
+    )
 
   @admin_group.command(name='set_bonus_xp', description='(ADMIN RESTRICTED)')
   @option('enabled', bool, description='Enabled', required=True)
@@ -543,115 +568,95 @@ class Admin(commands.Cog):
   async def manage_tongo_game_players(self, ctx: discord.ApplicationContext, game_id: int):
     await ctx.defer(ephemeral=True)
 
-    tongo_cog = ctx.bot.get_cog('Tongo')
-    if not tongo_cog:
-      embed = discord.Embed(
-        title='Tongo Cog Missing',
-        description='Tongo cog not loaded.',
-        color=discord.Color.red()
-      )
-      return await ctx.respond(embed=embed, ephemeral=True)
+    game = await db_get_game_by_id(game_id)
+    if not game or game["status"] in ("resolved", "in_progress") or await db_has_tongo_payout(game_id):
+      return await ctx.respond(f"Game #{game_id} is unavailable for player refunds.", ephemeral=True)
 
-    players = await db_get_players_for_game(game_id)
-    if not players:
-      embed = discord.Embed(
-        title='No Players Found',
-        description='No players found for that game ID.',
-        color=discord.Color.orange()
-      )
-      return await ctx.respond(embed=embed, ephemeral=True)
+    candidates = await db_get_tongo_refund_users(game_id)
+    if not candidates:
+      return await ctx.respond(f"Game #{game_id} has no players or outstanding wagers.", ephemeral=True)
 
-    members = []
-    for p in players:
-      try:
-        member = await self.bot.current_guild.fetch_member(int(p['user_discord_id']))
-        members.append(member)
-      except Exception as e:
-        logger.warning(f"Could not fetch member {p['user_discord_id']} for game #{game_id}: {e}")
-
-    if not members:
-      embed = discord.Embed(
-        title='No Valid Members Found',
-        description='No valid Discord members found for the given game.',
-        color=discord.Color.red()
-      )
-      return await ctx.respond(embed=embed, ephemeral=True)
+    guild = self.bot.current_guild
 
     class ManageTongoGamesView(discord.ui.View):
-      def __init__(self, cog, game_id: int, members: list[discord.Member]):
+      def __init__(self):
         super().__init__(timeout=120)
-        self.cog = cog
-        self.game_id = game_id
-        self.members = members
-        self.selected_ids = []
-        self.add_item(self.PlayerSelect(self))
+        self.page = 0
+        self.selected_ids = set()
+        self.player_select = discord.ui.Select(placeholder="Select players to remove and refund", min_values=0, row=0)
+        self.player_select.callback = self.select_players
+        self.add_item(self.player_select)
+        if len(candidates) <= 25:
+          self.remove_item(self.previous_page)
+          self.remove_item(self.next_page)
+        self.show_page()
 
-      class PlayerSelect(discord.ui.Select):
-        def __init__(self, view):
-          options = [
-            discord.SelectOption(label=m.display_name, value=str(m.id))
-            for m in view.members
-          ]
-          super().__init__(
-            placeholder='Select players to remove...',
-            min_values=1,
-            max_values=len(options),
-            options=options
-          )
-          self.view_ref = view
+      def show_page(self):
+        start = self.page * 25
+        self.page_ids = candidates[start:start + 25]
+        options = []
+        for uid in self.page_ids:
+          member = guild.get_member(int(uid))
+          label = member.display_name if member else f"User {uid}"
+          options.append(discord.SelectOption(label=label, value=uid, description=uid, default=uid in self.selected_ids))
+        self.player_select.options = options
+        self.player_select.max_values = len(options)
+        self.previous_page.disabled = start == 0
+        self.next_page.disabled = start + 25 >= len(candidates)
+        self.confirm_removal.label = f"Confirm Removal ({len(self.selected_ids)})"
 
-        async def callback(self, interaction):
-          self.view_ref.selected_ids = self.values
-          await interaction.response.send_message(
-            f"Selected {len(self.values)} player(s) for removal. Click confirm to proceed.",
-            ephemeral=True
-          )
+      async def select_players(self, interaction):
+        self.selected_ids.difference_update(self.page_ids)
+        self.selected_ids.update(self.player_select.values)
+        self.show_page()
+        await interaction.response.edit_message(view=self)
 
-      @discord.ui.button(label='Confirm Removal', style=discord.ButtonStyle.red, row=1)
+      @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary, row=1)
+      async def previous_page(self, button, interaction):
+        self.page = max(0, self.page - 1)
+        self.show_page()
+        await interaction.response.edit_message(view=self)
+
+      @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, row=1)
+      async def next_page(self, button, interaction):
+        self.page = min((len(candidates) - 1) // 25, self.page + 1)
+        self.show_page()
+        await interaction.response.edit_message(view=self)
+
+      @discord.ui.button(label="Confirm Removal", style=discord.ButtonStyle.red, row=1)
       async def confirm_removal(self, button, interaction):
         if not self.selected_ids:
-          return await interaction.response.send_message('No players selected.', ephemeral=True)
+          return await interaction.response.send_message("Select at least one player.", ephemeral=True)
 
-        removed_mentions = []
-        refunded_badges = []
+        await interaction.response.defer()
+        refund = await db_refund_tongo_players(game_id, list(self.selected_ids))
+        if refund.status == "closed":
+          description = "This game is already settling or closed to refunds."
+        elif refund.status == "conflict":
+          description = (
+            f"Badge instance #{refund.conflict_instance} has an ownership conflict. "
+            "The selected players and all their wagers were left intact."
+          )
+        elif refund.counts:
+          description = "\n".join(f"<@{uid}> — {count} badge(s) returned" for uid, count in refund.counts.items())
+          if len(description) > 4000:
+            description = f"Processed {len(refund.counts)} players and returned {sum(refund.counts.values())} badges."
+        else:
+          description = "These players have already been removed and have no outstanding wagers."
 
-        for uid in self.selected_ids:
-          uid_int = int(uid)
-          await db_remove_player_from_game(self.game_id, uid_int)
-          removed_mentions.append(f"<@{uid}>")
-
-          game = await db_get_game_by_id(self.game_id)
-          if not game:
-            continue
-
-          badge_ids = await db_get_thrown_badge_instance_ids_by_user_for_game(self.game_id, game['created_at'], uid_int)
-          if badge_ids:
-            await restore_thrown_badges_to_user(uid_int, badge_ids)
-            member = await self.cog.bot.current_guild.fetch_member(uid_int)
-            refunded_badges.append(f"{member.display_name} - {len(badge_ids)} badge(s) refunded")
-
-        desc = 'The following players were removed:\n' + '\n'.join(removed_mentions)
-        if refunded_badges:
-          desc += '\n\nThe following badge throws were refunded:\n' + '\n'.join(refunded_badges)
-
-        await interaction.response.send_message(
-          embed=discord.Embed(
-            title=f"Tongo Game #{self.game_id} Updated",
-            description=desc,
-            color=discord.Color.orange()
-          ),
-          ephemeral=True
+        await interaction.edit_original_response(
+          embed=discord.Embed(title=f"Tongo Game #{game_id} Refunds", description=description, color=discord.Color.orange()),
+          view=None
         )
-
         self.stop()
 
     await ctx.respond(
       embed=discord.Embed(
         title=f"Manage Tongo Game Players #{game_id}",
-        description='Remove players.',
+        description="Remove selected players and return their remaining wagers from this game.",
         color=discord.Color.teal()
       ),
-      view=ManageTongoGamesView(tongo_cog, game_id, members),
+      view=ManageTongoGamesView(),
       ephemeral=True
     )
 
@@ -666,7 +671,26 @@ class Admin(commands.Cog):
   @commands.check(user_check)
   async def set_tongo_game_status(self, ctx, game_id: int, status: str):
     await ctx.defer(ephemeral=True)
-    await db_update_game_status(game_id, status)
+    if not await db_get_game_by_id(game_id):
+      return await ctx.respond(embed=discord.Embed(
+        title="Tongo Game Not Found",
+        description=f"No Tongo game has ID #{game_id}.",
+        color=discord.Color.red()
+      ), ephemeral=True)
+
+    if not await db_update_game_status(game_id, status):
+      if await db_has_tongo_payout(game_id):
+        return await ctx.respond(embed=discord.Embed(
+          title="Tongo Game Already Paid Out",
+          description=f"Game #{game_id} has already distributed rewards and cannot be reopened.",
+          color=discord.Color.red()
+        ), ephemeral=True)
+      return await ctx.respond(embed=discord.Embed(
+        title="Another Tongo Game Is Active",
+        description=f"Game #{game_id} cannot be marked **{status}** while another game is open or in progress.",
+        color=discord.Color.red()
+      ), ephemeral=True)
+
     embed = discord.Embed(
       title='Tongo Status Updated',
       description=f"Tongo game #{game_id} status set to **{status}**.",

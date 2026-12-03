@@ -6,7 +6,7 @@ from discord.ext import commands
 from common.channel_utils import get_channel_id
 from common.db import get_user
 from common.logs import logger
-from utils.database import AgimusDB
+from utils.database import AgimusDB, AgimusTransactionDB
 
 CATEGORY_MEDIA_URLS = {
   "home": "https://i.imgur.com/TfDEuSS.jpg",
@@ -496,20 +496,17 @@ class SettingsView(discord.ui.DesignerView):
     await self._rebuild_view()
     await self._edit_original(interaction)
 
-  def _kickoff_background_delete(self, *, kind: str, user_id: str):
+  def _kickoff_loudbot_purge(self, user_id: str):
     async def _runner():
       try:
-        if kind == "wordcloud":
-          await db_purge_wordcloud_history(user_id)
-        elif kind == "loudbot":
-          await db_purge_loudbot_shouts(user_id)
+        await db_purge_loudbot_shouts(user_id)
       except Exception:
-        logger.exception(f"[settings] background_delete:{kind}:{user_id}")
+        logger.exception(f"[settings] background_delete:loudbot:{user_id}")
 
     try:
       asyncio.create_task(_runner())
     except Exception:
-      logger.exception(f"[settings] background_delete_create_task:{kind}:{user_id}")
+      logger.exception(f"[settings] background_delete_create_task:loudbot:{user_id}")
 
   async def apply_setting(self, interaction: discord.Interaction, key: str, selection: str):
     ok = await self._ack_early(interaction)
@@ -569,14 +566,13 @@ class SettingsView(discord.ui.DesignerView):
         await db_toggle_wordcloud_flag(user_id, True)
       elif selection == "Disable Wordcloud":
         await db_toggle_wordcloud_flag(user_id, False)
-        self._kickoff_background_delete(kind="wordcloud", user_id=user_id)
 
     elif key == "loudbot":
       if selection == "Enable Loudbot":
         await db_toggle_loudbot_flag(user_id, True)
       elif selection == "Disable Loudbot":
         await db_toggle_loudbot_flag(user_id, False)
-        self._kickoff_background_delete(kind="loudbot", user_id=user_id)
+        self._kickoff_loudbot_purge(user_id)
 
     elif key == "tagging":
       if selection == "Enable Tagging":
@@ -655,17 +651,14 @@ async def db_toggle_wishlist_dms(user_id: str, toggle: bool):
 
 
 async def db_toggle_wordcloud_flag(user_id: str, toggle: bool):
-  sql = "UPDATE users SET log_messages = %s WHERE discord_id = %s"
-  vals = (toggle, user_id)
-  async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, vals)
-
-
-async def db_purge_wordcloud_history(user_id: str):
-  sql = "DELETE FROM message_history WHERE user_discord_id = %s"
-  vals = (user_id,)
-  async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, vals)
+  async with AgimusTransactionDB() as db:
+    await db.begin()
+    await db.execute("UPDATE users SET log_messages = %s WHERE discord_id = %s", (toggle, user_id))
+    if not toggle:
+      await db.execute("DELETE FROM message_history WHERE user_discord_id = %s", (user_id,))
+      await db.execute("UPDATE wrapped_recaps SET translator = NULL, word_anchor = NULL WHERE user_id = %s", (user_id,))
+      await db.execute("DELETE FROM wrapped_card_images WHERE user_id = %s AND card = 'translator'", (user_id,))
+    await db.commit()
 
 
 async def db_toggle_loudbot_flag(user_id: str, toggle: bool):

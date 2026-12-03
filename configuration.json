@@ -47,6 +47,7 @@
         "mo-pips-mo-problemz",
         "shimoda-corner",
         "code-47",
+        "deck-36",
         "robot-diagnostics",
         "megalomaniacal-computer-storage",
         "bot-logs",
@@ -72,10 +73,14 @@
         "sicks-bay",
         "rikers-quarters",
         "code-47",
+        "deck-36",
         "mo-pips-mo-problemz",
         "shimoda-corner",
         "mclaughlin-group",
+        "robot-diagnostics",
         "lieutenants-lounge",
+        "slipstream-drive",
+        "uhuras-switchboard",
         "captains-log",
         "bot-setup",
         "bosuns-whistle",
@@ -376,6 +381,7 @@
         "mclaughlin-group",
         "mo-pips-mo-problemz",
         "code-47",
+        "deck-36",
         "robot-diagnostics"
       ],
       "enabled": true,
@@ -684,7 +690,8 @@
     "qget": {
       "channels": [
         "robot-diagnostics",
-        "code-47"
+        "code-47",
+        "deck-36"
       ],
       "enabled": true,
       "data": "data/user-info.json",
@@ -742,6 +749,7 @@
         "mclaughlin-group",
         "mo-pips-mo-problemz",
         "code-47",
+        "deck-36",
         "robot-diagnostics"
       ],
       "enabled": true,
@@ -813,7 +821,8 @@
     "speak": {
       "allowed_roles": [
         "Admiral",
-        "Captain"
+        "Captain",
+        "Chief Engineer"
       ],
       "enabled": true,
       "data": null,
@@ -1044,10 +1053,13 @@
         "plasma-vent",
         "sicks-bay",
         "lieutenants-lounge",
+        "slipstream-drive",
+        "uhuras-switchboard",
         "mclaughlin-group",
         "mo-pips-mo-problemz",
         "shimoda-corner",
         "code-47",
+        "deck-36",
         "robot-diagnostics",
         "megalomaniacal-computer-storage",
         "bot-logs",
@@ -1125,7 +1137,15 @@
       "parameters": []
     },
     "wrapped": {
+      "year": 2026,
       "channels": [],
+      "excluded_channels": [
+        "code-47", "deck-36", "mo-pips-mo-problemz", "shimoda-corner",
+        "mclaughlin-group", "robot-diagnostics", "lieutenants-lounge", "slipstream-drive",
+        "uhuras-switchboard", "captains-log", "bot-setup", "bosuns-whistle",
+        "shipwide-announcements", "rules-and-info", "first-contact", "roles-and-pronouns",
+        "channel-guide", "transporter-log"
+      ],
       "enabled": true,
       "data": null,
       "parameters": []
@@ -1166,6 +1186,11 @@
       ],
       "enabled": true,
       "data": null,
+      "parameters": []
+    },
+    "zed_ops scan_year": {
+      "allowed_user_ids": [735658100958298154],
+      "enabled": true,
       "parameters": []
     },
     "zed_ops clear_crystal_effects_cache": {

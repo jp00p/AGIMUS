@@ -233,7 +233,7 @@ async def db_get_simple_wishlist_badges(user_discord_id: str) -> list[dict]:
     return await db.fetchall()
 
 
-async def db_get_active_wants(user_discord_id: str, prestige_level: int) -> list[dict]:
+async def db_get_active_wants(user_discord_id: str, prestige_level: int, *, cursor=None) -> list[dict]:
   """
   Returns a list of badges in the user’s wishlist that they don’t have at this prestige
   """
@@ -255,6 +255,9 @@ async def db_get_active_wants(user_discord_id: str, prestige_level: int) -> list
       )
     ORDER BY bi.badge_name ASC;
   '''
+  if cursor is not None:
+    await cursor.execute(sql, (user_discord_id, prestige_level))
+    return await cursor.fetchall()
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (user_discord_id, prestige_level))
     return await db.fetchall()
