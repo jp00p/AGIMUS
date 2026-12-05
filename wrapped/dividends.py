@@ -4,26 +4,88 @@ import re
 from collections import defaultdict
 
 from queries.tongo_payouts import DIVIDEND_REWARDS
+from utils.string_utils import escape_discord_formatting
 
-# The old replicator announcement identified its recipient in the final paragraph.
-_OVERRIDE_PRICE = re.compile(
-  r"\*\* has redeemed \*\*([0-9]+)\*\* Dividends and the use of a \*\*Ferengi Crystal Replicator Override!\*\*$"
+_MENTION = re.compile(r"<@!?(\d+)>")
+_OVERRIDE = re.compile(
+  r"\*\*(.+)\*\* has redeemed \*\*([0-9]+)\*\* Dividends and the use of a \*\*Ferengi Crystal Replicator Override!\*\*"
 )
-_MEMBER_MENTION = re.compile(r"<@!?(\d+)>")
+_NAMED = re.compile(
+  r"\*\*(.+)\*\* has redeemed \*\*([0-9]+)\*\* Dividends and received a \*\*(Crystal Pattern Buffer|Guaranteed Wishlist Badge)!\*\*"
+)
 
 
-def earlier_override(message):
+def add_amount(amounts, key, quantity, cost):
+  line = amounts.setdefault(key, [0, 0])
+  line[0] += quantity
+  line[1] += cost
+
+
+def record_owner(owners, name, uid):
+  # A shared or reused display name stays ambiguous regardless of scan order.
+  if owners.setdefault(name, uid) != uid:
+    owners[name] = None
+
+
+def collect_receipt(message, receipts):
   if message.webhook_id or len(message.embeds) != 1:
-    return None
+    return
   embed = message.embeds[0]
   if embed.title != "Dividends Redeemed!" or not embed.description:
-    return None
-  first, _, remainder = embed.description.partition("\n\n")
-  price = _OVERRIDE_PRICE.search(first)
-  recipients = set(_MEMBER_MENTION.findall(remainder.rpartition("\n\n")[2]))
-  if not price or len(recipients) != 1:
-    return None
-  return recipients.pop(), int(price[1])
+    return
+  parts = embed.description.split("\n\n")
+  override = _OVERRIDE.fullmatch(parts[0])
+  if override and len(parts) > 1:
+    recipients = set(_MENTION.findall(parts[-1]))
+    if len(recipients) == 1:
+      uid = recipients.pop()
+      record_owner(receipts["owners"], override[1], uid)
+      add_amount(receipts["overrides"], uid, 1, int(override[2]))
+  elif len(parts) >= 2 and (named := _NAMED.fullmatch(parts[1])):
+    reward = "buffer" if named[3] == "Crystal Pattern Buffer" else "wishlist"
+    amounts = receipts["named"].setdefault(named[1], {})
+    add_amount(amounts, reward, 1, int(named[2]))
+
+
+async def apply_receipts(db, guild, checkpoints, spending):
+  by_user = defaultdict(dict)
+  named = defaultdict(dict)
+  owners = {}
+  for receipts in checkpoints:
+    for uid, (quantity, cost) in receipts["overrides"].items():
+      add_amount(by_user[uid], "replication", quantity, cost)
+    for name, uid in receipts["owners"].items():
+      record_owner(owners, name, uid)
+    for name, amounts in receipts["named"].items():
+      for reward, (quantity, cost) in amounts.items():
+        add_amount(named[name], reward, quantity, cost)
+
+  if named:
+    # Registration and nickname changes record the Discord ID alongside the display
+    # name. Mention-bearing override announcements also establish historical names.
+    await db.execute("""
+      SELECT discord_id AS uid, name FROM users WHERE name IS NOT NULL
+      UNION ALL SELECT user_discord_id, old_alias FROM user_aliases
+      UNION ALL SELECT user_discord_id, new_alias FROM user_aliases
+    """)
+    for row in await db.fetchall():
+      name = escape_discord_formatting(row["name"])
+      if name in named:
+        record_owner(owners, name, str(row["uid"]))
+    # A current nickname alone cannot establish who used it before the ledger.
+    for member in guild.members:
+      name = escape_discord_formatting(member.display_name)
+      if name in owners:
+        record_owner(owners, name, str(member.id))
+    for name, amounts in named.items():
+      uid = owners.get(name)
+      if uid:
+        for reward, (quantity, cost) in amounts.items():
+          add_amount(by_user[uid], reward, quantity, cost)
+        spending[uid]["matched_by_name"] = True
+
+  for uid, amounts in by_user.items():
+    apply_earlier_purchases(spending[uid], amounts)
 
 
 def empty_statement():
@@ -88,18 +150,23 @@ async def statements(db, period, user_id=None):
   return result
 
 
-def add_earlier_overrides(statement, quantity, cost):
-  unitemized = statement["unitemized"]
-  if unitemized is not None:
-    if cost > unitemized:
-      # The old bot announced the grant before debiting the balance. When the
-      # balance cannot support that charge, only the granted reward is known.
-      statement["earlier_overrides"] += quantity
-      return
+def apply_earlier_purchases(statement, amounts):
+  # Older announcements preceded the debit. A known balance that cannot cover
+  # the receipts establishes quantities only, without favoring one reward type.
+  cost = sum(spent for _, spent in amounts.values())
+  balance = statement["unitemized"]
+  priced = balance is None or balance >= cost
+  if priced and balance is not None:
     statement["unitemized"] -= cost
-  purchase = statement["purchases"].setdefault("replication", [0, 0])
-  purchase[0] += quantity
-  purchase[1] += cost
+  for reward, (quantity, spent) in amounts.items():
+    if reward == "wishlist":
+      # The badge grant and its Discord announcement describe the same reward.
+      statement["earlier_wishlists"] = max(0, statement["earlier_wishlists"] - quantity)
+    if priced:
+      add_amount(statement["purchases"], reward, quantity, spent)
+    else:
+      key = {"buffer": "earlier_buffers", "wishlist": "earlier_wishlists", "replication": "earlier_overrides"}[reward]
+      statement[key] = statement.get(key, 0) + quantity
 
 
 def has_spending(statement):
@@ -108,6 +175,7 @@ def has_spending(statement):
     and (
       statement["purchases"]
       or statement["unitemized"]
+      or statement.get("earlier_buffers")
       or statement["earlier_wishlists"]
       or statement["earlier_overrides"]
     )
@@ -117,25 +185,42 @@ def has_spending(statement):
 def spend_details(statement):
   """Produce the same monetary totals, item labels and coverage notes for PNG and alt text."""
   statement = statement or empty_statement()
-  rows = [
-    (reward["label"], *statement["purchases"].get(key, (0, 0))) for key, reward in DIVIDEND_REWARDS.items()
-  ]
   unitemized = statement["unitemized"]
-  total = sum(spent for _, _, spent in rows) + (unitemized or 0)
+  incomplete = unitemized is None or unitemized > 0
+  unpriced = {
+    "buffer": statement.get("earlier_buffers", 0),
+    "wishlist": statement["earlier_wishlists"],
+    "replication": statement["earlier_overrides"],
+  }
+  total = sum(spent for _, spent in statement["purchases"].values()) + (unitemized or 0)
   label = "Recorded Dividends Spent" if unitemized is None else "Dividends Spent"
+  rows = []
+  for key, reward in DIVIDEND_REWARDS.items():
+    quantity, spent = statement["purchases"].get(key, (0, 0))
+    granted = quantity + unpriced[key]
+    qty_text = f"{granted:,}" if granted or not incomplete else "—"
+    if unpriced[key] and quantity:
+      spend_text = f"{spent:,}+"
+    elif unpriced[key] or (not quantity and incomplete):
+      spend_text = "-"
+    else:
+      spend_text = f"{spent:,}"
+    rows.append((reward["label"], qty_text, spend_text))
+
   notes = []
   if unitemized:
     notes.append(f"{unitemized:,} dividend{'s' if unitemized != 1 else ''} without an itemized receipt.")
-  elif unitemized is None:
+  elif statement.get("matched_by_name"):
+    notes.append("Earlier receipts matched by display name.")
+  elif incomplete:
     notes.append("Earlier purchases may be missing receipts.")
-  grants = []
-  for key, singular in (
-    ("earlier_wishlists", "wishlist grant"),
-    ("earlier_overrides", "replicator override"),
-  ):
-    qty = statement[key]
-    if qty:
-      grants.append(f"{qty:,} earlier {singular}{'s' if qty != 1 else ''}")
-  if grants:
-    notes.append("No price on file for " + " and ".join(grants) + ".")
+  legend = []
+  if any("—" in row[1:] for row in rows):
+    legend.append("— means unknown.")
+  if any(amount.endswith("+") for _, _, amount in rows):
+    legend.append("+ marks a partial amount.")
+  if unitemized and statement.get("matched_by_name"):
+    legend.append("Older receipts matched by name.")
+  if legend:
+    notes.append(" ".join(legend))
   return label, total, rows, notes

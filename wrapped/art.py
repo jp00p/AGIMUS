@@ -520,8 +520,8 @@ def ferengi(c, p):
   for i, (reward, quantity, spent) in enumerate(rows):
     y = 431 + 53 * i
     c.text(108, y, reward, 22, width=386)
-    c.text(580, y, f"{quantity:,}", 22, MONO, align="right", width=71)
-    c.text(715, y, f"{spent:,}", 23, BOLD, AMBER if spent else MUTED, align="right", width=111)
+    c.text(580, y, quantity, 22, MONO, align="right", width=71)
+    c.text(715, y, spent, 23, BOLD, MUTED if spent in ("0", "—") else AMBER, align="right", width=111)
     c.rule(108, y + 35, 716)
   for i, note in enumerate(notes):
     c.text(108, 597 + 31 * i, note, 18, SANS, MUTED, width=609)
