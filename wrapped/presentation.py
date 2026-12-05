@@ -33,7 +33,7 @@ CARD_REVISIONS = {
   "subspace": 2,
   "shaka": 2,
   "crystals": 3,
-  "ferengi": 2,
+  "ferengi": 3,
   "target_lock": 2,
 }
 _image_locks = WeakValueDictionary()
@@ -159,7 +159,10 @@ def alt_text(key, p, name, year):
     )
   elif key == "ferengi":
     label, total, rows, notes = spend_details(p["dividends"])
-    purchases = ". ".join(f"{reward}: {qty:,} purchases, {spent:,} dividends" for reward, qty, spent in rows)
+    purchases = ". ".join(
+      f"{reward}: quantity {qty if qty != '—' else 'unknown'}, dividends {amount if amount != '—' else 'unknown'}"
+      for reward, qty, amount in rows
+    )
     info = (
       f"{label}: {total:,}. {purchases}. {p['games']:,} games played, {p['chaired']:,} chaired. "
       f"Your own badge came back {p['returned']:,} times. " + " ".join(notes)

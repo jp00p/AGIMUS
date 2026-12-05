@@ -32,23 +32,18 @@ def better(ref, previous):
   return previous is None or (ref["total"], -ref["id"]) > (previous["total"], -previous["id"])
 
 
-async def scan_channel(channel, start, end, boards, overrides_before=None, users=None):
+async def scan_channel(channel, start, end, boards, receipts_before=None, users=None):
   if users is None:
     users = {}
   # Forums store their messages in post threads. An empty interval can reuse the checkpoint as-is.
   if isinstance(channel, discord.ForumChannel) or start >= end:
     return users
   temba = is_temba(channel)
-  earlier_overrides = users.get("_earlier_overrides", {})
+  receipts = users.get("_shop_receipts", {"owners": {}, "overrides": {}, "named": {}})
   after = discord.Object(id=discord.utils.time_snowflake(start) - 1)
   async for msg in channel.history(after=after, before=end, oldest_first=True, limit=None):
-    if overrides_before and msg.created_at < overrides_before and msg.author.id == channel.guild.me.id:
-      receipt = dividends.earlier_override(msg)
-      if receipt:
-        recipient, cost = receipt
-        line = earlier_overrides.setdefault(recipient, [0, 0])
-        line[0] += 1
-        line[1] += cost
+    if receipts_before and msg.created_at < receipts_before and msg.author.id == channel.guild.me.id:
+      dividends.collect_receipt(msg, receipts)
     if not ordinary(msg):
       continue
     meme = temba and image_source(msg)
@@ -77,8 +72,8 @@ async def scan_channel(channel, start, end, boards, overrides_before=None, users
           for r in sorted(msg.reactions, key=lambda r: (-r.count, str(r.emoji)))[:3]
         ]
       user[key] = ref
-  if overrides_before:
-    users["_earlier_overrides"] = earlier_overrides
+  if receipts_before:
+    users["_shop_receipts"] = receipts
   return users
 
 
@@ -204,23 +199,23 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
   """,
     [(scan_id, cid, pid) for cid, pid in parents.items()],
   )
-  # The old replicator announced the amount and mentioned the recipient. Stop
+  # Old shop announcements predate the itemized database ledger. Stop
   # at the first committed redemption so a modern announcement cannot also count.
   await db.execute("SELECT UNIX_TIMESTAMP(MIN(redeemed_at)) AS first_receipt FROM tongo_dividend_redemptions")
   first_receipt = (await db.fetchone())["first_receipt"]
-  overrides_before = (
+  receipts_before = (
     min(end, datetime.fromtimestamp(first_receipt, timezone.utc)) if first_receipt is not None else end
   )
   zeks = {
     cid
     for cid, channel in channels.items()
     if isinstance(channel, discord.TextChannel)
-    and overrides_before > start
+    and receipts_before > start
     and in_channel_list(channel, ("zeks-table",))
   }
   await db.execute(
     """
-    SELECT channel_id, result IS NULL AS pending, JSON_CONTAINS_PATH(result, 'one', '$._earlier_overrides') AS checked_overrides
+    SELECT channel_id, result IS NULL AS pending, JSON_CONTAINS_PATH(result, 'one', '$._shop_receipts') AS checked_receipts
       FROM wrapped_scan_channels WHERE scan_id = %s
   """,
     (scan_id,),
@@ -229,7 +224,7 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
   pending = [
     r["channel_id"]
     for r in checkpoints
-    if r["pending"] or (r["channel_id"] in zeks and not r["checked_overrides"])
+    if r["pending"] or (r["channel_id"] in zeks and not r["checked_receipts"])
   ]
   await db.execute(
     """
@@ -252,12 +247,12 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
       saved = await db.fetchone()
       if saved and saved["result"] is not None:
         prior = json.loads(saved["result"])
-        if cid in zeks and "_earlier_overrides" not in prior:
+        if cid in zeks and "_shop_receipts" not in prior:
           prior = None
         else:
           since = datetime.fromtimestamp(baseline["cutoff"], timezone.utc)
     try:
-      result = await scan_channel(channel, since, end, boards, overrides_before if cid in zeks else None, prior)
+      result = await scan_channel(channel, since, end, boards, receipts_before if cid in zeks else None, prior)
     except (discord.Forbidden, discord.NotFound):
       # Discard partial results from channels that became inaccessible.
       parents.pop(cid, None)
@@ -280,6 +275,7 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
   word_parents = {cid: pid for cid, pid in parents.items() if wordcloud_source(channels[cid])}
   word_results = await statistics.translators(db, period, word_parents)
 
+  shop_checkpoints = []
   candidates = defaultdict(list)
   # Read one checkpoint at a time; never load an entire server's message history.
   for cid in parents:
@@ -288,8 +284,10 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
     )
     saved = (await db.fetchone())["result"]
     checkpoint = json.loads(saved or "{}")
-    for uid, (quantity, cost) in checkpoint.pop("_earlier_overrides", {}).items():
-      dividends.add_earlier_overrides(spending[uid], quantity, cost)
+    checkpoint.pop("_earlier_overrides", None)
+    receipts = checkpoint.pop("_shop_receipts", None)
+    if cid in zeks and receipts:
+      shop_checkpoints.append(receipts)
     for uid, v in checkpoint.items():
       if "meme_months" in v:
         facts[uid]["meme_months"] = v["meme_months"]
@@ -311,6 +309,7 @@ async def run_locked(db, guild, year, refresh, ready, full_rebuild=False):
       facts[uid]["target_lock"] = ref
       break
 
+  await dividends.apply_receipts(db, guild, shop_checkpoints, spending)
   for uid, statement in spending.items():
     if uid in facts or dividends.has_spending(statement):
       facts[uid]["dividends"] = statement
