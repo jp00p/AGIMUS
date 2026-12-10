@@ -1178,6 +1178,13 @@
             "memoryalpha": "Unnatural_Selection_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.12.07",
+                    "episode": "White Yoda",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/white-yoda-tng-s2e7",
+                    "order": 654,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.16",
                     "episode": "Space Mengele",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f11952f8c66377375feba1",

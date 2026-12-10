@@ -860,7 +860,15 @@
             "episode": "05",
             "imdb": "tt0708452",
             "memoryalpha": "The_Apple_(episode)",
-            "podcasts": [],
+            "podcasts": [
+                {
+                    "airdate": "2026.12.04",
+                    "episode": "Military Flower",
+                    "link": "https://shows.acast.com/greatest-trek/episodes/military-flower-tos-s2e5",
+                    "order": 403,
+                    "title": "Greatest Trek"
+                }
+            ],
             "season": "02",
             "stills": [
                 "https://image.tmdb.org/t/p/original/jZ0qfUdpiDWSU0aGGjfA23LnbBC.jpg",
