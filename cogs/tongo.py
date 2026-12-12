@@ -289,8 +289,8 @@ class Tongo(commands.Cog):
   #  | |/ / -_) _ \/ __/ // / __/ -_)
   #  |___/\__/_//_/\__/\_,_/_/  \__/
   @tongo.command(
-    name="venture",
-    description="Risk 3 Badges and begin a game of Tongo!"
+    name="play",
+    description="Wager three badges to start a Tongo game or join the open table."
   )
   @option(
     name="prestige",
@@ -299,7 +299,7 @@ class Tongo(commands.Cog):
     autocomplete=autocomplete_prestige_tiers
   )
   @commands.check(access_check)
-  async def venture(self, ctx: discord.ApplicationContext, prestige: str):
+  async def play(self, ctx: discord.ApplicationContext, prestige: str):
     await ctx.defer(ephemeral=True)
 
     if (await db_get_tongo_settings())["block_new_games"]:
@@ -314,16 +314,15 @@ class Tongo(commands.Cog):
     prestige = parse_prestige_tier(prestige)
     prestige_tier = PRESTIGE_TIERS[prestige]
 
-    existing_game = await db_get_active_game()
-    if existing_game:
-      await self._send_existing_game(ctx, existing_game)
+    result = await self._place_wager(ctx, prestige)
+    if not result:
+      return
+    await self._cancel_tongo_related_trades(user_id, result.badges)
+    if int(result.game["chair_user_id"]) != user_id:
+      await self._announce_join(ctx, member, prestige_tier, result.game, result.badges)
       return
 
-    ventured_badges = await self._place_wager(ctx, prestige)
-    if not ventured_badges:
-      return
-    await self._cancel_tongo_related_trades(user_id, ventured_badges)
-
+    ventured_badges = result.badges
     await ctx.followup.send(
       embed=discord.Embed(
         title="Venture Acknowledged!",
@@ -407,55 +406,7 @@ class Tongo(commands.Cog):
   #   / _ \(_)__ / /__
   #  / , _/ (_-</  '_/
   # /_/|_/_/___/_/\_\
-  @tongo.command(
-    name="risk",
-    description="Join an ongoing game of Tongo by throwing 3 badges into the Continuum!"
-  )
-  @option(
-    name="prestige",
-    description="Which Prestige Tier to risk?",
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @commands.check(access_check)
-  async def risk(self, ctx: discord.ApplicationContext, prestige: str):
-    await ctx.defer(ephemeral=True)
-
-    if (await db_get_tongo_settings())["block_new_games"]:
-      await self._send_games_blocked(ctx)
-      return
-
-    user_id = ctx.author.id
-    member = await self.bot.current_guild.fetch_member(user_id)
-
-    if not await is_prestige_valid(ctx, prestige):
-      return
-    prestige = parse_prestige_tier(prestige)
-    prestige_tier = PRESTIGE_TIERS[prestige]
-
-    game = await db_get_active_game()
-    if not game:
-      await ctx.followup.send(embed=discord.Embed(
-        title="No Ongoing Tongo Game",
-        description="You can't risk badges unless a game is already in progress!\n\nUse `/tongo venture` to start one.",
-        color=discord.Color.red()
-      ), ephemeral=True)
-      return
-    if game["status"] != "open":
-      await self._send_existing_game(ctx, game)
-      return
-
-    if game["seconds_remaining"] <= 0:
-      await ctx.followup.send("This game's six hours are up. Your wager was not placed.", ephemeral=True)
-      await self._confront_game(game, "risk")
-      return
-    self._schedule_confront(game)
-
-    risked_badges = await self._place_wager(ctx, prestige, game=game)
-    if not risked_badges:
-      return
-    await self._cancel_tongo_related_trades(user_id, risked_badges)
-
+  async def _announce_join(self, ctx, member, prestige_tier, game, risked_badges):
     await ctx.followup.send(embed=discord.Embed(
       title="Risk Acknowledged!",
       color=discord.Color.dark_purple()
@@ -565,7 +516,7 @@ class Tongo(commands.Cog):
   async def _send_existing_game(self, ctx: discord.ApplicationContext, game):
     if game and game["status"] == "in_progress":
       title = "Tongo Already In Progress"
-      description = f"Tongo game #{game['id']} is in progress and is closed to new wagers."
+      description = "The Tongo game is in progress and is closed to new wagers."
     elif game and await db_is_user_in_game(game["id"], ctx.author.id):
       title = "Already Participating"
       description = "You've already joined this Tongo game!"
@@ -573,7 +524,7 @@ class Tongo(commands.Cog):
         description += "\n\nPlus you're the one that started it!"
     elif game:
       title = "Tongo Already In Progress"
-      description = "There's already an ongoing Tongo game!\n\nUse `/tongo risk` to join!"
+      description = "There's already an ongoing Tongo game!\n\nUse `/tongo play` to join!"
     else:
       title = "Tongo Table Changed"
       description = "Another game started first and has since closed. Use `/tongo index` to check the table."
@@ -582,13 +533,12 @@ class Tongo(commands.Cog):
       title=title, description=description, color=discord.Color.red()
     ), ephemeral=True)
 
-  async def _place_wager(self, ctx: discord.ApplicationContext, prestige: int, *, game=None):
-    game_id = game["id"] if game else None
-    result = await db_place_tongo_wager(ctx.author.id, prestige, game_id=game_id)
+  async def _place_wager(self, ctx: discord.ApplicationContext, prestige: int):
+    result = await db_place_tongo_wager(ctx.author.id, prestige)
+    game = result.game
     if result.status == "placed":
-      if game is None:
-        self._schedule_confront(result.game)
-      return result.badges
+      self._schedule_confront(game)
+      return result
     if result.status == "blocked":
       await self._send_games_blocked(ctx)
       return
@@ -604,7 +554,8 @@ class Tongo(commands.Cog):
         description="That game closed before your wager was placed. Use `/tongo index` to check the table.",
         color=discord.Color.red()
       ), ephemeral=True)
-      await self._confront_game(game, "risk")
+      if game and game["status"] == "open":
+        await self._confront_game(game, "risk")
       return
 
     tier = PRESTIGE_TIERS[prestige]
@@ -614,9 +565,8 @@ class Tongo(commands.Cog):
         f"\n\n-# Note that {result.trade_count} badges were deemed ineligible because they are involved in pending trades. "
         "You may want to review your outgoing or incoming trades with `/trade send` and `/trade incoming` before attempting again!"
       )
-    action = "Risk" if game else "Venture"
     await ctx.followup.send(embed=discord.Embed(
-      title=f"Not Enough Viable {tier} Badges to {action}!",
+      title=f"Not Enough Viable {tier} Badges to Wager!",
       description=description,
       color=discord.Color.red()
     ).set_footer(text="Try unlocking some others!"), ephemeral=True)
@@ -771,7 +721,7 @@ class Tongo(commands.Cog):
     if not active_tongo:
       await ctx.followup.send(embed=discord.Embed(
         title="No Tongo Game In Progress",
-        description="No one is playing Tongo yet!\n\nUse `/tongo venture` to begin a game!",
+        description="No one is playing Tongo yet!\n\nUse `/tongo play` to begin a game!",
         color=discord.Color.red()
       ), ephemeral=True)
       return

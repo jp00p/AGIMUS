@@ -10,6 +10,8 @@ from queries.trade_transactions import TradeConflict
 
 ART_DIR = Path("images/trades/assets")
 SCREEN_ART = {
+  "offer": ART_DIR / "crystals_draft_offer.png",
+  "request": ART_DIR / "crystals_draft_request.png",
   "pending": ART_DIR / "crystals_trade_pending.png",
   "active": ART_DIR / "crystals_trade_offer.gif",
   "complete": ART_DIR / "crystals_trade_successful.gif",
@@ -77,7 +79,7 @@ def add_art(container, files, status):
   art = SCREEN_ART.get(status)
   if art and art.is_file():
     files.append(discord.File(art))
-    container.add_gallery(discord.MediaGalleryItem(url=f"attachment://{art.name}", description=TITLES[status]))
+    container.add_gallery(discord.MediaGalleryItem(url=f"attachment://{art.name}", description=f"Crystal {status.title()}" if status in SIDE_TITLES else TITLES[status]))
 
 
 def side_page(rows, side):
@@ -134,7 +136,7 @@ class CrystalTradeView(TradeViewTimeout, discord.ui.DesignerView):
     editing = sender and trade["status"] == "pending"
     self.side = side
     if side == "home" or trade["status"] == "pending":
-      add_art(container, self.files, trade["status"])
+      add_art(container, self.files, side if trade["status"] == "pending" and side != "home" else trade["status"])
     if side == "home":
       for direction, items in sides.items():
         sample = " · ".join(f"{r['name']} ×{r['quantity']}" for r in items[:PAGE_SIZE]) or "None"
@@ -332,7 +334,7 @@ class InventoryPicker(TradeViewTimeout, discord.ui.DesignerView):
     panel = discord.ui.Container(color=discord.Color.teal().value)
     panel.add_item(discord.ui.TextDisplay(f"# {side.title()} Crystals · {tier}\nInventory of <@{owner}>"))
     self.files = []
-    add_art(panel, self.files, "pending")
+    add_art(panel, self.files, side)
     item = next((entry for entry in items if entry["id"] == type_id), None)
     count = len(items) if type_id is None else (min(item["quantity"], trades.MAX_COPIES_PER_TYPE) if item else 0)
     last = max(0, (count - 1) // 25)

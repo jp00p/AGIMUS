@@ -8,6 +8,9 @@ import discord
 from discord.ext import commands
 
 from common.config_utils import config
+from common.discord_view_refresh import install_view_refresh_guard
+
+install_view_refresh_guard()
 
 intents = discord.Intents.all()
 bot = commands.Bot(

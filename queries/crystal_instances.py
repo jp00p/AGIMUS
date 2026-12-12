@@ -1,4 +1,6 @@
 # queries.crystal_instances
+from queries.crystal_auto_attach import consume_events
+from queries.trade_transactions import lock_trade_users, placeholders
 from utils.database import AgimusDB, AgimusTransactionDB
 
 
@@ -502,7 +504,9 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
     raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
 
   async with AgimusTransactionDB(dictionary=True) as db:
+    await db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
     await db.begin()
+    await lock_trade_users(db, user_discord_id)
     await db.execute("""
       UPDATE crystal_pattern_buffers
       SET buffer_count = buffer_count - %s
@@ -519,6 +523,15 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
       if crystal is None:
         raise RuntimeError(f"Replicated crystal {instance_id} could not be loaded.")
       crystals.append(crystal)
+
+    ids = [c["crystal_instance_id"] for c in crystals]
+    await db.execute(f"""
+      SELECT * FROM crystal_auto_attach_events WHERE user_discord_id = %s AND kind = 'crystal'
+        AND instance_id IN ({placeholders(ids)}) ORDER BY id FOR UPDATE
+    """, (user_discord_id, *ids))
+    destinations = await consume_events(db.cursor, str(user_discord_id), await db.fetchall())
+    for crystal in crystals:
+      crystal["auto_attach"] = destinations.get(crystal["crystal_instance_id"])
 
     await db.commit()
     return crystals

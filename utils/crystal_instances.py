@@ -10,6 +10,7 @@ from queries.crystal_instances import (
   db_get_replication_type_by_name,
   db_select_random_crystal_type_by_rarity_rank,
 )
+from queries.crystal_auto_attach import insert_attachment
 from queries.crystal_trades import LOOSE, cancel_trades_using_crystals, move_crystal
 from queries.trade_transactions import TradeConflict, lock_trade_users, trade_transaction
 from utils.database import AgimusDB
@@ -63,12 +64,7 @@ async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: i
     """, (badge_instance_id, crystal["crystal_type_id"]))
     if await db.fetchone():
       return None
-    await db.execute("INSERT INTO badge_crystals (badge_instance_id, crystal_instance_id) VALUES (%s, %s)",
-                     (badge_instance_id, crystal_instance_id))
-    await db.execute("UPDATE crystal_instances SET status = 'attuned', attached_to_instance_id = %s WHERE id = %s",
-                     (badge_instance_id, crystal_instance_id))
-    await db.execute("INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id) VALUES (%s, 'attuned', %s)",
-                     (crystal_instance_id, owner))
+    await insert_attachment(db.cursor, owner, crystal_instance_id, badge_instance_id, harmonize=False)
     return await cancel_trades_using_crystals(db, [crystal_instance_id])
 
 

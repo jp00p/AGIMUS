@@ -10,7 +10,8 @@ from pathlib import Path
 import discord
 from colorama import Style
 from discord import option
-from discord.ext import commands
+from discord.ext import commands, tasks
+from pymysql.err import OperationalError
 
 from common.channel_utils import get_channel_id
 from common.db import get_user
@@ -22,6 +23,7 @@ from queries.badge_instances import (
   db_get_badge_instances_without_crystal_type,
   db_get_user_badge_instances,
 )
+from queries import crystal_auto_attach as auto
 from queries import crystal_trades
 from queries.trade_transactions import TradeConflict
 from queries.crystal_instances import (
@@ -38,7 +40,9 @@ from queries.crystal_instances import (
   db_get_user_unattuned_crystals,
   db_set_harmonized_crystal,
 )
+from utils import crystal_auto_attach_views as auto_views
 from utils import crystal_trade_views
+from utils.badge_utils import autocomplete_selections, set_selections
 from utils.check_channel_access import access_check
 from utils.crystal_instances import (
   attune_crystal_to_badge,
@@ -50,7 +54,7 @@ from utils.image_utils import (
   generate_crystal_replicator_confirmation_frames,
   get_bulk_replication_animation,
 )
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
+from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid, parse_prestige_tier
 from utils.string_utils import strip_bullshit
 
 
@@ -139,7 +143,10 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     f"{ranks[rarity]['emoji']} **{ranks[rarity]['rarity_name']}** — **{qty}**"
     for rarity, qty in rarity_counts.items()
   )
+  placed = sum(bool(c.get("auto_attach")) for c in ordered)
   footer = '-# Use `/crystals attach` to attune Crystals to your Badges, then `/crystals activate` to harmonize them!'
+  if placed:
+    footer = f"-# Auto Attach placed {placed} of these Crystals on your badges."
   headings = [f"### {c['emoji']} {c['crystal_name']} (*x{type_counts[tid]}*)\n" for tid, c in grouped.items()]
   descriptions = [c['description'] or '' for c in grouped.values()]
   # Preserve all headings and counts if future descriptions exceed the message text budget.
@@ -162,7 +169,9 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     container.add_item(discord.ui.Separator())
     container.add_gallery(discord.MediaGalleryItem(url=f'attachment://{filename}', description='Bulk Replication Sequence'))
   container.add_item(discord.ui.Separator())
-  container.add_item(discord.ui.TextDisplay(f'{summary}\n> **{success}**'))
+  container.add_item(discord.ui.TextDisplay(summary))
+  container.add_item(discord.ui.Separator())
+  container.add_item(discord.ui.TextDisplay(f'> **{success}**'))
   container.add_item(discord.ui.Separator())
   container.add_item(discord.ui.TextDisplay('## REPLICATED'))
 
@@ -371,6 +380,83 @@ class Crystals(commands.Cog):
       self.public_offer_view = crystal_trade_views.PublicOfferReview()
       self.bot.add_view(self.public_offer_view)
 
+    if not self.auto_attach_worker.is_running():
+      self.auto_attach_worker.start()
+
+  def cog_unload(self):
+    self.auto_attach_worker.cancel()
+
+  @tasks.loop(seconds=10)
+  async def auto_attach_worker(self):
+    try:
+      await self.process_auto_attach_queue()
+    except OperationalError as exc:
+      if exc.args[0] not in (1205, 1213, 2002, 2003, 2006, 2013):
+        raise
+      logger.warning("Auto Attach queue will retry after database error: %s", exc)
+
+  async def process_auto_attach_queue(self):
+    for owner in await auto.pending_owners():
+      try:
+        await auto.process_inventory(owner)
+      except TradeConflict:
+        logger.info("Retrying Auto Attach for %s after an inventory change", owner)
+      except OperationalError as exc:
+        if exc.args[0] not in (1205, 1213):
+          raise
+        logger.warning("Retrying Auto Attach for %s after database contention", owner)
+    for _ in range(25):
+      notice = await auto.claim_notice()
+      if notice is None:
+        break
+      if notice["receive_notifications"]:
+        scope = auto.BadgeSet.from_rule(notice)
+        embed = discord.Embed(title="Auto Attach Crystals · Waiting for more badges",
+          description=f"Your **{notice['name']}** rule reached the end of your owned targets in **{auto_views.scope_label(scope)}**. "
+                      "The rule stays enabled. New matching badges can use available Crystals from your inventory. "
+                      "Manage this rule with `/crystals auto_attach_rules`.", color=discord.Color.teal())
+        uid = int(notice["user_discord_id"])
+        try:
+          target = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
+          await target.send(embed=embed)
+        except (discord.Forbidden, discord.NotFound):
+          logger.info("Auto Attach waiting DM unavailable for %s", uid)
+        except discord.HTTPException:
+          logger.exception("Auto Attach waiting DM will retry for %s", uid)
+          continue
+      await auto.finish_notice(notice["notice_id"])
+
+  @crystals_group.command(name="auto_attach", description="Preview a badge set, bulk Attune or Harmonize its Crystals, and configure incoming attachments.")
+  @option("prestige", str, description="Prestige tier of the set", autocomplete=autocomplete_prestige_tiers, required=True)
+  @option("category", str, description="Badge set category", required=True,
+          choices=[discord.OptionChoice(name=k.replace("_", " ").title(), value=k) for k in auto.SET_FILTERS])
+  @option("selection", str, description="Search the sets in this category", autocomplete=autocomplete_selections, required=True)
+  @commands.check(access_check)
+  async def auto_attach(self, ctx, prestige: str, category: str, selection: str):
+    if not await is_prestige_valid(ctx, prestige):
+      return
+    await ctx.defer(ephemeral=True)
+    names = await set_selections(category)
+    name = next((n for n in names if n.casefold() == selection.strip().casefold()), None)
+    if name is None:
+      await ctx.followup.send(embed=discord.Embed(title="Set not found",
+        description="Choose a set from the selected category’s autocomplete.", color=discord.Color.orange()), ephemeral=True)
+      return
+    user = await get_user(ctx.author.id)
+    if user is None:
+      await ctx.followup.send(embed=discord.Embed(title="Badge inventory unavailable", description="Your user record has not been created yet."), ephemeral=True)
+      return
+    scope = auto.BadgeSet(parse_prestige_tier(prestige), category, name)
+    view = await auto_views.build(ctx.author, auto_views.Screen(scope=scope, harmonize=bool(user.get("crystal_autoharmonize"))))
+    view.message = await ctx.followup.send(view=view, files=view.files, ephemeral=True, wait=True)
+
+  @crystals_group.command(name="auto_attach_rules", description="View, edit, or stop your saved Auto Attach Crystals rules.")
+  @commands.check(access_check)
+  async def auto_attach_rules(self, ctx):
+    await ctx.defer(ephemeral=True)
+    view = await auto_views.build(ctx.author, auto_views.Screen(name="rules"))
+    view.message = await ctx.followup.send(view=view, ephemeral=True, wait=True)
+
   @commands.Cog.listener()
   async def on_crystal_trades_unavailable(self, canceled_trades):
     await crystal_trade_views.notify_unavailable(self.bot, canceled_trades)
@@ -467,7 +553,7 @@ class Crystals(commands.Cog):
       view.add_item(container)
       return view
 
-    def build_no_buffers_view(unattuned, attuned, *, exhausted=False, insufficient=False):
+    def build_no_buffers_view(unattuned, attuned, *, exhausted=False, insufficient=False, receipt=""):
       if exhausted:
         title = 'No Pattern Buffers Left!'
         description = (
@@ -486,6 +572,8 @@ class Crystals(commands.Cog):
         image = 'https://i.imgur.com/q6Wls8n.gif'
       if insufficient:
         description = '**Your Pattern Buffer balance has changed. No Crystals were replicated.**\n\n' + description
+      if receipt:
+        description += f"\n\n{receipt}"
       return build_status_view(
         title, description, color,
         image=image,
@@ -498,7 +586,7 @@ class Crystals(commands.Cog):
     #   \ V /| / -_) V  V /
     #    \_/ |_\___|\_/\_/
     class ConfirmCancelView(discord.ui.DesignerView):
-      def __init__(self, available_buffers, unattuned, attuned, *, insufficient=False):
+      def __init__(self, available_buffers, unattuned, attuned, *, insufficient=False, receipt=""):
         super().__init__(timeout=120)
         self.message = None
         self.available_buffers = available_buffers
@@ -516,6 +604,8 @@ class Crystals(commands.Cog):
             '**Your Pattern Buffer balance has changed. No Crystals were replicated.**\n'
             'Please select a new quantity.\n\n' + description
           )
+        if receipt:
+          description += f"\n\n{receipt}"
         container.add_item(discord.ui.TextDisplay(f'# Crystallization Replication Station!\n{description}'))
         container.add_item(discord.ui.Separator())
         container.add_gallery(discord.MediaGalleryItem(
@@ -733,6 +823,8 @@ class Crystals(commands.Cog):
             channel_embed.set_image(url=f"attachment://{replicator_confirmation_filename}")
           channel_embed.set_footer(text="Use `/crystals attach` to attune it to one of your Badges, then `/crystals activate` to harmonize it!")
 
+          if crystal.get("auto_attach"):
+            channel_embed.set_footer(text="Your Auto Attach rule attached this Crystal to a badge.")
           await gelrak_v.send(embed=channel_embed, files=[discord_file] if discord_file is not None else [])
 
         else:
@@ -744,9 +836,16 @@ class Crystals(commands.Cog):
           public_view, files = _bulk_replication_results(crystals, user.mention, animation)
           await gelrak_v.send(view=public_view, files=files)
 
-        await self.refresh_panel(interaction)
+        placed = [c["auto_attach"] for c in crystals if c.get("auto_attach")]
+        receipt = ""
+        if placed:
+          receipt = f"Auto Attach placed **{len(placed)}** newly replicated Crystal{'s' if len(placed) != 1 else ''}."
+          waiting = sorted({name for name, full in placed if full})
+          if waiting:
+            receipt += " Waiting for more badges in **" + ", ".join(waiting) + "**."
+        await self.refresh_panel(interaction, receipt=receipt)
 
-      async def refresh_panel(self, interaction, *, insufficient=False):
+      async def refresh_panel(self, interaction, *, insufficient=False, receipt=""):
         # Recompute counts and either re-open Replicator or show No Buffers
         remaining_buffers = await db_get_user_crystal_buffer_count(user_id)
         unattuned_crystal_count = await db_get_user_unattuned_crystal_count(user_id)
@@ -756,14 +855,14 @@ class Crystals(commands.Cog):
           # Fresh Replicator panel so the user can immediately roll again
           new_view = ConfirmCancelView(
             remaining_buffers, unattuned_crystal_count, attuned_badges_count,
-            insufficient=insufficient
+            insufficient=insufficient, receipt=receipt
           )
           new_view.message = await interaction.edit_original_response(view=new_view)
         else:
           # No buffers left - show a final "No Pattern Buffers Left!" panel
           no_buffer_view = build_no_buffers_view(
             unattuned_crystal_count, attuned_badges_count,
-            exhausted=True, insufficient=insufficient
+            exhausted=True, insufficient=insufficient, receipt=receipt
           )
           await interaction.edit_original_response(view=no_buffer_view)
 
