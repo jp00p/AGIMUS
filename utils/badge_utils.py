@@ -14,8 +14,7 @@ from utils.string_utils import strip_bullshit
 # /    |    \  |  /|  | (  <_> )  \__(  <_> )  Y Y  \  |_> >  |_\  ___/|  | \  ___/
 # \____|__  /____/ |__|  \____/ \___  >____/|__|_|  /   __/|____/\___  >__|  \___  >
 #         \/                        \/            \/|__|             \/          \/
-async def autocomplete_selections(ctx:discord.AutocompleteContext):
-  category = ctx.options["category"]
+async def set_selections(category):
 
   selections = []
 
@@ -28,5 +27,9 @@ async def autocomplete_selections(ctx:discord.AutocompleteContext):
   elif category == 'type':
     selections = await db_get_all_types()
 
-  return [result for result in selections if strip_bullshit(ctx.value.lower()) in strip_bullshit(result.lower())]
+  return selections
 
+
+async def autocomplete_selections(ctx:discord.AutocompleteContext):
+  selections = await set_selections(ctx.options.get("category"))
+  return [result for result in selections if strip_bullshit(ctx.value.lower()) in strip_bullshit(result.lower())][:25]

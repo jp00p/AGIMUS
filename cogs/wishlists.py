@@ -2126,7 +2126,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
           return
         quantity = int(interaction.data["values"][0])
         try:
-          trade_id, created, names = await pick_wishlist_badges(
+          _, created, names = await pick_wishlist_badges(
             self.author_id, partner_id, self.prestige_level, side, visible, quantity
           )
         except TradeConflict as exc:
@@ -2134,8 +2134,8 @@ class WishlistPartnerView(discord.ui.DesignerView):
         else:
           verb = "Requested" if side == "request" else "Offered"
           result = discord.Embed(
-            title=f"Badge Draft #{trade_id} {'Started' if created else 'Updated'}",
-            description=(f"{verb} in your trade with <@{partner_id}>:\n" + "\n".join(f"• {name}" for name in names)
+            title=f"Badge Draft {'Started' if created else 'Updated'}",
+            description=(f"{verb} in your trade with <@{partner_id}>:\n\n" + "\n".join(f"• {name}" for name in names)
                          + "\n\nKeep picking from either screen, or review the draft with `/trade send`."),
             color=discord.Color.teal()
           )

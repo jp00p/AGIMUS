@@ -129,7 +129,12 @@ async def db_place_tongo_wager(user_id: int, prestige: int, *, game_id: int | No
       await db.rollback()
       return TongoWagerResult("blocked")
 
-    opening = game_id is None
+    if game_id is None:
+      await db.execute(_GAME_SELECT + "WHERE g.active_game_slot = 1 FOR UPDATE", (TONGO_DURATION_SECONDS,))
+    else:
+      await db.execute(_GAME_SELECT + "WHERE g.id = %s FOR UPDATE", (TONGO_DURATION_SECONDS, game_id))
+    game = await db.fetchone()
+    opening = game is None and game_id is None
     if opening:
       created = await _write_game_status(db, """
         INSERT INTO tongo_games (chair_user_id, status) VALUES (%s, 'open')
@@ -139,17 +144,16 @@ async def db_place_tongo_wager(user_id: int, prestige: int, *, game_id: int | No
         return TongoWagerResult("game_active")
       game_id = db.cursor.lastrowid
     else:
-      await db.execute(_GAME_SELECT + "WHERE g.id = %s FOR UPDATE", (TONGO_DURATION_SECONDS, game_id))
-      game = await db.fetchone()
       if not game or game["status"] != "open" or game["seconds_remaining"] <= 0:
         await db.rollback()
-        return TongoWagerResult("game_closed")
+        return TongoWagerResult("game_closed", game=game)
+      game_id = game["id"]
       await db.execute("""
         SELECT 1 FROM tongo_game_players WHERE game_id = %s AND user_discord_id = %s
       """, (game_id, discord_id))
       if await db.fetchone():
         await db.rollback()
-        return TongoWagerResult("already_joined")
+        return TongoWagerResult("already_joined", game=game)
 
     candidates = await _get_wager_candidates(db, discord_id, prestige)
     eligible = [badge for badge in candidates if not badge["in_trade"]]

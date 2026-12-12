@@ -316,7 +316,7 @@ def split_text_into_emoji_clusters(text: str):
 # \     \___(  <_> )  |_|  |_\  ___/\  \___|  | |  (  <_> )   |  \\___ \
 #  \______  /\____/|____/____/\___  >\___  >__| |__|\____/|___|  /____  >
 #         \/                      \/     \/                    \/     \/
-async def generate_badge_collection_images(user, prestige, badge_data, collection_type, collection_label, discord_message=None):
+async def generate_badge_collection_images(user, prestige, badge_data, collection_type, collection_label, discord_message=None, *, page_number_only=None, owned_only=False):
   # start = time.perf_counter()
   # logger.info("[timing] Starting generate_badge_collection_images")
 
@@ -328,10 +328,13 @@ async def generate_badge_collection_images(user, prestige, badge_data, collectio
   )
 
   images = []
-  pages = list(paginate(badge_data, layout.badges_per_page))
+  visible = [b for b in badge_data if b["in_user_collection"]] if owned_only else badge_data
+  pages = list(paginate(visible, layout.badges_per_page))
   total_pages = len(pages)
 
   for page_badges, page_number in pages:
+    if page_number_only is not None and page_number != page_number_only:
+      continue
     if discord_message:
       try:
         await discord_message.edit(

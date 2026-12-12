@@ -490,6 +490,18 @@
       "data": null,
       "parameters": []
     },
+    "crystals auto_attach": {
+      "channels": [],
+      "enabled": true,
+      "data": null,
+      "parameters": []
+    },
+    "crystals auto_attach_rules": {
+      "channels": [],
+      "enabled": true,
+      "data": null,
+      "parameters": []
+    },
     "crystals replicate": {
       "channels": [
         "gelrak-v"
@@ -932,15 +944,7 @@
       "data": null,
       "parameters": []
     },
-    "tongo risk": {
-      "channels": [
-        "zeks-table"
-      ],
-      "enabled": true,
-      "data": null,
-      "parameters": []
-    },
-    "tongo venture": {
+    "tongo play": {
       "channels": [
         "zeks-table"
       ],
