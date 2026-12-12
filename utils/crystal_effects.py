@@ -156,6 +156,8 @@ def get_cached_effect_path(effect: str, badge_info_id: int, extension: str = "pn
   Example: .cache/crystal_effects/shimmer_flux__123.apng
   """
   safe_effect = effect.replace("/", "_")
+  if effect == "cronchy_crystal":
+    safe_effect += "_hot_pink_v3"
   return Path(f".cache/crystal_effects/{safe_effect}_{badge_info_id}.{extension}")
 
 @to_thread
@@ -2851,5 +2853,9 @@ def effect_horny_smoke(badge_image: Image.Image, badge: dict) -> list[Image.Imag
 @register_effect("cronchy_crystal")
 def effect_cronchy_crystal(badge_image: Image.Image, badge: dict) -> list[Image.Image]:
   base = badge_image.convert("RGBA").resize(FRAME_SIZE, Image.Resampling.LANCZOS)
+  hot_pink = (255, 105, 180)
   with Image.open("images/crystal_effects/animations/cronchy_crystal.apng") as overlay:
-    return [Image.alpha_composite(base, frame.convert("RGBA")) for frame in ImageSequence.Iterator(overlay)]
+    return [
+      apply_mythic_gradient_border(Image.alpha_composite(base, frame.convert("RGBA")), hot_pink, hot_pink)
+      for frame in ImageSequence.Iterator(overlay)
+    ]
