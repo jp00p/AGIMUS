@@ -22,7 +22,7 @@ TITLES = {"pending": "Crystal Trade Draft", "active": "Crystal Trade Offer", "co
 SIDE_TITLES = {"offer": "Offered", "request": "Requested"}
 PAGE_SIZE = trades.MAX_TYPES_PER_SIDE
 TRADE_UI_TIMEOUT = 5 * 60
-INCOMING_HINT = "Use `/crystals trade incoming` to review inbound requests!"
+INCOMING_HINT = "Use `/crystals trade incoming` to review inbound requests,\nor `/crystals trade outgoing` to send your own!"
 PUBLIC_REVIEW_ID = "crystals:trade:review"
 
 
