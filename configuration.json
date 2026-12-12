@@ -972,6 +972,22 @@
       "data": null,
       "parameters": []
     },
+    "crystals trade incoming": {
+      "channels": [
+        "bahrats-bazaar"
+      ],
+      "enabled": true,
+      "data": null,
+      "parameters": []
+    },
+    "crystals trade outgoing": {
+      "channels": [
+        "bahrats-bazaar"
+      ],
+      "enabled": true,
+      "data": null,
+      "parameters": []
+    },
     "trade incoming": {
       "channels": [
         "bahrats-bazaar"

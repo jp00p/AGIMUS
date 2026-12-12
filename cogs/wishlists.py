@@ -24,6 +24,8 @@ from queries.badge_info import (
 )
 from queries.badge_instances import db_get_user_badge_instances
 from queries.echelon_xp import db_get_echelon_progress
+from queries.trade_transactions import TradeConflict
+from queries.wishlist_trades import pick_wishlist_badges, wishlist_pick_limit
 from queries.wishlists import (
   db_add_badge_info_id_to_wishlist,
   db_add_badge_info_ids_to_wishlist,
@@ -379,6 +381,7 @@ async def _wishlist_build_matches_partner_dataset(
     partners.append({
       "partner_id": partner_id,
       "partner_name": member.display_name,
+      "is_agimus": member.id == bot.user.id,
       "partner_mention": member.mention,
       "has_lines": has_lines,
       "wants_lines": wants_lines,
@@ -1797,6 +1800,9 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
     self._lock = asyncio.Lock()
     self._busy = False
+    self._pick_select = None
+    self._pick_limit = 0
+    self._pick_notice = None
     self._status: str | None = None
 
   async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -2034,6 +2040,13 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
       container.add_item(discord.ui.TextDisplay(f"{title}\n{body}"))
 
+      if self.mode == "matches":
+        if self._pick_limit:
+          container.add_item(self._random_pick_row(partner))
+        elif self._pick_notice:
+          container.add_item(discord.ui.TextDisplay(self._pick_notice))
+
+
       if total_pages > 1:
         container.add_item(discord.ui.Separator())
 
@@ -2093,7 +2106,66 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
     return container
 
+  def _random_pick_row(self, partner):
+    side = "request" if self.tab == "has" else "offer"
+    partner_id = str(partner["partner_id"])
+    visible = tuple(partner[f"{self.tab}_ids"])
+    select = discord.ui.Select(
+      placeholder=f"{side.title()} random badges…",
+      options=[discord.SelectOption(label=f"{side.title()} {n} random badge{'s' if n != 1 else ''}", value=str(n))
+               for n in range(1, self._pick_limit + 1)],
+      disabled=self._busy
+    )
+    self._pick_select = select
+
+    async def pick(interaction):
+      await interaction.response.defer()
+      async with self._lock:
+        if select is not self._pick_select:
+          await interaction.followup.send(embed=discord.Embed(title="Wishlist Matches", description="Choose a quantity on the current screen."), ephemeral=True)
+          return
+        quantity = int(interaction.data["values"][0])
+        try:
+          trade_id, created, names = await pick_wishlist_badges(
+            self.author_id, partner_id, self.prestige_level, side, visible, quantity
+          )
+        except TradeConflict as exc:
+          result = discord.Embed(title="Badge Draft", description=str(exc), color=discord.Color.orange())
+        else:
+          verb = "Requested" if side == "request" else "Offered"
+          result = discord.Embed(
+            title=f"Badge Draft #{trade_id} {'Started' if created else 'Updated'}",
+            description=(f"{verb} in your trade with <@{partner_id}>:\n" + "\n".join(f"• {name}" for name in names)
+                         + "\n\nKeep picking from either screen, or review the draft with `/trade send`."),
+            color=discord.Color.teal()
+          )
+        await self._edit_in_place(interaction)
+        await interaction.followup.send(embed=result, ephemeral=True)
+
+    select.callback = pick
+    row = discord.ui.ActionRow()
+    row.add_item(select)
+    return row
+
   async def _rebuild(self):
+    self._wrap_state()
+    self._pick_select = None
+    self._pick_limit = 0
+    self._pick_notice = None
+    partner = self._current_partner()
+    if self.mode == "matches" and partner and partner.get("is_agimus"):
+      self._pick_notice = "Choose another crewmate to draft a badge trade."
+    elif self.mode == "matches" and self.tab in ("has", "wants") and partner:
+      side = "request" if self.tab == "has" else "offer"
+      try:
+        self._pick_limit = await wishlist_pick_limit(
+          self.author_id, partner["partner_id"], self.prestige_level, side, partner[f"{self.tab}_ids"]
+        )
+      except TradeConflict as exc:
+        self._pick_notice = str(exc)
+      else:
+        if not self._pick_limit:
+          self._pick_notice = "No eligible random picks remain on this side."
     try:
       self.clear_items()
     except Exception:
@@ -2190,6 +2262,8 @@ class WishlistPartnerView(discord.ui.DesignerView):
       pass
 
   async def _run_state_change(self, interaction: discord.Interaction, fn):
+    if not interaction.response.is_done():
+      await interaction.response.defer()
     async with self._lock:
       await fn()
       await self._edit_in_place(interaction)

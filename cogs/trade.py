@@ -18,6 +18,8 @@ from queries.badge_instances import (
 )
 from queries.crystal_instances import db_get_attuned_crystals
 from queries.echelon_xp import db_get_echelon_progress
+from queries.trade_transactions import TradeConflict
+from queries.wishlist_trades import MAX_BADGES_PER_SIDE, MAX_INCOMING_BADGE_TRADES
 from queries.trade import (
   db_activate_trade,
   db_add_offered_instance,
@@ -375,6 +377,12 @@ class TradeStatusView(discord.ui.DesignerView):
 
     offered_instances = await db_get_trade_offered_badge_instances(self.active_trade)
     requested_instances = await db_get_trade_requested_badge_instances(self.active_trade)
+    self.active_trade["reviewed_terms"] = tuple(
+      (side, instance_id)
+      for side, instances in (("offer", offered_instances), ("request", requested_instances))
+      for instance_id in sorted(b["badge_instance_id"] for b in instances)
+    )
+
 
     requestor_id = str(self.active_trade.get("requestor_id") or "")
     requestee_id = str(self.active_trade.get("requestee_id") or "")
@@ -1272,8 +1280,8 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
 class Trade(commands.Cog):
   def __init__(self, bot):
     self.bot = bot
-    self.max_trades = 10
-    self.max_badges_per_trade = 6
+    self.max_trades = MAX_INCOMING_BADGE_TRADES
+    self.max_badges_per_trade = MAX_BADGES_PER_SIDE
 
   trade = discord.SlashCommandGroup("trade", "Commands for trading badges")
 
@@ -1395,52 +1403,29 @@ class Trade(commands.Cog):
     if not await self._is_trade_initialization_valid(ctx, requestee):
       return
 
-    if not await self._do_participants_own_badges(ctx, requestor_id, requestee_id, prestige_level, offer, request):
-      return
-
-    trade_id = await db_initiate_trade(requestor_id, requestee_id, prestige_level)
-    active_trade = {
-      "id": trade_id,
-      "requestor_id": requestor_id,
-      "requestee_id": requestee_id,
-      "prestige_level": prestige_level,
-      "status": "pending"
-    }
-
     try:
       offer_instance_id = int(offer)
-    except Exception:
+      request_instance_id = int(request) if request and request != "none" else None
+    except (TypeError, ValueError):
       await ctx.followup.send(
-        embed=discord.Embed(
-          title="Invalid Badge Selection",
-          description="Please select a valid badge from the dropdown.",
-          color=_trade_color_error()
-        ),
+        embed=discord.Embed(title="Invalid Badge Selection", description="Select a valid badge from the dropdown.", color=_trade_color_error()),
         ephemeral=True
       )
       return
 
-    if await self._is_untradeable(ctx, offer_instance_id, ctx.author, requestee, active_trade, "offer"):
+    if not await self._do_participants_own_badges(ctx, requestor_id, requestee_id, prestige_level, offer_instance_id, request_instance_id):
       return
-    await db_add_offered_instance(trade_id, offer_instance_id)
-
-    if request and request != "none":
-      try:
-        request_instance_id = int(request)
-      except Exception:
-        await ctx.followup.send(
-          embed=discord.Embed(
-            title="Invalid Badge Selection",
-            description="Please select a valid badge from the dropdown.",
-            color=_trade_color_error()
-          ),
-          ephemeral=True
-        )
-        return
-
-      if await self._is_untradeable(ctx, request_instance_id, ctx.author, requestee, active_trade, "request"):
-        return
-      await db_add_requested_instance(trade_id, request_instance_id)
+    # A new draft has no existing lines while its first offer and request are validated.
+    draft = {"id": 0, "requestor_id": requestor_id, "requestee_id": requestee_id, "prestige_level": prestige_level}
+    if await self._is_untradeable(ctx, offer_instance_id, ctx.author, requestee, draft, "offer"):
+      return
+    if request_instance_id and await self._is_untradeable(ctx, request_instance_id, ctx.author, requestee, draft, "request"):
+      return
+    try:
+      await db_initiate_trade(requestor_id, requestee_id, prestige_level, offer_instance_id, request_instance_id)
+    except TradeConflict as exc:
+      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
+      return
 
     initiated_trade = await self.check_for_active_trade(ctx)
     view = TradeStatusView(cog=self, active_trade=initiated_trade, mode="outgoing")
@@ -1695,7 +1680,11 @@ class Trade(commands.Cog):
       )
       return
 
-    await db_add_offered_instance(trade_id, instance_id)
+    try:
+      await db_add_offered_instance(trade_id, instance_id)
+    except TradeConflict as exc:
+      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
+      return
 
     badge_name = instance["badge_name"]
     discord_file, attachment_url = await generate_badge_preview(ctx.author.id, instance, disable_overlays=True)
@@ -1726,7 +1715,11 @@ class Trade(commands.Cog):
       )
       return
 
-    await db_add_requested_instance(trade_id, instance_id)
+    try:
+      await db_add_requested_instance(trade_id, instance_id)
+    except TradeConflict as exc:
+      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
+      return
 
     badge_name = instance["badge_name"]
     discord_file, attachment_url = await generate_badge_preview(ctx.author.id, instance, disable_overlays=True)
@@ -1910,7 +1903,11 @@ class Trade(commands.Cog):
 
   async def _send_trade_callback(self, interaction, active_trade):
     try:
-      await db_activate_trade(active_trade)
+      try:
+        await db_activate_trade(active_trade)
+      except TradeConflict as exc:
+        await interaction.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
+        return
       requestor = await self.bot.current_guild.fetch_member(active_trade["requestor_id"])
       requestee = await self.bot.current_guild.fetch_member(active_trade["requestee_id"])
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]

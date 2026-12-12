@@ -527,7 +527,8 @@ INSERT INTO crystal_types (name, rarity_rank, icon, effect, description) VALUES
 
   -- Unobtanium Crystals (Complex Animations + Coveted Designs)
   ("Bone Fragment", 6, "bone_fragment.png", "moopsy_swarm", "That's bone. Looks oddly drinkable."),
-  ('Anaphasic Flame', 6, 'anaphasic_flame.png', 'horny_smoke', "Housed in a curious-looking candle holder. It's beeaaauuutiful!");
+  ('Anaphasic Flame', 6, 'anaphasic_flame.png', 'horny_smoke', "Housed in a curious-looking candle holder. It's beeaaauuutiful!"),
+  ('Cronchy Crystal', 6, 'cronchy_crystal.png', 'cronchy_crystal', 'Very blessed, it''s like catnip!');
 
 -- Crystal Pattern Buffers (Credits to redeem for Crystals)
 CREATE TABLE IF NOT EXISTS crystal_pattern_buffers (
@@ -569,6 +570,14 @@ CREATE TABLE IF NOT EXISTS crystal_instance_history (
   FOREIGN KEY (from_user_id) REFERENCES users(discord_id),
   FOREIGN KEY (to_user_id) REFERENCES users(discord_id)
 );
+
+CREATE TABLE IF NOT EXISTS crystal_grant_receipts (
+  grant_key VARCHAR(64) NOT NULL,
+  user_discord_id VARCHAR(64) NOT NULL,
+  granted_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (grant_key, user_discord_id),
+  FOREIGN KEY (user_discord_id) REFERENCES users(discord_id)
+) ENGINE=InnoDB;
 
 -- ==Badges Tables==
 
@@ -818,7 +827,11 @@ CREATE TABLE IF NOT EXISTS crystal_rematerializations (
   FOREIGN KEY (user_discord_id) REFERENCES users(discord_id),
   FOREIGN KEY (source_rank_id) REFERENCES crystal_ranks(id),
   FOREIGN KEY (target_rank_id) REFERENCES crystal_ranks(id),
-  UNIQUE KEY uq_user_active_rematerialization (user_discord_id, active)
+  active_user_discord_id VARCHAR(64) GENERATED ALWAYS AS (
+    CASE WHEN status = 'active' THEN user_discord_id ELSE NULL END
+  ) STORED,
+  KEY idx_remat_user_discord_id (user_discord_id),
+  UNIQUE KEY uq_user_active_rematerialization (active_user_discord_id)
 );
 
 CREATE TABLE crystal_rematerialization_items (
@@ -834,13 +847,16 @@ CREATE TABLE crystal_rematerialization_items (
   FOREIGN KEY (crystal_instance_id) REFERENCES crystal_instances(id)
 );
 
--- Crystal Trades -- NOTE: To be implemented later
+-- Crystal Trades
 CREATE TABLE IF NOT EXISTS crystal_instance_trades (
   id INT AUTO_INCREMENT PRIMARY KEY,
   requestor_id varchar(64) NOT NULL,
   requestee_id varchar(64) NOT NULL,
   status ENUM('pending', 'active', 'complete', 'declined', 'canceled') NOT NULL DEFAULT 'pending',
-  time_created TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  time_created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  unavailable_crystal_id INT DEFAULT NULL,
+  INDEX idx_crystal_trade_outgoing (requestor_id, status),
+  INDEX idx_crystal_trade_incoming (requestee_id, status)
 );
 
 CREATE TABLE IF NOT EXISTS trade_offered_crystal_instances (

@@ -361,7 +361,7 @@ class Slots(commands.Cog):
     """
     Sends a list of the current top 10 jackpots
     """
-    jackpots = self.get_recent_jackpots()
+    jackpots = await self.get_recent_jackpots()
 
     if not jackpots:
       await ctx.respond(embed=discord.Embed(

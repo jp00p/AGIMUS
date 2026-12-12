@@ -13,20 +13,18 @@ from queries.crystal_instances import (
   db_get_unattuned_crystal_instance_ids_by_type,
   db_get_user_unattuned_crystal_rarities,
   db_get_user_unattuned_crystal_type_counts_by_rarity_rank,
-  db_select_random_crystal_type_by_rarity_rank,
 )
 from queries.rematerialization import (
-  db_add_crystal_to_rematerialization,
+  db_add_crystals_to_rematerialization,
   db_cancel_rematerialization,
   db_create_rematerialization,
-  db_finalize_rematerialization,
+  db_complete_rematerialization,
   db_get_active_rematerialization,
   db_get_rematerialization_items,
-  db_mark_crystals_dematerialized,
   db_remove_last_rematerialization_type_batch,
 )
 from utils.check_channel_access import access_check
-from utils.crystal_instances import create_new_crystal_instance
+from queries.trade_transactions import TradeConflict
 from utils.image_utils import get_rematerialization_animation
 
 # cogs.rematerialization
@@ -917,31 +915,26 @@ class RematerializationView(discord.ui.DesignerView):
       self.selected_instance_ids.add(it['crystal_instance_id'])
 
   async def _add_instances_to_session(self, interaction: discord.Interaction, crystal_type_id: int, add_qty: int):
-    try:
-      ids = await self._select_instance_ids(crystal_type_id, add_qty)
-      if len(ids) < add_qty:
-        await db_cancel_rematerialization(self.rematerialization_id)
-        self.rematerialization_id = None
-        await self._hard_stop(
-          interaction,
-          'Inventory Changed',
-          'Your Crystal inventory changed. The session was cancelled. Please run `/rematerialize select` again.',
-          discord.Color.orange()
-        )
-        return False
-
-      for cid in ids:
-        await db_add_crystal_to_rematerialization(self.rematerialization_id, cid)
-        self.selected_instance_ids.add(cid)
-
-      self.contents[crystal_type_id] = self.contents.get(crystal_type_id, 0) + len(ids)
-
-      await self._refresh_type_rows()
-      return True
-    except Exception:
-      self._log_exc('_add_instances_to_session')
-      await self._soft_fail(interaction)
+    ids = await self._select_instance_ids(crystal_type_id, add_qty)
+    if len(ids) < add_qty:
+      await db_cancel_rematerialization(self.rematerialization_id)
+      self.rematerialization_id = None
+      await self._hard_stop(
+        interaction, "Inventory Changed",
+        "Your crystal inventory changed. The session was canceled. Run `/rematerialize select` again.",
+        discord.Color.orange()
+      )
       return False
+    added = await db_add_crystals_to_rematerialization(
+      self.rematerialization_id, self.user_discord_id, ids, self.selected_instance_ids, self.contents_target
+    )
+    if not added:
+      await self._hard_stop(interaction, "Selection Changed", "Reopen `/rematerialize select` to review the current session.", discord.Color.orange())
+      return False
+    self.selected_instance_ids.update(ids)
+    self.contents[crystal_type_id] = self.contents.get(crystal_type_id, 0) + len(ids)
+    await self._refresh_type_rows()
+    return True
 
   async def _on_select_rarity(self, interaction: discord.Interaction):
     async with self._interaction_lock:
@@ -1410,27 +1403,16 @@ class RematerializationView(discord.ui.DesignerView):
         return
 
       all_ids = [it['crystal_instance_id'] for it in items]
-      await db_mark_crystals_dematerialized(all_ids)
-
-      crystal_type = await db_select_random_crystal_type_by_rarity_rank(self.target_rarity_rank)
-      if not crystal_type:
+      try:
+        created_crystal, canceled_trades = await db_complete_rematerialization(session_id, self.user_discord_id, all_ids, self.contents_target)
+      except TradeConflict as exc:
         await db_cancel_rematerialization(session_id)
         self.rematerialization_id = None
-        await self._hard_stop(
-          interaction,
-          'Rematerialization Failed',
-          'No Crystal Types exist for the target rarity. The session was cancelled.',
-          discord.Color.red()
-        )
+        await self._hard_stop(interaction, "Rematerialization Unavailable", str(exc), discord.Color.orange())
         return
 
-      created_crystal = await create_new_crystal_instance(
-        self.user_discord_id,
-        crystal_type['id'],
-        event_type='rematerialization'
-      )
-
-      await db_finalize_rematerialization(session_id)
+      if canceled_trades:
+        interaction.client.dispatch("crystal_trades_unavailable", canceled_trades)
 
       result_icon = created_crystal.get('icon')
       icon_bytes = None

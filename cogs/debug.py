@@ -148,7 +148,13 @@ class Debug(commands.Cog):
       embed = discord.Embed(title="Unable to Create Crystal Instance", description="⚠️ Something went wrong when trying to create the crystal instance.", color=discord.Color.red())
       return await ctx.respond(embed=embed, ephemeral=True)
 
-    await attune_crystal_to_badge(crystal['crystal_instance_id'], instance['badge_instance_id'])
+    canceled_trades = await attune_crystal_to_badge(crystal["crystal_instance_id"], instance["badge_instance_id"], user.id)
+    if canceled_trades is None:
+      embed = discord.Embed(title="Attunement Unavailable", description="The new Crystal is in the crewmate's inventory. That badge is no longer eligible for this attunement.", color=discord.Color.orange())
+      return await ctx.respond(embed=embed, ephemeral=True)
+
+    if canceled_trades:
+      self.bot.dispatch("crystal_trades_unavailable", canceled_trades)
 
     embed = discord.Embed(
       title="Crystal Attached",

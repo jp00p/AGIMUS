@@ -6,7 +6,6 @@ from typing import Literal
 from queries.crystal_instances import (
   db_increment_user_crystal_buffer,
   db_mint_replicated_crystal,
-  db_select_random_crystal_type_by_rarity_rank,
 )
 from queries.tongo import (
   TONGO_DURATION_SECONDS,
@@ -17,7 +16,7 @@ from queries.tongo import (
   transfer_continuum_badge,
 )
 from queries.wishlists import db_get_active_wants
-from utils.crystal_instances import weighted_random_choice
+from utils.crystal_instances import roll_replicated_crystal
 from utils.database import AgimusTransactionDB
 
 
@@ -39,7 +38,7 @@ class TongoRedemption:
   reward_type: str | None = None
 
 
-async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: str) -> TongoRedemption:
+async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: str, *, role_ids: frozenset[int] = frozenset()) -> TongoRedemption:
   cost = DIVIDEND_REWARDS[reward_type]["cost"]
   uid = str(user_id)
   async with AgimusTransactionDB(dictionary=True) as db:
@@ -71,11 +70,8 @@ async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: 
         return TongoRedemption("too_few_wants" if wants else "no_wants", balance)
       badge_id = await grant_tongo_badge(db, uid, random.choice(wants)["badge_info_id"], prestige, "dividend_reward", locked=True)
     else:
-      # Override regular rank choices for Rare+ Chances
-      rank = weighted_random_choice({3: 60, 4: 25, 5: 12, 6: 3})
-      crystal_type = await db_select_random_crystal_type_by_rarity_rank(rank, cursor=db.cursor)
-      if crystal_type is None:
-        raise RuntimeError(f"No crystal types configured for Ferengi replication rank {rank}.")
+      # Ferengi replication uses Rare+ weights for its ordinary rarity roll.
+      crystal_type = await roll_replicated_crystal(uid, {3: 60, 4: 25, 5: 12, 6: 3}, role_ids=role_ids, cursor=db.cursor)
       crystal_id = await db_mint_replicated_crystal(db.cursor, uid, crystal_type["id"])
 
     await db.execute("UPDATE tongo_dividends SET current_balance = current_balance - %s WHERE user_discord_id = %s", (cost, uid))

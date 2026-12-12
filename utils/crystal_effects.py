@@ -2846,3 +2846,10 @@ def effect_horny_smoke(badge_image: Image.Image, badge: dict) -> list[Image.Imag
     frames.append(clipped)
 
   return frames
+
+
+@register_effect("cronchy_crystal")
+def effect_cronchy_crystal(badge_image: Image.Image, badge: dict) -> list[Image.Image]:
+  base = badge_image.convert("RGBA").resize(FRAME_SIZE, Image.Resampling.LANCZOS)
+  with Image.open("images/crystal_effects/animations/cronchy_crystal.apng") as overlay:
+    return [Image.alpha_composite(base, frame.convert("RGBA")) for frame in ImageSequence.Iterator(overlay)]
