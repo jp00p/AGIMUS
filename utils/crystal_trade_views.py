@@ -1,0 +1,534 @@
+from functools import partial
+from pathlib import Path
+
+import discord
+
+from common.db import get_user
+from queries import crystal_trades as trades
+from queries.trade_transactions import TradeConflict
+
+
+ART_DIR = Path("images/trades/assets")
+SCREEN_ART = {
+  "pending": ART_DIR / "crystals_trade_pending.png",
+  "active": ART_DIR / "crystals_trade_offer.gif",
+  "complete": ART_DIR / "crystals_trade_successful.gif",
+}
+ICON_DIR = Path("images/templates/crystals/icons")
+TITLES = {"pending": "Crystal Trade Draft", "active": "Crystal Trade Offer", "complete": "Crystal Trade Complete",
+          "declined": "Crystal Trade Declined", "canceled": "Crystal Trade Canceled"}
+SIDE_TITLES = {"offer": "Offered", "request": "Requested"}
+PAGE_SIZE = trades.MAX_TYPES_PER_SIDE
+TRADE_UI_TIMEOUT = 5 * 60
+INCOMING_HINT = "Use `/crystals trade incoming` to review inbound requests!"
+PUBLIC_REVIEW_ID = "crystals:trade:review"
+
+
+def grouped(rows, side):
+  groups = {}
+  for row in rows:
+    if row["side"] == side:
+      entry = groups.setdefault(row["crystal_type_id"], {**row, "quantity": 0})
+      entry["quantity"] += 1
+  return list(groups.values())
+
+
+def line(entry):
+  return f"{entry['emoji'] or ''} **{entry['name']}** ×{entry['quantity']} · {entry['rarity']}"
+
+
+def participants(trade):
+  return f"From <@{trade['requestor_id']}> to <@{trade['requestee_id']}>"
+
+
+def hint(trade, sender):
+  if trade["status"] == "pending":
+    return "Offer crystals from your inventory or request crystals from your partner."
+  if trade["status"] == "active":
+    return "Waiting for the recipient to review this offer." if sender else "**Offered** is what you’ll receive. **Requested** is what you’ll give."
+  if trade["unavailable_crystal_id"]:
+    return trades.closed_reason(trade)
+  return {"complete": "Ownership has been transferred.", "declined": "The recipient declined this offer.",
+          "canceled": "The sender withdrew this trade."}[trade["status"]]
+
+
+def trade_notice(message):
+  return discord.Embed(title="Crystal Trading", description=message, color=discord.Color.orange())
+
+
+def status_receipt(trade):
+  status = trade["status"]
+  if status == "active":
+    title = "Crystal Trade Sent"
+    detail = f"Your offer was sent to <@{trade['requestee_id']}>."
+  else:
+    title = TITLES[status]
+    detail = trades.closed_reason(trade) if trade.get("unavailable_crystal_id") else None
+  return discord.Embed(title=title, description=detail, color=discord.Color.teal())
+
+
+def add_button(row, label, callback, style=discord.ButtonStyle.secondary, disabled=False):
+  button = discord.ui.Button(label=label, style=style, disabled=disabled)
+  button.callback = callback
+  row.add_item(button)
+
+
+def add_art(container, files, status):
+  art = SCREEN_ART.get(status)
+  if art and art.is_file():
+    files.append(discord.File(art))
+    container.add_gallery(discord.MediaGalleryItem(url=f"attachment://{art.name}", description=TITLES[status]))
+
+
+def side_page(rows, side):
+  if side == "offer":
+    return 1
+  offer_count = len(grouped(rows, "offer"))
+  return 1 + max(1, (offer_count + PAGE_SIZE - 1) // PAGE_SIZE)
+
+
+def selectable_inventory(inventory, rows, side):
+  selected = {r["crystal_type_id"] for r in rows if r["side"] == side}
+  return [item for item in inventory if item["side"] == side
+          and (len(selected) < trades.MAX_TYPES_PER_SIDE or item["id"] in selected)]
+
+
+class TradeViewTimeout:
+  def __init__(self):
+    super().__init__(timeout=TRADE_UI_TIMEOUT)
+    self.timeout_editor = None
+
+  async def interaction_check(self, interaction):
+    if str(interaction.user.id) != self.actor:
+      return False
+    # Use the latest interaction token for long-lived inbox sessions.
+    self.timeout_editor = partial(interaction.followup.edit_message, interaction.message.id)
+    return True
+
+  async def on_timeout(self):
+    self.disable_all_items()
+    # An untouched screen retains the editable webhook message assigned by Pycord.
+    edit = self.timeout_editor or self.message.edit
+    await edit(view=self)
+
+
+class CrystalTradeView(TradeViewTimeout, discord.ui.DesignerView):
+  def __init__(self, actor, trade, rows, page=0, inventory=()):
+    super().__init__()
+    self.actor = str(actor)
+    self.trade = trade
+    self.signature = trades.terms(rows)
+    self.files = []
+    pages = [("home", [])]
+    sides = {side: grouped(rows, side) for side in SIDE_TITLES}
+    for side, entries in sides.items():
+      for index in range(0, max(1, len(entries)), PAGE_SIZE):
+        pages.append((side, entries[index:index + PAGE_SIZE]))
+    self.page = max(0, min(page, len(pages) - 1))
+    side, entries = pages[self.page]
+    sender = self.actor == trade["requestor_id"]
+    container = discord.ui.Container(color=discord.Color.teal().value)
+    title = TITLES[trade["status"]]
+    container.add_item(discord.ui.TextDisplay(f"# {title}\n{participants(trade)}"))
+    container.add_item(discord.ui.Separator())
+    editing = sender and trade["status"] == "pending"
+    self.side = side
+    if side == "home" or trade["status"] == "pending":
+      add_art(container, self.files, trade["status"])
+    if side == "home":
+      for direction, items in sides.items():
+        sample = " · ".join(f"{r['name']} ×{r['quantity']}" for r in items[:PAGE_SIZE]) or "None"
+        if len(items) > PAGE_SIZE:
+          sample += f" · +{len(items) - PAGE_SIZE} more types"
+        container.add_item(discord.ui.TextDisplay(f"**{SIDE_TITLES[direction]}** · {sample}"))
+      container.add_item(discord.ui.TextDisplay(hint(trade, sender)))
+    else:
+      who = trade["requestor_id"] if side == "offer" else trade["requestee_id"]
+      container.add_item(discord.ui.TextDisplay(f"## {SIDE_TITLES[side]}\nFrom <@{who}>"))
+      remove_rows = []
+      for entry in entries:
+        detail = discord.ui.TextDisplay("\n".join(filter(None, (line(entry), entry.get("description")))))
+        icon = ICON_DIR / (entry["icon"] or "")
+        if icon.is_file():
+          filename = f"crystal_{entry['crystal_type_id']}{icon.suffix}"
+          self.files.append(discord.File(icon, filename=filename))
+          section = discord.ui.Section(detail)
+          section.set_thumbnail(url=f"attachment://{filename}", description=entry["name"])
+          container.add_item(section)
+        else:
+          container.add_item(detail)
+        if sender and trade["status"] == "pending":
+          type_id = entry["crystal_type_id"]
+          reviewed_ids = tuple(r["instance_id"] for r in rows if r["side"] == side and r["crystal_type_id"] == type_id)
+          if not remove_rows or len(remove_rows[-1].children) == 2:
+            remove_rows.append(discord.ui.ActionRow())
+          callback = partial(self.remove_type, side=side, type_id=type_id, reviewed_ids=reviewed_ids)
+          add_button(remove_rows[-1], f"Remove {entry['name']:.60} ×{entry['quantity']}", callback)
+      if remove_rows:
+        container.add_item(discord.ui.Separator())
+        for remove in remove_rows:
+          container.add_item(remove)
+      if not entries:
+        container.add_item(discord.ui.TextDisplay("None"))
+
+    if editing and side == "home":
+      select = discord.ui.Select(placeholder="Choose to Offer or Request", options=[
+        discord.SelectOption(label="Offer", value="offer", description="Choose crystals from your inventory"),
+        discord.SelectOption(label="Request", value="request", description="Choose crystals from your partner’s inventory"),
+      ])
+      select.callback = self.choose_side
+      container.add_item(discord.ui.Separator())
+      container.add_item(discord.ui.ActionRow(select))
+    elif editing:
+      container.add_item(discord.ui.TextDisplay(
+        f"{len(sides[side])}/{trades.MAX_TYPES_PER_SIDE} types · Up to {trades.MAX_COPIES_PER_TYPE} copies per type"
+      ))
+      tiers = {item["rarity_rank"]: item["tier"] for item in selectable_inventory(inventory, rows, side)}
+      if tiers:
+        options = [discord.SelectOption(label=tier, value=str(rank)) for rank, tier in tiers.items()]
+        select = discord.ui.Select(placeholder="Choose a tier…", options=options)
+        select.callback = self.choose_tier
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.ActionRow(select))
+      else:
+        container.add_item(discord.ui.TextDisplay("No crystals available on this side."))
+      nav = discord.ui.ActionRow()
+      if self.page > 0 and pages[self.page - 1][0] == side:
+        add_button(nav, "Previous", self.previous)
+      if self.page + 1 < len(pages) and pages[self.page + 1][0] == side:
+        add_button(nav, "Next", self.next)
+      other_side = "request" if side == "offer" else "offer"
+      add_button(nav, f"Go to {other_side.title()}", partial(self.open_side, side=other_side))
+      add_button(nav, "Back to Draft", self.home, discord.ButtonStyle.primary)
+      container.add_item(discord.ui.Separator())
+      container.add_item(nav)
+    else:
+      nav = discord.ui.ActionRow()
+      add_button(nav, "Previous", self.previous, disabled=self.page == 0)
+      add_button(nav, f"{self.page + 1} / {len(pages)}", self.next, disabled=True)
+      add_button(nav, "Next", self.next, disabled=self.page == len(pages) - 1)
+      container.add_item(discord.ui.Separator())
+      container.add_item(nav)
+    actions = discord.ui.ActionRow()
+    if sender and (trade["status"] == "active" or (editing and side == "home")):
+      add_button(actions, "Cancel trade", self.cancel_offer, discord.ButtonStyle.danger)
+      if trade["status"] == "pending":
+        add_button(actions, "Send", self.send_offer, discord.ButtonStyle.primary, disabled=not rows)
+    elif not sender and trade["status"] == "active":
+      add_button(actions, "Decline", self.decline_offer, discord.ButtonStyle.danger)
+      add_button(actions, "Accept", self.accept_offer, discord.ButtonStyle.success)
+    if actions.children:
+      container.add_item(discord.ui.Separator())
+      container.add_item(actions)
+    self.add_item(container)
+
+  async def home(self, interaction):
+    await self.navigate(interaction, -self.page)
+
+  async def choose_side(self, interaction):
+    await self.open_side(interaction, side=interaction.data["values"][0])
+
+  async def open_side(self, interaction, *, side):
+    await interaction.response.defer()
+    trade, rows = await trades.get_trade(self.trade["id"], self.actor)
+    await self.replace(interaction, trade, rows, side_page(rows, side))
+
+  async def choose_tier(self, interaction):
+    await interaction.response.defer()
+    rank = int(interaction.data["values"][0])
+    await open_picker(interaction, self.trade["id"], self.side, rank)
+    self.stop()
+
+  async def navigate(self, interaction, delta):
+    await interaction.response.defer()
+    trade, rows = await trades.get_trade(self.trade["id"], self.actor)
+    await self.replace(interaction, trade, rows, self.page + delta)
+
+  async def replace(self, interaction, trade, rows, page=0):
+    view = await build_review(self.actor, trade, rows, page)
+    await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+    self.stop()
+
+  async def remove_type(self, interaction, *, side, type_id, reviewed_ids):
+    await interaction.response.defer()
+    try:
+      trade, rows = await trades.remove_type(self.trade["id"], interaction.user.id, side, type_id, reviewed_ids)
+    except TradeConflict as exc:
+      trade, rows = await trades.get_trade(self.trade["id"], interaction.user.id)
+      await self.replace(interaction, trade, rows)
+      await interaction.followup.send(embed=trade_notice(str(exc)), ephemeral=True)
+      return
+    await self.replace(interaction, trade, rows, side_page(rows, side))
+
+  async def previous(self, interaction):
+    await self.navigate(interaction, -1)
+
+  async def next(self, interaction):
+    await self.navigate(interaction, 1)
+
+  async def apply(self, interaction, action):
+    await interaction.response.defer()
+    try:
+      trade, rows, changed = await trades.act_on_trade(self.trade["id"], self.actor, action, self.signature)
+    except TradeConflict as exc:
+      await interaction.followup.send(embed=trade_notice(str(exc)), ephemeral=True)
+      return
+    if trade.get("canceled_trades"):
+      interaction.client.dispatch("crystal_trades_unavailable", trade["canceled_trades"])
+    try:
+      # Components V2 messages cannot be converted back into embed messages.
+      await interaction.followup.send(embed=status_receipt(trade), ephemeral=True)
+      self.stop()
+      await interaction.delete_original_response()
+    finally:
+      if changed:
+        await announce(interaction, trade, rows, action)
+
+  async def send_offer(self, interaction):
+    await self.apply(interaction, "send")
+
+  async def accept_offer(self, interaction):
+    await self.apply(interaction, "accept")
+
+  async def decline_offer(self, interaction):
+    await self.apply(interaction, "decline")
+
+  async def cancel_offer(self, interaction):
+    await self.apply(interaction, "cancel")
+
+
+async def build_review(actor, trade, rows, page=0):
+  inventory = ()
+  if trade["status"] == "pending" and page and str(actor) == trade["requestor_id"]:
+    inventory = await trades.draft_inventory(trade["id"], actor)
+  return CrystalTradeView(actor, trade, rows, page, inventory)
+
+
+async def open_picker(interaction, trade_id, side, rank, type_id=None, page=0):
+  actor = interaction.user.id
+  trade, rows = await trades.get_trade(trade_id, actor)
+  if trade["status"] != "pending" or trade["requestor_id"] != str(actor):
+    view = await build_review(actor, trade, rows)
+    await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+    return
+  inventory = await trades.draft_inventory(trade_id, actor)
+  items = [item for item in selectable_inventory(inventory, rows, side) if item["rarity_rank"] == rank]
+  view = InventoryPicker(actor, trade, rows, side, rank, items, type_id, page)
+  await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+
+
+class InventoryPicker(TradeViewTimeout, discord.ui.DesignerView):
+  def __init__(self, actor, trade, rows, side, rank, items, type_id, page):
+    super().__init__()
+    self.actor = str(actor)
+    self.trade_id = trade["id"]
+    self.side = side
+    self.rank = rank
+    self.type_id = type_id
+    self.reviewed_ids = tuple(sorted(r["instance_id"] for r in rows
+                                     if r["side"] == side and r["crystal_type_id"] == type_id))
+    owner = trade[trades.SIDES[side][1]]
+    tier = items[0]["tier"] if items else "Inventory"
+    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel.add_item(discord.ui.TextDisplay(f"# {side.title()} Crystals · {tier}\nInventory of <@{owner}>"))
+    self.files = []
+    add_art(panel, self.files, "pending")
+    item = next((entry for entry in items if entry["id"] == type_id), None)
+    count = len(items) if type_id is None else (min(item["quantity"], trades.MAX_COPIES_PER_TYPE) if item else 0)
+    last = max(0, (count - 1) // 25)
+    self.page = max(0, min(page, last))
+    start = self.page * 25
+    if count:
+      if type_id is None:
+        options = [discord.SelectOption(label=entry["name"], value=str(entry["id"]),
+                                        description=f"{entry['quantity']} available")
+                   for entry in items[start:start + 25]]
+        select = discord.ui.Select(placeholder="Choose a crystal…", options=options)
+        select.callback = self.choose_type
+      else:
+        panel.add_item(discord.ui.TextDisplay(
+          f"**{item['name']}** · {item['quantity']} available · {len(self.reviewed_ids)} in draft\n"
+          "Choose how many copies of this crystal to include."
+        ))
+        options = [discord.SelectOption(label=str(n), value=str(n))
+                   for n in range(start + 1, min(count, start + 25) + 1)]
+        select = discord.ui.Select(placeholder="Set quantity…", options=options)
+        select.callback = self.save
+      panel.add_item(discord.ui.Separator())
+      panel.add_item(discord.ui.ActionRow(select))
+    else:
+      panel.add_item(discord.ui.TextDisplay("This selection is no longer available."))
+    if last:
+      nav = discord.ui.ActionRow()
+      add_button(nav, "Previous", partial(self.flip, page=self.page - 1), disabled=self.page == 0)
+      add_button(nav, f"{self.page + 1} / {last + 1}", self.review, disabled=True)
+      add_button(nav, "Next", partial(self.flip, page=self.page + 1), disabled=self.page == last)
+      if last > 1:
+        add_button(nav, "Last", partial(self.flip, page=last), disabled=self.page == last)
+      panel.add_item(discord.ui.Separator())
+      panel.add_item(nav)
+    back = discord.ui.ActionRow()
+    add_button(back, f"Back to {side.title()}", self.review)
+    if type_id is not None:
+      add_button(back, "Choose another crystal", self.back_to_types)
+    add_button(back, "Back to Draft", partial(self.review, home=True), discord.ButtonStyle.primary)
+    panel.add_item(discord.ui.Separator())
+    panel.add_item(back)
+    self.add_item(panel)
+
+  async def browse(self, interaction, type_id, page=0):
+    await interaction.response.defer()
+    await open_picker(interaction, self.trade_id, self.side, self.rank, type_id, page)
+    self.stop()
+
+  async def flip(self, interaction, *, page):
+    await self.browse(interaction, self.type_id, page)
+
+  async def back_to_types(self, interaction):
+    await self.browse(interaction, None)
+
+  async def choose_type(self, interaction):
+    await self.browse(interaction, int(interaction.data["values"][0]))
+
+  async def review(self, interaction, *, home=False):
+    await interaction.response.defer()
+    await self.show_review(interaction, *await trades.get_trade(self.trade_id, self.actor), home=home)
+
+  async def show_review(self, interaction, trade, rows, *, home=False):
+    page = 0 if home or trade["status"] != "pending" else side_page(rows, self.side)
+    view = await build_review(self.actor, trade, rows, page)
+    await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+    self.stop()
+
+  async def save(self, interaction):
+    await interaction.response.defer()
+    quantity = int(interaction.data["values"][0])
+    try:
+      result = await trades.set_quantity(self.trade_id, self.actor, self.side, self.type_id, quantity,
+                                         reviewed_ids=self.reviewed_ids)
+    except TradeConflict as exc:
+      await self.show_review(interaction, *await trades.get_trade(self.trade_id, self.actor))
+      await interaction.followup.send(embed=trade_notice(str(exc)), ephemeral=True)
+      return
+    await self.show_review(interaction, *result)
+
+
+class PublicOfferReview(discord.ui.View):
+  def __init__(self):
+    super().__init__(timeout=None)
+
+  @discord.ui.button(label="Review offer", style=discord.ButtonStyle.primary, custom_id=PUBLIC_REVIEW_ID)
+  async def open(self, button, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    if interaction.message.embeds:
+      # Offers posted before the Components V2 layout stored the ID in the title.
+      trade_id = int(interaction.message.embeds[0].title.rsplit("#", 1)[1])
+    else:
+      trade_id = interaction.message.components[0].get_component(PUBLIC_REVIEW_ID).id
+    try:
+      trade, rows = await trades.get_trade(trade_id, interaction.user.id)
+    except TradeConflict as exc:
+      await interaction.followup.send(embed=trade_notice(str(exc)), ephemeral=True)
+      return
+    await send_review(interaction, interaction.user.id, trade, rows)
+
+
+def field_pages(rows, side):
+  chunks = []
+  lines = []
+  for item in grouped(rows, side):
+    entry = line(item)
+    if sum(len(v) + 1 for v in lines) + len(entry) > 1000:
+      chunks.append("\n".join(lines))
+      lines = []
+    lines.append(entry)
+  chunks.append("\n".join(lines) or "None")
+  return chunks
+
+
+async def announce(interaction, trade, rows, action):
+  if action == "cancel" and trade["previous_status"] == "pending":
+    return
+  recipient = trade["requestee_id"] if action in ("send", "cancel") else trade["requestor_id"]
+  link = None
+  title = TITLES[trade["status"]]
+  if action in ("send", "accept"):
+    offered, requested = (field_pages(rows, side) for side in SIDE_TITLES)
+    for i in range(max(len(offered), len(requested))):
+      panel = discord.ui.Container(color=discord.Color.teal().value)
+      panel.add_item(discord.ui.TextDisplay(f"# {TITLES[trade['status']]}\n{participants(trade)}"))
+      files = []
+      if i == 0:
+        add_art(panel, files, trade["status"])
+      if i < len(offered):
+        panel.add_item(discord.ui.TextDisplay(f"**Offered**\n{offered[i]}"))
+      if i < len(requested):
+        panel.add_item(discord.ui.TextDisplay(f"**Requested**\n{requested[i]}"))
+      if action == "send" and i == 0:
+        panel.add_item(discord.ui.Separator())
+        panel.add_item(discord.ui.TextDisplay(INCOMING_HINT))
+      view = discord.ui.DesignerView(panel, timeout=None, store=False)
+      message = await interaction.channel.send(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
+      if i == 0:
+        link = message.jump_url
+  if action == "send":
+    detail = f"<@{trade['requestor_id']}> sent you a Crystal Offer.\n{INCOMING_HINT}"
+  elif action == "accept":
+    detail = f"<@{trade['requestee_id']}> accepted your offer."
+  elif action == "decline":
+    detail = f"<@{trade['requestee_id']}> declined your offer."
+  else:
+    detail = f"<@{trade['requestor_id']}> withdrew the offer."
+  if link:
+    detail += f"\n[View trade]({link})"
+  await notify_trader(interaction.client, recipient, title, detail)
+
+
+async def notify_trader(bot, recipient, title, detail):
+  user = await get_user(int(recipient))
+  if user and user["receive_notifications"]:
+    try:
+      target = bot.get_user(int(recipient)) or await bot.fetch_user(int(recipient))
+      await target.send(embed=discord.Embed(title=title, description=detail, color=discord.Color.teal()))
+    except (discord.Forbidden, discord.NotFound):
+      pass
+
+
+async def notify_unavailable(bot, canceled):
+  for row in canceled:
+    # A draft is private until its sender explicitly sends it.
+    recipients = [row["requestor_id"]]
+    if row["status"] == "active":
+      recipients.append(row["requestee_id"])
+    detail = (f"{participants(row)}\n**{row['name']}** is no longer available "
+              "from its original owner.")
+    for recipient in recipients:
+      await notify_trader(bot, recipient, "Crystal Trade Canceled", detail)
+
+
+async def send_review(ctx, actor, trade, rows):
+  if trade["status"] in ("pending", "active"):
+    view = await build_review(actor, trade, rows)
+    await ctx.followup.send(view=view, files=view.files, ephemeral=True)
+  else:
+    await ctx.followup.send(embed=status_receipt(trade), ephemeral=True)
+
+
+async def show_trade(ctx, trade, rows):
+  await send_review(ctx, ctx.author.id, trade, rows)
+
+
+class CrystalInbox(TradeViewTimeout, discord.ui.View):
+  def __init__(self, actor, offers):
+    super().__init__()
+    self.actor = str(actor)
+    options = [discord.SelectOption(label=(r["name"] or "Crewmember")[:100], value=str(r["id"])) for r in offers]
+    select = discord.ui.Select(placeholder="Choose a Crystal Offer", options=options)
+    select.callback = self.open_offer
+    self.add_item(select)
+
+  async def open_offer(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    trade_id = int(interaction.data["values"][0])
+    trade, rows = await trades.get_trade(trade_id, self.actor)
+    await send_review(interaction, self.actor, trade, rows)

@@ -192,20 +192,30 @@ async def db_get_crystal_rank_by_rarity_rank(rarity_rank: int) -> dict | None:
     await db.execute(sql, (rarity_rank,))
     return await db.fetchone()
 
-async def db_select_random_crystal_type_by_rarity_rank(rarity_rank: int, *, cursor=None) -> dict | None:
-  sql = """
-    SELECT id, name, effect
-    FROM crystal_types
-    WHERE rarity_rank = %s
-    ORDER BY RAND()
-    LIMIT 1
-  """
+async def db_select_random_crystal_type_by_rarity_rank(rarity_rank: int, *, cursor=None, exclude_name: str | None = None) -> dict | None:
+  sql = "SELECT id, name, effect FROM crystal_types WHERE rarity_rank = %s"
+  params = (rarity_rank,)
+  if exclude_name is not None:
+    sql += " AND name <> %s"
+    params += (exclude_name,)
+  sql += " ORDER BY RAND() LIMIT 1"
   if cursor is not None:
-    await cursor.execute(sql, (rarity_rank,))
+    await cursor.execute(sql, params)
     return await cursor.fetchone()
   async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, (rarity_rank,))
+    await db.execute(sql, params)
     return await db.fetchone()
+
+
+async def db_get_replication_type_by_name(name: str, *, cursor=None) -> dict | None:
+  sql = "SELECT id, name, effect FROM crystal_types WHERE name = %s"
+  if cursor is not None:
+    await cursor.execute(sql, (name,))
+    return await cursor.fetchone()
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute(sql, (name,))
+    return await db.fetchone()
+
 
 async def db_get_user_attuned_and_harmonized_crystals(user_discord_id: str) -> list[dict]:
   sql = """

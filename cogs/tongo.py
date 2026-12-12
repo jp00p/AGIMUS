@@ -91,7 +91,8 @@ class TongoDividendsView(discord.ui.View):
 
     user_id = interaction.user.id
     reward = DIVIDEND_REWARDS[reward_id]
-    purchase = await db_redeem_tongo_dividends(user_id, interaction.message.id, reward_id)
+    role_ids = frozenset(role.id for role in interaction.user.roles) if isinstance(interaction.user, discord.Member) else frozenset()
+    purchase = await db_redeem_tongo_dividends(user_id, interaction.message.id, reward_id, role_ids=role_ids)
     if purchase.status == "already_redeemed":
       label = DIVIDEND_REWARDS[purchase.reward_type]["label"]
       await interaction.followup.send(f"This menu already redeemed **{label}**.", ephemeral=True)

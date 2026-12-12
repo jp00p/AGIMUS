@@ -1,4 +1,5 @@
 import random
+from dataclasses import dataclass
 from datetime import datetime
 
 from queries.crystal_instances import (
@@ -6,11 +7,14 @@ from queries.crystal_instances import (
   db_get_crystal_by_id,
   db_get_crystal_rarity_weights,
   db_replicate_crystal_instances,
+  db_get_replication_type_by_name,
   db_select_random_crystal_type_by_rarity_rank,
 )
+from queries.crystal_trades import LOOSE, cancel_trades_using_crystals, move_crystal
+from queries.trade_transactions import TradeConflict, lock_trade_users, trade_transaction
 from utils.database import AgimusDB
 
-async def create_new_crystal_instance(user_discord_id: str, crystal_type_id: int, event_type: str = 'replicated') -> dict:
+async def create_new_crystal_instance(user_discord_id: str, crystal_type_id: int, event_type: str = 'replicated', *, cursor=None) -> dict:
   """
   Creates a new available crystal_instance, logs the history, and returns the enriched instance.
 
@@ -22,54 +26,51 @@ async def create_new_crystal_instance(user_discord_id: str, crystal_type_id: int
   Returns:
     dict: Full enriched crystal_instance joined with crystal_types and crystal_ranks
   """
-  sql = """
+  if cursor is None:
+    async with trade_transaction() as db:
+      return await create_new_crystal_instance(user_discord_id, crystal_type_id, event_type, cursor=db.cursor)
+  await cursor.execute("""
     INSERT INTO crystal_instances (crystal_type_id, owner_discord_id, status)
     VALUES (%s, %s, 'available')
-  """
-  async with AgimusDB() as db:
-    await db.execute(sql, (crystal_type_id, user_discord_id))
-    instance_id = db.lastrowid
+  """, (crystal_type_id, user_discord_id))
+  instance_id = cursor.lastrowid
+  await cursor.execute("""
+    INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id)
+    VALUES (%s, %s, %s)
+  """, (instance_id, event_type, user_discord_id))
+  return await db_get_crystal_by_id(instance_id, cursor=cursor)
 
-    sql = """
-      INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id)
-      VALUES (%s, %s, %s)
-    """
-    await db.execute(sql, (instance_id, event_type, user_discord_id))
 
-  return await db_get_crystal_by_id(instance_id)
+async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: int, owner_id):
+  """Return the affected trades after attunement, or None when the selection is stale."""
+  owner = str(owner_id)
+  async with trade_transaction() as db:
+    await lock_trade_users(db, owner)
+    await db.execute("SELECT id FROM badge_instances WHERE id = %s AND owner_discord_id = %s AND active FOR UPDATE",
+                     (badge_instance_id, owner))
+    if not await db.fetchone():
+      return None
+    await db.execute(f"""
+      SELECT ci.crystal_type_id FROM crystal_instances ci
+      WHERE ci.id = %s AND ci.owner_discord_id = %s AND {LOOSE} FOR UPDATE
+    """, (crystal_instance_id, owner))
+    crystal = await db.fetchone()
+    if not crystal:
+      return None
+    await db.execute("""
+      SELECT bc.id FROM badge_crystals bc JOIN crystal_instances ci ON ci.id = bc.crystal_instance_id
+      WHERE bc.badge_instance_id = %s AND ci.crystal_type_id = %s LIMIT 1
+    """, (badge_instance_id, crystal["crystal_type_id"]))
+    if await db.fetchone():
+      return None
+    await db.execute("INSERT INTO badge_crystals (badge_instance_id, crystal_instance_id) VALUES (%s, %s)",
+                     (badge_instance_id, crystal_instance_id))
+    await db.execute("UPDATE crystal_instances SET status = 'attuned', attached_to_instance_id = %s WHERE id = %s",
+                     (badge_instance_id, crystal_instance_id))
+    await db.execute("INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id) VALUES (%s, 'attuned', %s)",
+                     (crystal_instance_id, owner))
+    return await cancel_trades_using_crystals(db, [crystal_instance_id])
 
-async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: int):
-  """
-  Attaches a crystal_instance to a badge_instance permanently.
-
-  Args:
-    crystal_instance_id (int): The ID of the crystal_instance.
-    badge_instance_id (int): The ID of the badge_instance to attune to.
-  """
-  async with AgimusDB() as db:
-    sql = """
-      INSERT INTO badge_crystals (badge_instance_id, crystal_instance_id)
-      VALUES (%s, %s)
-    """
-    await db.execute(sql, (badge_instance_id, crystal_instance_id))
-
-    sql = """
-      UPDATE crystal_instances
-      SET status = 'attuned',
-        attached_to_instance_id = %s
-      WHERE id = %s
-    """
-    await db.execute(sql, (badge_instance_id, crystal_instance_id))
-
-    sql = """
-      INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id)
-      VALUES (
-        %s,
-        'attuned',
-        (SELECT owner_discord_id FROM badge_instances WHERE id = %s)
-      )
-    """
-    await db.execute(sql, (crystal_instance_id, badge_instance_id))
 
 async def transfer_crystal_instance(crystal_instance_id: int, to_user_discord_id: str, event_type: str = 'trade'):
   """
@@ -80,34 +81,20 @@ async def transfer_crystal_instance(crystal_instance_id: int, to_user_discord_id
     to_user_discord_id (str): Discord user ID receiving the crystal.
     event_type (str): One of the valid crystal_instance_history event types.
   """
-  sql = """
-    SELECT owner_discord_id
-    FROM crystal_instances
-    WHERE id = %s
-  """
-  async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, (crystal_instance_id,))
+  new_owner = str(to_user_discord_id)
+  async with trade_transaction() as db:
+    await db.execute("SELECT owner_discord_id FROM crystal_instances WHERE id = %s", (crystal_instance_id,))
     row = await db.fetchone()
-    from_user_discord_id = row['owner_discord_id'] if row else None
+    if not row:
+      raise TradeConflict("That crystal copy no longer exists.")
+    old_owner = row["owner_discord_id"]
+    if old_owner == new_owner:
+      return
+    users = [new_owner] if old_owner is None else [old_owner, new_owner]
+    await lock_trade_users(db, *users)
+    await move_crystal(db, crystal_instance_id, old_owner, new_owner, event_type)
+    await cancel_trades_using_crystals(db, [crystal_instance_id])
 
-  async with AgimusDB() as db:
-    sql = """
-      UPDATE crystal_instances
-      SET owner_discord_id = %s
-      WHERE id = %s
-    """
-    await db.execute(sql, (to_user_discord_id, crystal_instance_id))
-
-    sql = """
-      INSERT INTO crystal_instance_history (
-        crystal_instance_id,
-        from_user_id,
-        to_user_id,
-        event_type
-      )
-      VALUES (%s, %s, %s, %s)
-    """
-    await db.execute(sql, (crystal_instance_id, from_user_discord_id, to_user_discord_id, event_type))
 
 async def log_crystal_instance_history(
   crystal_instance_id: int,
@@ -159,7 +146,43 @@ def weighted_random_choice(weight_map: dict[str, float]) -> str:
   return random.choices(choices, weights=weights, k=1)[0]
 
 
-async def replicate_crystals(user_discord_id: str, quantity: int) -> list[dict] | None:
+@dataclass(frozen=True)
+class ReplicationOverride:
+  crystal_name: str
+  chance: float
+  user_ids: frozenset[str] = frozenset()
+  role_ids: frozenset[int] = frozenset()
+
+  def matches(self, user_id: str, member_role_ids: frozenset[int]) -> bool:
+    return user_id in self.user_ids or not self.role_ids.isdisjoint(member_role_ids)
+
+
+# The first matching rule reserves its exact probability. Rules do not stack.
+REPLICATION_OVERRIDES = (
+  ReplicationOverride("Cronchy Crystal", 0.10, user_ids=frozenset({"681142740679000082"})),
+)
+
+
+async def roll_replicated_crystal(user_discord_id: str, rarity_weights: dict, *, role_ids: frozenset[int] = frozenset(), cursor=None) -> dict:
+  excluded_name = None
+  rule = next((r for r in REPLICATION_OVERRIDES if r.matches(str(user_discord_id), role_ids)), None)
+  if rule is not None:
+    name, chance = rule.crystal_name, rule.chance
+    if random.random() < chance:
+      crystal = await db_get_replication_type_by_name(name, cursor=cursor)
+      if crystal is None:
+        raise RuntimeError(f"Missing configured replication crystal: {name}.")
+      return crystal
+    excluded_name = name
+
+  rank = weighted_random_choice(rarity_weights)
+  crystal = await db_select_random_crystal_type_by_rarity_rank(rank, cursor=cursor, exclude_name=excluded_name)
+  if crystal is None:
+    raise RuntimeError(f"No eligible crystal types found for rarity rank {rank}.")
+  return crystal
+
+
+async def replicate_crystals(user_discord_id: str, quantity: int, *, role_ids: frozenset[int] = frozenset()) -> list[dict] | None:
   """Roll each crystal independently and redeem the batch in one transaction."""
   if not 1 <= quantity <= MAX_REPLICATION_QUANTITY:
     raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
@@ -168,10 +191,7 @@ async def replicate_crystals(user_discord_id: str, quantity: int) -> list[dict] 
   weights = {r['rarity_rank']: float(r['drop_chance']) for r in ranks}
   crystal_type_ids = []
   for _ in range(quantity):
-    rolled_rank = weighted_random_choice(weights)
-    crystal_type = await db_select_random_crystal_type_by_rarity_rank(rolled_rank)
-    if crystal_type is None:
-      raise RuntimeError(f"No crystal types found for rarity rank {rolled_rank}.")
+    crystal_type = await roll_replicated_crystal(user_discord_id, weights, role_ids=role_ids)
     crystal_type_ids.append(crystal_type['id'])
 
   return await db_replicate_crystal_instances(user_discord_id, crystal_type_ids)

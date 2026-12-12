@@ -22,6 +22,8 @@ from queries.badge_instances import (
   db_get_badge_instances_without_crystal_type,
   db_get_user_badge_instances,
 )
+from queries import crystal_trades
+from queries.trade_transactions import TradeConflict
 from queries.crystal_instances import (
   MAX_REPLICATION_QUANTITY,
   db_get_attuned_crystal_type_ids,
@@ -36,6 +38,7 @@ from queries.crystal_instances import (
   db_get_user_unattuned_crystals,
   db_set_harmonized_crystal,
 )
+from utils import crystal_trade_views
 from utils.check_channel_access import access_check
 from utils.crystal_instances import (
   attune_crystal_to_badge,
@@ -192,6 +195,7 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
 class Crystals(commands.Cog):
   def __init__(self, bot):
     self.bot = bot
+    self.public_offer_view = None
     self.REPLICATION_ENGAGE_VERBIAGES = [
       "Discharging the Enerjons",
       "Overloading the EPS conduits",
@@ -359,13 +363,70 @@ class Crystals(commands.Cog):
   #  \______  /\____/|__|_|  /__|_|  (____  /___|  /\____ /____  >
   #         \/             \/      \/     \/     \/      \/    \/
   crystals_group = discord.SlashCommandGroup("crystals", "Crystals Management.")
+  crystal_trade_group = crystals_group.create_subgroup("trade", "CRYSTALS! Swap Crystals with another crewmate!")
 
-  # __________              .__  .__               __
-  # \______   \ ____ ______ |  | |__| ____ _____ _/  |_  ____
-  #  |       _// __ \\____ \|  | |  |/ ___\\__  \\   __\/ __ \
-  #  |    |   \  ___/|  |_> >  |_|  \  \___ / __ \|  | \  ___/
-  #  |____|_  /\___  >   __/|____/__|\___  >____  /__|  \___  >
-  #         \/     \/|__|                \/     \/          \/
+  @commands.Cog.listener()
+  async def on_ready(self):
+    if self.public_offer_view is None:
+      self.public_offer_view = crystal_trade_views.PublicOfferReview()
+      self.bot.add_view(self.public_offer_view)
+
+  @commands.Cog.listener()
+  async def on_crystal_trades_unavailable(self, canceled_trades):
+    await crystal_trade_views.notify_unavailable(self.bot, canceled_trades)
+
+  @crystal_trade_group.command(name="outgoing", description="Start a Crystal Trade or reopen your outgoing trade.")
+  @option("partner", discord.Member, description="Crewmember to trade with (optional when reopening a trade)", required=False)
+  @commands.check(access_check)
+  async def crystal_trade_outgoing(self, ctx, partner: discord.Member = None):
+    await ctx.defer(ephemeral=True)
+    if partner is None:
+      await self.show_outgoing_trade(ctx)
+      return
+    if partner.bot:
+      await ctx.followup.send(embed=crystal_trade_views.trade_notice("Choose a Crewmember to trade with. Bots can’t receive Crystal Offers."), ephemeral=True)
+      return
+    current = await crystal_trades.outgoing_id(ctx.author.id)
+    if current is not None:
+      trade, rows = await crystal_trades.get_trade(current, ctx.author.id)
+      if trade["status"] in ("pending", "active"):
+        if trade["requestee_id"] != str(partner.id):
+          await ctx.followup.send(embed=crystal_trade_views.trade_notice(
+            f"Your current trade is with <@{trade['requestee_id']}>. Finish or cancel it before starting another."
+          ), ephemeral=True)
+        await crystal_trade_views.show_trade(ctx, trade, rows)
+        return
+    try:
+      trade_id = await crystal_trades.start_trade(ctx.author.id, partner.id)
+    except TradeConflict as exc:
+      await ctx.followup.send(embed=crystal_trade_views.trade_notice(str(exc)), ephemeral=True)
+      return
+    await crystal_trade_views.show_trade(ctx, *await crystal_trades.get_trade(trade_id, ctx.author.id))
+
+  async def show_outgoing_trade(self, ctx):
+    trade_id = await crystal_trades.outgoing_id(ctx.author.id)
+    if trade_id is not None:
+      trade, rows = await crystal_trades.get_trade(trade_id, ctx.author.id)
+      await crystal_trade_views.show_trade(ctx, trade, rows)
+      return
+    message = await crystal_trades.last_unavailable(ctx.author.id) or "You have no outgoing Crystal Trade."
+    prompt = "Choose a partner with `/crystals trade outgoing` to begin a new trade."
+    await ctx.followup.send(embed=crystal_trade_views.trade_notice(f"{message}\n\n{prompt}"), ephemeral=True)
+
+  @crystal_trade_group.command(name="incoming", description="Review, accept, or decline Crystal Offers.")
+  @commands.check(access_check)
+  async def crystal_trade_incoming(self, ctx):
+    await ctx.defer(ephemeral=True)
+    offers = await crystal_trades.incoming(ctx.author.id)
+    if not offers:
+      message = await crystal_trades.last_unavailable(ctx.author.id, received=True) or "You have no incoming Crystal Offers."
+      await ctx.followup.send(embed=crystal_trade_views.trade_notice(message), ephemeral=True)
+      return
+    view = crystal_trade_views.CrystalInbox(ctx.author.id, offers)
+    embed = discord.Embed(title="Incoming Crystal Trades", color=discord.Color.teal())
+    await ctx.followup.send(embed=embed, view=view, ephemeral=True)
+
+
   # __________              .__  .__               __
   # \______   \ ____ ______ |  | |__| ____ _____ _/  |_  ____
   #  |       _// __ \\____ \|  | |  |/ ___\\__  \\   __\/ __ \
@@ -638,7 +699,8 @@ class Crystals(commands.Cog):
         )
         await interaction.response.edit_message(view=confirmation_view)
 
-        crystals = await replicate_crystals(user_id, quantity)
+        role_ids = frozenset(role.id for role in interaction.user.roles) if isinstance(interaction.user, discord.Member) else frozenset()
+        crystals = await replicate_crystals(user_id, quantity, role_ids=role_ids)
         if crystals is None:
           await self.refresh_panel(interaction, insufficient=True)
           return
@@ -1029,7 +1091,14 @@ class Crystals(commands.Cog):
 
       @discord.ui.button(label="Confirm", style=discord.ButtonStyle.green)
       async def confirm(self, button, interaction):
-        await attune_crystal_to_badge(crystal_instance['crystal_instance_id'], badge_instance['badge_instance_id'])
+        canceled_trades = await attune_crystal_to_badge(crystal_instance["crystal_instance_id"], badge_instance["badge_instance_id"], interaction.user.id)
+        if canceled_trades is None:
+          embed = discord.Embed(title="Inventory Changed", description="This crystal or badge is no longer available for that attunement.", color=discord.Color.orange())
+          await interaction.response.edit_message(embed=embed, attachments=[], view=None)
+          return
+
+        if canceled_trades:
+          interaction.client.dispatch("crystal_trades_unavailable", canceled_trades)
 
         embed_description = f"You have successfully attuned **{crystal_instance['crystal_name']}** to your **{badge_instance['badge_name']}** [{PRESTIGE_TIERS[prestige_int]}] Badge!"
 
@@ -1888,7 +1957,15 @@ class CrystalManifestView(discord.ui.DesignerView):
       crystal_instance = self._attach_target_crystal_instance
       badge_instance = self.preview_badge
 
-      await attune_crystal_to_badge(crystal_instance['crystal_instance_id'], badge_instance['badge_instance_id'])
+      canceled_trades = await attune_crystal_to_badge(crystal_instance["crystal_instance_id"], badge_instance["badge_instance_id"], self.user_id)
+      if canceled_trades is None:
+        await interaction.followup.send(embed=discord.Embed(title="Inventory Changed", description="This crystal or badge is no longer available for that attunement. Reopen `/crystals manifest` for your current inventory.", color=discord.Color.orange()), ephemeral=True)
+        await self._delete_old_message(interaction, interaction.message or self.message)
+        self.stop()
+        return
+
+      if canceled_trades:
+        interaction.client.dispatch("crystal_trades_unavailable", canceled_trades)
 
       user_data = await get_user(self.user_id)
       auto_harmonize_enabled = user_data.get("crystal_autoharmonize", False)
