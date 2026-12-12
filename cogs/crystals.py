@@ -509,8 +509,7 @@ class Crystals(commands.Cog):
       await ctx.followup.send(embed=crystal_trade_views.trade_notice(message), ephemeral=True)
       return
     view = crystal_trade_views.CrystalInbox(ctx.author.id, offers)
-    embed = discord.Embed(title="Incoming Crystal Trades", color=discord.Color.teal())
-    await ctx.followup.send(embed=embed, view=view, ephemeral=True)
+    view.message = await ctx.followup.send(view=view, ephemeral=True, wait=True)
 
 
   # __________              .__  .__               __

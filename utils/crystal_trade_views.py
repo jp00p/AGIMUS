@@ -36,7 +36,7 @@ def grouped(rows, side):
 
 
 def line(entry):
-  return f"{entry['emoji'] or ''} **{entry['name']}** ×{entry['quantity']} · {entry['rarity']}"
+  return f"### {entry['emoji'] or ''} **{entry['name']}** ×{entry['quantity']} · {entry['rarity']}"
 
 
 def participants(trade):
@@ -435,17 +435,60 @@ class PublicOfferReview(discord.ui.View):
     await send_review(interaction, interaction.user.id, trade, rows)
 
 
-def field_pages(rows, side):
-  chunks = []
-  lines = []
-  for item in grouped(rows, side):
-    entry = line(item)
-    if sum(len(v) + 1 for v in lines) + len(entry) > 1000:
-      chunks.append("\n".join(lines))
-      lines = []
-    lines.append(entry)
-  chunks.append("\n".join(lines) or "None")
-  return chunks
+def receipt_parts(trade, rows, detail, labels, footer="", *, artwork=False, message_link=""):
+  header = f"# {TITLES[trade['status']]}"
+  # Reserve space for both side headings and the optional footer on every page.
+  fixed_text = header + detail + footer + message_link + "".join(f"## {label}" for label in labels.values())
+  limit = 4000 - len(fixed_text.encode("utf-16-le")) // 2
+  pages = [[]]
+  used = 0
+  for side, label in labels.items():
+    for entry in grouped(rows, side) or [None]:
+      text = "None"
+      if entry:
+        text = f"### {entry['emoji'] or ''} {entry['name']} (*x{entry['quantity']}*)"
+        if entry["description"]:
+          text += f"\n{entry['description']}"
+      # Keep even an unusually long catalog description across continuation pages.
+      while text:
+        room = limit - used
+        piece = text.encode("utf-16-le")[:room * 2].decode("utf-16-le", errors="ignore")
+        if len(pages[-1]) == 9 or not piece or (piece != text and pages[-1]):
+          pages.append([])
+          used = 0
+          continue
+        pages[-1].append((label, piece, entry))
+        used += len(piece.encode("utf-16-le")) // 2
+        text = text[len(piece):]
+        entry = None
+
+  for index, page in enumerate(pages):
+    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel.add_item(discord.ui.TextDisplay(header))
+    panel.add_item(discord.ui.Separator())
+    panel.add_item(discord.ui.TextDisplay(detail))
+    files = []
+    if artwork and index == 0:
+      add_art(panel, files, trade["status"])
+    last_label = None
+    for label, text, entry in page:
+      if label != last_label:
+        panel.add_item(discord.ui.Separator())
+        panel.add_item(discord.ui.TextDisplay(f"## {label}"))
+        last_label = label
+      item = discord.ui.TextDisplay(text)
+      icon = ICON_DIR / (entry["icon"] or "") if entry else None
+      if icon and icon.is_file():
+        filename = f"crystal_{len(files)}{icon.suffix}"
+        files.append(discord.File(icon, filename=filename))
+        thumb = discord.ui.Thumbnail(url=f"attachment://{filename}", description=entry["name"])
+        item = discord.ui.Section(item, accessory=thumb)
+      panel.add_item(item)
+    if index == len(pages) - 1:
+      for text in filter(None, (footer, message_link)):
+        panel.add_item(discord.ui.Separator())
+        panel.add_item(discord.ui.TextDisplay(text))
+    yield discord.ui.DesignerView(panel, timeout=None, store=False), files
 
 
 async def announce(interaction, trade, rows, action):
@@ -453,47 +496,43 @@ async def announce(interaction, trade, rows, action):
     return
   recipient = trade["requestee_id"] if action in ("send", "cancel") else trade["requestor_id"]
   link = None
-  title = TITLES[trade["status"]]
   if action in ("send", "accept"):
-    offered, requested = (field_pages(rows, side) for side in SIDE_TITLES)
-    for i in range(max(len(offered), len(requested))):
-      panel = discord.ui.Container(color=discord.Color.teal().value)
-      panel.add_item(discord.ui.TextDisplay(f"# {TITLES[trade['status']]}\n{participants(trade)}"))
-      files = []
-      if i == 0:
-        add_art(panel, files, trade["status"])
-      if i < len(offered):
-        panel.add_item(discord.ui.TextDisplay(f"**Offered**\n{offered[i]}"))
-      if i < len(requested):
-        panel.add_item(discord.ui.TextDisplay(f"**Requested**\n{requested[i]}"))
-      if action == "send" and i == 0:
-        panel.add_item(discord.ui.Separator())
-        panel.add_item(discord.ui.TextDisplay(INCOMING_HINT))
-      view = discord.ui.DesignerView(panel, timeout=None, store=False)
+    footer = INCOMING_HINT if action == "send" else ""
+    for view, files in receipt_parts(trade, rows, participants(trade), SIDE_TITLES, footer, artwork=True):
       message = await interaction.channel.send(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
-      if i == 0:
+      if link is None:
         link = message.jump_url
+
   if action == "send":
-    detail = f"<@{trade['requestor_id']}> sent you a Crystal Offer.\n{INCOMING_HINT}"
+    detail = f"<@{trade['requestor_id']}> sent you a Crystal Offer."
   elif action == "accept":
-    detail = f"<@{trade['requestee_id']}> accepted your offer."
+    detail = f"<@{trade['requestee_id']}> accepted your offer. The Crystals have been transferred."
   elif action == "decline":
     detail = f"<@{trade['requestee_id']}> declined your offer."
   else:
     detail = f"<@{trade['requestor_id']}> withdrew the offer."
-  if link:
-    detail += f"\n[View trade]({link})"
-  await notify_trader(interaction.client, recipient, title, detail)
+  footer = INCOMING_HINT if action == "send" else ""
+  await notify_trader(interaction.client, recipient, trade, rows, detail, footer, message_link=link or "")
 
 
-async def notify_trader(bot, recipient, title, detail):
+async def notify_trader(bot, recipient, trade, rows, detail, footer="", *, message_link=""):
   user = await get_user(int(recipient))
-  if user and user["receive_notifications"]:
-    try:
-      target = bot.get_user(int(recipient)) or await bot.fetch_user(int(recipient))
-      await target.send(embed=discord.Embed(title=title, description=detail, color=discord.Color.teal()))
-    except (discord.Forbidden, discord.NotFound):
-      pass
+  if not user or not user["receive_notifications"]:
+    return
+  giving, receiving = {
+    "active": ("You would give", "You would receive"),
+    "complete": ("You gave", "You received"),
+    "declined": ("You would have given", "You would have received"),
+    "canceled": ("You would have given", "You would have received"),
+  }[trade["status"]]
+  sender = str(recipient) == str(trade["requestor_id"])
+  labels = {"offer": giving if sender else receiving, "request": receiving if sender else giving}
+  try:
+    target = bot.get_user(int(recipient)) or await bot.fetch_user(int(recipient))
+    for view, files in receipt_parts(trade, rows, detail, labels, footer, message_link=message_link):
+      await target.send(view=view, files=files)
+  except (discord.Forbidden, discord.NotFound):
+    pass
 
 
 async def notify_unavailable(bot, canceled):
@@ -502,10 +541,11 @@ async def notify_unavailable(bot, canceled):
     recipients = [row["requestor_id"]]
     if row["status"] == "active":
       recipients.append(row["requestee_id"])
+    trade, rows = await trades.get_trade(row["trade_id"], row["requestor_id"])
     detail = (f"{participants(row)}\n**{row['name']}** is no longer available "
               "from its original owner.")
     for recipient in recipients:
-      await notify_trader(bot, recipient, "Crystal Trade Canceled", detail)
+      await notify_trader(bot, recipient, trade, rows, detail)
 
 
 async def send_review(ctx, actor, trade, rows):
@@ -520,17 +560,27 @@ async def show_trade(ctx, trade, rows):
   await send_review(ctx, ctx.author.id, trade, rows)
 
 
-class CrystalInbox(TradeViewTimeout, discord.ui.View):
+class CrystalInbox(TradeViewTimeout, discord.ui.DesignerView):
   def __init__(self, actor, offers):
     super().__init__()
     self.actor = str(actor)
     options = [discord.SelectOption(label=(r["name"] or "Crewmember")[:100], value=str(r["id"])) for r in offers]
     select = discord.ui.Select(placeholder="Choose a Crystal Offer", options=options)
     select.callback = self.open_offer
-    self.add_item(select)
+    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel.add_item(discord.ui.TextDisplay("# Incoming Crystal Trades"))
+    panel.add_item(discord.ui.Separator())
+    panel.add_item(discord.ui.ActionRow(select))
+    self.add_item(panel)
 
   async def open_offer(self, interaction):
-    await interaction.response.defer(ephemeral=True, invisible=False)
+    await interaction.response.defer()
     trade_id = int(interaction.data["values"][0])
     trade, rows = await trades.get_trade(trade_id, self.actor)
-    await send_review(interaction, self.actor, trade, rows)
+    if trade["status"] in ("pending", "active"):
+      view = await build_review(self.actor, trade, rows)
+      view.message = await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+    else:
+      await interaction.followup.send(embed=status_receipt(trade), ephemeral=True)
+      await interaction.delete_original_response()
+    self.stop()
