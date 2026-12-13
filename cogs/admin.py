@@ -1,10 +1,11 @@
 import random
+from io import BytesIO
 from datetime import datetime
 from collections import defaultdict
 
 import discord
 from discord import option
-from discord.ext import commands, pages
+from discord.ext import commands
 
 from common.logs import logger
 from handlers.echelon_xp import post_badge_grant_embed
@@ -12,7 +13,6 @@ from queries.badge_info import db_get_all_badge_info, db_get_badge_info_by_id
 from queries.badge_instances import (
   db_get_badge_instance_by_badge_info_id,
   db_get_badge_instance_by_id,
-  db_get_user_badge_instances,
 )
 from queries.crystal_instances import (
   db_get_crystal_rank_by_rarity_rank,
@@ -23,6 +23,7 @@ from queries.crystal_instances import (
 from queries.echelon_xp import db_get_echelon_progress
 from queries.server_settings import db_set_bonus_xp, db_toggle_bonus_xp
 from queries.tongo import (
+  grant_tongo_badge,
   db_get_full_continuum_badges,
   db_get_game_by_id,
   db_get_players_for_game,
@@ -38,14 +39,47 @@ from utils.badge_instances import create_new_badge_instance, transfer_badge_inst
 from utils.check_user_access import user_check
 from utils.crystal_effects import delete_crystal_effects_cache
 from utils.crystal_instances import create_new_crystal_instance
-from utils.database import AgimusDB
+from queries.wishlists import db_get_active_wants
+from utils.database import AgimusDB, AgimusTransactionDB
 from utils.exception_logger import log_manual_exception
 from utils.prestige import PRESTIGE_TIERS
 from utils.settings_utils import db_get_current_xp_enabled_value
 from utils.string_utils import strip_bullshit
+from utils.tongo_views import TongoCard, TongoPaginator
 from wrapped.presentation import notice_embed
 from wrapped.scan import start_scan
 from wrapped.sources import FIRST_YEAR, PACIFIC
+
+
+async def grant_random_badges(user_id, prestige, number):
+  """Grant the full requested batch or leave the recipient's inventory untouched."""
+  async with AgimusTransactionDB(dictionary=True) as db:
+    await db.begin()
+    # Serialize concurrent random grants to the same recipient before reading inventory.
+    await db.execute("SELECT discord_id FROM users WHERE discord_id = %s FOR UPDATE", (user_id,))
+    await db.fetchone()
+    await db.execute("""
+      SELECT bi.id, bi.badge_name FROM badge_info bi
+      WHERE NOT EXISTS (
+        SELECT 1 FROM badge_instances b
+        WHERE b.badge_info_id = bi.id AND b.owner_discord_id = %s
+          AND b.prestige_level = %s AND b.active = TRUE
+      )
+    """, (user_id, prestige))
+    candidates = await db.fetchall()
+    if len(candidates) < number:
+      await db.rollback()
+      return [], len(candidates)
+
+    wants = await db_get_active_wants(user_id, prestige, cursor=db)
+    wanted_ids = {row["badge_info_id"] for row in wants}
+    grants = []
+    for badge in random.sample(candidates, number):
+      wanted = badge["id"] in wanted_ids
+      instance_id = await grant_tongo_badge(db, user_id, badge["id"], prestige, "admin", locked=wanted)
+      grants.append((badge["badge_name"], instance_id, wanted))
+    await db.commit()
+  return grants, len(candidates)
 
 
 class Admin(commands.Cog):
@@ -125,7 +159,7 @@ class Admin(commands.Cog):
       ephemeral=True
     )
 
-  @admin_group.command(name='grant_random_badge', description='(ADMIN RESTRICTED) Grant a random badge to a user.')
+  @admin_group.command(name='grant_random_badge', description='(ADMIN RESTRICTED) Grant random badges to a user.')
   @option('prestige', int, description='Prestige Tier', required=True, autocomplete=autocomplete_prestige_for_user)
   @option('user', discord.User, description='The user to receive a random badge.', required=True)
   @option(
@@ -145,35 +179,37 @@ class Admin(commands.Cog):
     ]
   )
   @option('reason', str, description='Reason for Grant', required=False)
+  @option('number', int, description='How many distinct random badges to grant.', default=1, min_value=1)
   @commands.check(user_check)
-  async def grant_random_badge(self, ctx, user: discord.User, prestige: str, public: bool, reason: str):
+  async def grant_random_badge(self, ctx, user: discord.User, prestige: int, public: bool, reason: str = None, number: int = 1):
     await ctx.defer(ephemeral=True)
     prestige = int(prestige)
-
-    all_badges = await db_get_all_badge_info()
-    owned = await db_get_user_badge_instances(user.id, prestige=prestige)
-    owned_ids = {b['badge_info_id'] for b in owned}
-
-    candidates = [b for b in all_badges if b['id'] not in owned_ids]
-    if not candidates:
+    grants, available = await grant_random_badges(str(user.id), prestige, number)
+    if not grants:
       embed = discord.Embed(
-        title='No Eligible Badges',
-        description='User already owns every badge at this Prestige level.',
+        title="Not Enough Eligible Badges",
+        description=f"{user.mention} has **{available}** eligible badges at **{PRESTIGE_TIERS[prestige]}**. Requested **{number}**. No badges were granted.",
         color=discord.Color.red()
       )
       return await ctx.respond(embed=embed, ephemeral=True)
 
-    chosen = random.choice(candidates)
-    new_badge = await create_new_badge_instance(user.id, chosen['id'], prestige, event_type='admin')
-    if public:
-      await post_badge_grant_embed(user, new_badge, reason=reason)
+    lines = [f"{name} [{instance_id}]" for name, instance_id, _ in grants]
+    noun = "Badge" if number == 1 else "Badges"
+    summary = f"Granted **{number} {noun.lower()}** to {user.mention} at **{PRESTIGE_TIERS[prestige]}**."
+    details = "\n".join(lines)
+    embed = discord.Embed(title=f"Random {noun} Granted", description=summary, color=discord.Color.green())
+    if len((summary + "\n\n" + details).encode("utf-16-le")) <= 8192:
+      embed.description += "\n\n" + details
+      await ctx.respond(embed=embed, ephemeral=True)
+    else:
+      receipt = discord.File(BytesIO(details.encode("utf-8")), filename="granted_badges.txt")
+      await ctx.respond(embed=embed, file=receipt, ephemeral=True)
 
-    embed = discord.Embed(
-      title='Random Badge Granted',
-      description=f"Granted **{chosen['badge_name']}** to {user.mention} at **{PRESTIGE_TIERS[prestige]}** [{new_badge['badge_instance_id']}].",
-      color=discord.Color.green()
-    )
-    await ctx.respond(embed=embed, ephemeral=True)
+    if public:
+      for _, instance_id, wanted in grants:
+        badge = await db_get_badge_instance_by_id(instance_id)
+        badge["was_on_wishlist"] = wanted
+        await post_badge_grant_embed(user, badge, reason=reason)
 
   @admin_group.command(name='grant_specific_badge', description='(ADMIN RESTRICTED) Grant a specific badge to a user.')
   @option('user', discord.User, description='The user to receive the badge.', required=True)
@@ -389,12 +425,12 @@ class Admin(commands.Cog):
       games = await db.fetchall()
 
     if not games:
-      embed = discord.Embed(
+      card = TongoCard(
         title='No Tongo Games Found',
         description='No Tongo games found.',
         color=discord.Color.orange()
       )
-      return await ctx.respond(embed=embed, ephemeral=True)
+      return await ctx.interaction.edit_original_response(view=card.view())
 
     throws_by_game = defaultdict(lambda: defaultdict(list))
     for game in games:
@@ -404,7 +440,7 @@ class Admin(commands.Cog):
       for row in throw_rows:
         throws_by_game[game_id][row['from_user_id']].append((row['badge_name'], row['badge_instance_id']))
 
-    all_pages: list[discord.Embed] = []
+    all_pages: list[TongoCard] = []
 
     for game in games:
       game_id = game['id']
@@ -420,7 +456,7 @@ class Admin(commands.Cog):
       except Exception:
         pass
 
-      overview = discord.Embed(
+      overview = TongoCard(
         title=f"Tongo Game ID: {game_id}",
         description=(
           f"Status: {game['status'].capitalize()}\n"
@@ -431,14 +467,14 @@ class Admin(commands.Cog):
         ),
         color=discord.Color.teal()
       )
-      overview.set_footer(text=f"Game {game_id} | Overview")
+      overview.footer = f"Game {game_id} | Overview"
       all_pages.append(overview)
 
       user_throws = throws_by_game.get(game_id, {})
       throw_user_ids = list(user_throws.keys())
 
       for i in range(0, len(throw_user_ids), 5):
-        embed = discord.Embed(title=f'Badge Throws (Game {game_id})', color=discord.Color.teal())
+        card = TongoCard(title=f'Badge Throws (Game {game_id})', color=discord.Color.teal())
 
         for uid in throw_user_ids[i:i + 5]:
           data = user_throws[uid]
@@ -451,10 +487,10 @@ class Admin(commands.Cog):
             pass
 
           value = '\n'.join(f"- {badge_name} [{instance_id}]" for badge_name, instance_id in data)
-          embed.add_field(name=player_name, value=value or '*No badges*', inline=False)
+          card.sections.append((player_name, value or '*No badges*'))
 
-        embed.set_footer(text=f"Game {game_id} | Throws {i + 1}-{min(i + 5, len(throw_user_ids))}")
-        all_pages.append(embed)
+        card.footer = f"Game {game_id} | Throws {i + 1}-{min(i + 5, len(throw_user_ids))}"
+        all_pages.append(card)
 
       if rewards:
         rewards_by_user = defaultdict(list)
@@ -464,7 +500,7 @@ class Admin(commands.Cog):
         reward_user_ids = list(rewards_by_user.keys())
 
         for i in range(0, len(reward_user_ids), 5):
-          embed = discord.Embed(title=f'Game Rewards (Game {game_id})', color=discord.Color.teal())
+          card = TongoCard(title=f'Game Rewards (Game {game_id})', color=discord.Color.teal())
 
           for uid in reward_user_ids[i:i + 5]:
             player_name = f"User ID: {uid}"
@@ -491,23 +527,13 @@ class Admin(commands.Cog):
 
               entries.append(desc or 'Unknown Reward')
 
-            embed.add_field(
-              name=player_name,
-              value='\n'.join(f"- {entry}" for entry in entries),
-              inline=False
-            )
+            card.sections.append((player_name, '\n'.join(f"- {entry}" for entry in entries)))
 
-          embed.set_footer(text=f"Game {game_id} | Rewards {i + 1}-{min(i + 5, len(reward_user_ids))}")
-          all_pages.append(embed)
+          card.footer = f"Game {game_id} | Rewards {i + 1}-{min(i + 5, len(reward_user_ids))}"
+          all_pages.append(card)
 
-    paginator = pages.Paginator(
-      pages=all_pages,
-      show_indicator=True,
-      loop_pages=True,
-      use_default_buttons=True
-    )
-
-    await paginator.respond(ctx.interaction, ephemeral=True)
+    paginator = TongoPaginator(all_pages, author_id=ctx.author.id, public=False)
+    await ctx.interaction.edit_original_response(view=paginator)
 
   @admin_group.command(name='examine_tongo_continuum', description='(ADMIN RESTRICTED) View the full details of the Tongo Continuum.')
   @commands.check(user_check)
@@ -516,19 +542,19 @@ class Admin(commands.Cog):
 
     continuum = await db_get_full_continuum_badges()
     if not continuum:
-      embed = discord.Embed(
+      card = TongoCard(
         title='Tongo Continuum Empty',
         description='The Tongo continuum is currently empty.',
         color=discord.Color.orange()
       )
-      return await ctx.respond(embed=embed, ephemeral=True)
+      return await ctx.interaction.edit_original_response(view=card.view())
 
     chunks = [continuum[i:i + 10] for i in range(0, len(continuum), 10)]
     continuum_pages = []
 
     for idx, chunk in enumerate(chunks, start=1):
-      embed = discord.Embed(
-        title=f"Tongo Continuum Snapshot (Page {idx} of {len(chunks)})",
+      card = TongoCard(
+        title=f"Tongo Continuum Snapshot (Page {idx} Of {len(chunks)})",
         description='Current badge instances in the continuum:',
         color=discord.Color.dark_gold()
       )
@@ -548,22 +574,12 @@ class Admin(commands.Cog):
           except Exception:
             pass
 
-        embed.add_field(
-          name=f"{badge_name} ({prestige})",
-          value=f"Instance: `{badge['badge_instance_id']}`\nRisked by: {player_mention}",
-          inline=False
-        )
+        card.sections.append((f"{badge_name} ({prestige})", f"Instance: `{badge['badge_instance_id']}`\nRisked by: {player_mention}"))
 
-      continuum_pages.append(embed)
+      continuum_pages.append(card)
 
-    paginator = pages.Paginator(
-      pages=continuum_pages,
-      show_indicator=True,
-      loop_pages=True,
-      use_default_buttons=True
-    )
-
-    await paginator.respond(ctx.interaction, ephemeral=True)
+    paginator = TongoPaginator(continuum_pages, author_id=ctx.author.id, public=False)
+    await ctx.interaction.edit_original_response(view=paginator)
 
   @admin_group.command(name='manage_tongo_game_players', description="(ADMIN RESTRICTED) Manage a given Tongo Game's players.")
   @option('game_id', int, description='Game.', required=True)
@@ -573,25 +589,39 @@ class Admin(commands.Cog):
 
     game = await db_get_game_by_id(game_id)
     if not game or game["status"] in ("resolved", "in_progress") or await db_has_tongo_payout(game_id):
-      return await ctx.respond(f"Game #{game_id} is unavailable for player refunds.", ephemeral=True)
+      return await ctx.interaction.edit_original_response(view=TongoCard(title=f"Game #{game_id} Is Unavailable For Player Refunds.").view())
 
     candidates = await db_get_tongo_refund_users(game_id)
     if not candidates:
-      return await ctx.respond(f"Game #{game_id} has no players or outstanding wagers.", ephemeral=True)
+      return await ctx.interaction.edit_original_response(view=TongoCard(title=f"Game #{game_id} Has No Players Or Outstanding Wagers.").view())
 
     guild = self.bot.current_guild
 
-    class ManageTongoGamesView(discord.ui.View):
+    class ManageTongoGamesView(discord.ui.DesignerView):
       def __init__(self):
         super().__init__(timeout=120)
         self.page = 0
         self.selected_ids = set()
-        self.player_select = discord.ui.Select(placeholder="Select players to remove and refund", min_values=0, row=0)
+        self.player_select = discord.ui.Select(placeholder="Select players to remove and refund", min_values=0)
         self.player_select.callback = self.select_players
-        self.add_item(self.player_select)
-        if len(candidates) <= 25:
-          self.remove_item(self.previous_page)
-          self.remove_item(self.next_page)
+        self.previous = discord.ui.Button(label="Previous")
+        self.previous.callback = self.previous_page
+        self.following = discord.ui.Button(label="Next")
+        self.following.callback = self.next_page
+        self.confirm = discord.ui.Button(label="Confirm Removal", style=discord.ButtonStyle.danger)
+        self.confirm.callback = self.confirm_removal
+        container = TongoCard(
+          title=f"Manage Tongo Game Players #{game_id}",
+          description="Remove selected players and return their remaining wagers from this game.",
+          color=discord.Color.teal()
+        ).container()
+        container.add_separator()
+        container.add_row(self.player_select)
+        if len(candidates) > 25:
+          container.add_row(self.previous, self.following, self.confirm)
+        else:
+          container.add_row(self.confirm)
+        self.add_item(container)
         self.show_page()
 
       def show_page(self):
@@ -604,9 +634,9 @@ class Admin(commands.Cog):
           options.append(discord.SelectOption(label=label, value=uid, description=uid, default=uid in self.selected_ids))
         self.player_select.options = options
         self.player_select.max_values = len(options)
-        self.previous_page.disabled = start == 0
-        self.next_page.disabled = start + 25 >= len(candidates)
-        self.confirm_removal.label = f"Confirm Removal ({len(self.selected_ids)})"
+        self.previous.disabled = start == 0
+        self.following.disabled = start + 25 >= len(candidates)
+        self.confirm.label = f"Confirm Removal ({len(self.selected_ids)})"
 
       async def select_players(self, interaction):
         self.selected_ids.difference_update(self.page_ids)
@@ -614,22 +644,19 @@ class Admin(commands.Cog):
         self.show_page()
         await interaction.response.edit_message(view=self)
 
-      @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary, row=1)
-      async def previous_page(self, button, interaction):
+      async def previous_page(self, interaction):
         self.page = max(0, self.page - 1)
         self.show_page()
         await interaction.response.edit_message(view=self)
 
-      @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, row=1)
-      async def next_page(self, button, interaction):
+      async def next_page(self, interaction):
         self.page = min((len(candidates) - 1) // 25, self.page + 1)
         self.show_page()
         await interaction.response.edit_message(view=self)
 
-      @discord.ui.button(label="Confirm Removal", style=discord.ButtonStyle.red, row=1)
-      async def confirm_removal(self, button, interaction):
+      async def confirm_removal(self, interaction):
         if not self.selected_ids:
-          return await interaction.response.send_message("Select at least one player.", ephemeral=True)
+          return await interaction.response.send_message(view=TongoCard(title="Select At Least One Player.").view(), ephemeral=True)
 
         await interaction.response.defer()
         refund = await db_refund_tongo_players(game_id, list(self.selected_ids))
@@ -642,26 +669,17 @@ class Admin(commands.Cog):
           )
         elif refund.counts:
           description = "\n".join(f"<@{uid}> — {count} badge(s) returned" for uid, count in refund.counts.items())
-          if len(description) > 4000:
+          if len(description) > 3900:
             description = f"Processed {len(refund.counts)} players and returned {sum(refund.counts.values())} badges."
         else:
           description = "These players have already been removed and have no outstanding wagers."
 
         await interaction.edit_original_response(
-          embed=discord.Embed(title=f"Tongo Game #{game_id} Refunds", description=description, color=discord.Color.orange()),
-          view=None
+          view=TongoCard(title=f"Tongo Game #{game_id} Refunds", description=description, color=discord.Color.orange()).view()
         )
         self.stop()
 
-    await ctx.respond(
-      embed=discord.Embed(
-        title=f"Manage Tongo Game Players #{game_id}",
-        description="Remove selected players and return their remaining wagers from this game.",
-        color=discord.Color.teal()
-      ),
-      view=ManageTongoGamesView(),
-      ephemeral=True
-    )
+    await ctx.interaction.edit_original_response(view=ManageTongoGamesView())
 
   @admin_group.command(name='set_tongo_game_status', description='(ADMIN RESTRICTED) Manually set the status of a Tongo game.')
   @option('game_id', int, description='The ID of the Tongo game.', required=True)
@@ -675,31 +693,31 @@ class Admin(commands.Cog):
   async def set_tongo_game_status(self, ctx, game_id: int, status: str):
     await ctx.defer(ephemeral=True)
     if not await db_get_game_by_id(game_id):
-      return await ctx.respond(embed=discord.Embed(
+      return await ctx.interaction.edit_original_response(view=TongoCard(
         title="Tongo Game Not Found",
         description=f"No Tongo game has ID #{game_id}.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ).view())
 
     if not await db_update_game_status(game_id, status):
       if await db_has_tongo_payout(game_id):
-        return await ctx.respond(embed=discord.Embed(
+        return await ctx.interaction.edit_original_response(view=TongoCard(
           title="Tongo Game Already Paid Out",
           description=f"Game #{game_id} has already distributed rewards and cannot be reopened.",
           color=discord.Color.red()
-        ), ephemeral=True)
-      return await ctx.respond(embed=discord.Embed(
+        ).view())
+      return await ctx.interaction.edit_original_response(view=TongoCard(
         title="Another Tongo Game Is Active",
         description=f"Game #{game_id} cannot be marked **{status}** while another game is open or in progress.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ).view())
 
-    embed = discord.Embed(
+    card = TongoCard(
       title='Tongo Status Updated',
       description=f"Tongo game #{game_id} status set to **{status}**.",
       color=discord.Color.green()
     )
-    await ctx.respond(embed=embed, ephemeral=True)
+    await ctx.interaction.edit_original_response(view=card.view())
 
   @admin_group.command(name='clear_crystal_effects_cache', description='(ADMIN RESTRICTED) Clear the crystal effects disk cache')
   @commands.check(user_check)
