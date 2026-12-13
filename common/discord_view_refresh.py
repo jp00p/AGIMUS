@@ -29,15 +29,15 @@ def _matches_layout(items, components):
 
 
 def install_view_refresh_guard():
-  if discord.__version__ != "2.7.0":
+  if discord.__version__ != "2.8.1":
     return
 
-  refresh = ui.DesignerView.refresh
+  refresh = ui.DesignerView._refresh
 
   def refresh_matching_layout(view, components):
-    # Gateway edits can describe an earlier screen. Pycord 2.7.0 refreshes
+    # Gateway edits can describe an earlier screen. Pycord 2.8.1 refreshes
     # nested items by position, so validate the whole tree before mutating it.
     if _matches_layout(view.children, components):
       refresh(view, components)
 
-  ui.DesignerView.refresh = refresh_matching_layout
+  ui.DesignerView._refresh = refresh_matching_layout

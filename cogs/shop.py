@@ -41,7 +41,7 @@ class ShopView(discord.ui.DesignerView):
     self._ack = False
     self._ui_locked = False
 
-    self.items: list[dict] = []
+    self.catalog_items: list[dict] = []
     self.owned_names: set[str] = set()
     self.role_owned = False
     self.page = 0
@@ -50,7 +50,7 @@ class ShopView(discord.ui.DesignerView):
     self.message: discord.Message | None = None
 
   async def start(self, ctx: discord.ApplicationContext):
-    self.items = self.cog._get_items_for_category(self.category)
+    self.catalog_items = self.cog._get_items_for_category(self.category)
     self.owned_names = await self.cog._get_owned_names(self.category, self.user.id)
 
     player = await get_user(self.user.id)
@@ -62,16 +62,16 @@ class ShopView(discord.ui.DesignerView):
     self.message = await ctx.followup.send(view=self, ephemeral=True)
 
   def _page_indicator_label(self) -> str:
-    total = len(self.items)
+    total = len(self.catalog_items)
     if total == 0:
       return "0/0"
     idx = (self.page % total) + 1
     return f"{idx}/{total}"
 
   def _current_item(self) -> dict | None:
-    if not self.items:
+    if not self.catalog_items:
       return None
-    return self.items[self.page % len(self.items)]
+    return self.catalog_items[self.page % len(self.catalog_items)]
 
   def _is_purchased(self, item: dict) -> bool:
     if self.category == "roles":
@@ -161,7 +161,7 @@ class ShopView(discord.ui.DesignerView):
   ) -> tuple[discord.ui.ActionRow, discord.ui.ActionRow]:
     nav_row = discord.ui.ActionRow()
 
-    nav_disabled = disabled or self._ui_locked or (len(self.items) <= 1)
+    nav_disabled = disabled or self._ui_locked or (len(self.catalog_items) <= 1)
 
     prev_btn = discord.ui.Button(
       label="Prev",
@@ -187,7 +187,7 @@ class ShopView(discord.ui.DesignerView):
         try:
           await self._lock_ui(interaction)
           self.notice = None
-          self.page = (self.page + delta) % len(self.items)
+          self.page = (self.page + delta) % len(self.catalog_items)
           # Unlock before rendering the new page so controls are immediately usable.
           self._ui_locked = False
           self._rebuild_view()

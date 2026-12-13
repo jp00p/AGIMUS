@@ -84,35 +84,56 @@ class TongoWagerResult:
   badges: list[dict] = field(default_factory=list)
   trade_count: int = 0
   game: dict | None = None
+  opened: bool = False
+
+
+# The picker and the locking wager query must agree about eligible inventory.
+_WAGER_IN_TRADE = """
+(EXISTS (
+  SELECT 1 FROM trade_offered_badge_instances o
+  JOIN badge_instance_trades t ON t.id = o.trade_id
+  WHERE o.badge_instance_id = b.id AND t.status IN ('pending', 'active')
+) OR EXISTS (
+  SELECT 1 FROM trade_requested_badge_instances r
+  JOIN badge_instance_trades t ON t.id = r.trade_id
+  WHERE r.badge_instance_id = b.id AND t.status IN ('pending', 'active')
+))
+"""
+_WAGER_INVENTORY = """
+FROM badge_instances b
+JOIN badge_info bi ON bi.id = b.badge_info_id
+WHERE b.owner_discord_id = %s
+  AND b.active = TRUE AND b.locked = FALSE AND bi.special IS NOT TRUE
+  AND NOT EXISTS (
+    SELECT 1 FROM badge_crystals c WHERE c.badge_instance_id = b.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM tongo_continuum tc
+    JOIN badge_instances pot ON pot.id = tc.source_instance_id
+    WHERE pot.badge_info_id = b.badge_info_id AND pot.prestige_level = b.prestige_level
+  )
+"""
+
+
+async def db_get_wagerable_tiers(user_id: int, max_prestige: int) -> dict[int, int]:
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute(f"""
+      SELECT b.prestige_level, COUNT(*) AS eligible
+      {_WAGER_INVENTORY}
+        AND b.prestige_level BETWEEN 0 AND %s AND NOT {_WAGER_IN_TRADE}
+      GROUP BY b.prestige_level HAVING COUNT(*) >= 3
+      ORDER BY b.prestige_level
+    """, (str(user_id), max_prestige))
+    return {row["prestige_level"]: row["eligible"] for row in await db.fetchall()}
 
 
 async def _get_wager_candidates(db, user_id: str, prestige: int):
   """Lock eligible inventory and flag badges involved in a pending or active trade."""
-  await db.execute("""
+  await db.execute(f"""
     SELECT b.id AS badge_instance_id, b.prestige_level, bi.badge_name, bi.badge_filename,
-      (EXISTS (
-        SELECT 1 FROM trade_offered_badge_instances o
-        JOIN badge_instance_trades t ON t.id = o.trade_id
-        WHERE o.badge_instance_id = b.id AND t.status IN ('pending', 'active')
-      ) OR EXISTS (
-        SELECT 1 FROM trade_requested_badge_instances r
-        JOIN badge_instance_trades t ON t.id = r.trade_id
-        WHERE r.badge_instance_id = b.id AND t.status IN ('pending', 'active')
-      )) AS in_trade
-    FROM badge_instances b
-    JOIN badge_info bi ON bi.id = b.badge_info_id
-    WHERE b.owner_discord_id = %s AND b.prestige_level = %s
-      AND b.active = TRUE AND b.locked = FALSE AND bi.special IS NOT TRUE
-      AND NOT EXISTS (
-        SELECT 1 FROM badge_crystals c WHERE c.badge_instance_id = b.id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM tongo_continuum tc
-        JOIN badge_instances pot ON pot.id = tc.source_instance_id
-        WHERE pot.badge_info_id = b.badge_info_id AND pot.prestige_level = b.prestige_level
-      )
-    ORDER BY b.id
-    FOR UPDATE OF b
+      {_WAGER_IN_TRADE} AS in_trade
+    {_WAGER_INVENTORY} AND b.prestige_level = %s
+    ORDER BY b.id FOR UPDATE OF b
   """, (user_id, prestige))
   return await db.fetchall()
 
@@ -183,7 +204,7 @@ async def db_place_tongo_wager(user_id: int, prestige: int, *, game_id: int | No
       await db.execute(_GAME_SELECT + "WHERE g.id = %s", (TONGO_DURATION_SECONDS, game_id))
       game = await db.fetchone()
     await db.commit()
-    return TongoWagerResult("placed", selected, game=game)
+    return TongoWagerResult("placed", selected, game=game, opened=opening)
 
 
 async def db_get_players_for_game(game_id: int):
