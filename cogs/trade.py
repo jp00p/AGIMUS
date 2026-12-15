@@ -34,7 +34,7 @@ from queries.trade import (
 )
 from utils.badge_trades import get_offered_and_requested_badge_names
 from utils.badge_hub_trade import TradeChannelView, TradeDraftView
-from utils.badge_hub_views import ACTION_NAMES, BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, lock_screen, trading_here
+from utils.badge_hub_views import ACTION_NAMES, BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, trading_here
 from utils.image_utils import generate_badge_preview
 from utils.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
@@ -1096,8 +1096,8 @@ class Trade(commands.Cog):
     self.max_badges_per_trade = MAX_BADGES_PER_SIDE
 
 
-  async def launch_from_hub(self, interaction, action, source_view):
-    await lock_screen(interaction, source_view)
+  async def launch_from_hub(self, interaction, action):
+    await interaction.response.defer()
     destination = await destination_for(interaction, f"trade {action}", posting=True)
     if not trading_here(interaction) or not destination or destination.id != interaction.channel.id:
       await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat’s Bazaar."))

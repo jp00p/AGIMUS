@@ -4,7 +4,7 @@ import json
 import math
 
 from utils.component_layout import BadgeContainer
-from utils.badge_hub_views import BadgeConfirmationView, lock_screen, send_badge_confirmation
+from utils.badge_hub_views import BadgeConfirmationView, send_badge_confirmation
 import discord
 from colorama import Style
 from discord.ext import commands, pages
@@ -510,7 +510,7 @@ class WishlistPages(discord.ui.DesignerView):
     self.add_item(card)
 
   async def back(self, interaction):
-    await self.badges.open_hub(interaction, self.tier, section="wishlist", source_view=self)
+    await self.badges.open_hub(interaction, self.tier, section="wishlist")
     self.stop()
 
   async def turn(self, delta, interaction):
@@ -2040,7 +2040,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
   async def _run_state_change(self, interaction: discord.Interaction, fn):
     if not interaction.response.is_done():
-      await lock_screen(interaction, self)
+      await interaction.response.defer()
     async with self._lock:
       await fn()
       await self._edit_in_place(interaction)
@@ -2053,14 +2053,9 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
       try:
         await fn()
-      except Exception:
+      finally:
         self._status = None
         self._busy = False
-        await self._edit_in_place(interaction)
-        raise
-      self._status = None
-      self._busy = False
-      if self.mode != "matches" and self.partners:
         await self._edit_in_place(interaction)
 
   async def _show_final_message(self, interaction: discord.Interaction, *, title: str, text: str):

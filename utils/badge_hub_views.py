@@ -132,23 +132,9 @@ def label_for(value):
   return value.replace("_", " ").title()
 
 
-async def lock_screen(interaction, view):
-  enabled = [item for item in view.walk_children() if hasattr(item, "disabled") and not item.disabled]
-  for item in enabled:
-    item.disabled = True
-  try:
-    await interaction.response.edit_message(view=view)
-  finally:
-    # Restore the local controls for a retry or the next render. Discord keeps the sent state.
-    for item in enabled:
-      item.disabled = False
-
-
-async def acknowledge_launch(interaction, source_view=None):
+async def acknowledge_launch(interaction):
   if interaction.type == discord.InteractionType.application_command:
     await interaction.response.defer(ephemeral=True)
-  elif source_view is not None:
-    await lock_screen(interaction, source_view)
   else:
     await interaction.response.defer()
 
@@ -188,7 +174,7 @@ class PrivateControls:
       await interaction.response.send_message(embed=discord.Embed(description=message, color=discord.Color.red()), ephemeral=True)
 
   async def close(self, interaction):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     self.stop()
     await interaction.delete_original_response()
 
@@ -298,7 +284,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.card.add_text(notice)
     if not r.action and r.section != "hub":
       help_text = {
-        "my_badges": "Pick a prestige tier to view your collection or see what’s missing. Use `Browse a Set` to see its badges, or check `Set Progress` to see how close you are. `Look Up a Badge` opens its catalog entry. `Spotlight a Badge` lets one of your own badges enjoy a little time on the bridge.",
+        "my_badges": "Pick a prestige tier to view your collection or see what’s missing. Use `Browse a Set` to see its badges, or check `Set Progress` to see how close you are. `Look Up a Badge` opens its catalog entry. `Spotlight a Badge` shows it off to others.",
         "tagging": "Create your own collections with custom tags! Tag a single badge, or open the carousel to work through the catalog at your own pace. `Tagged Collection` shows the results. You can rename or delete a tag here, too.",
         "trading": "Start a trade by picking a crewmate, then choose what to offer and what to request. Add badges while the trade is still a draft. If valid you'll be presented with `Outgoing Trade` to review your outbound trade, and `Incoming Trades` is where you answer someone else’s offer.",
         "wishlist": "Add the badges you’re chasing one at a time or by the set. Lock the keepers so they stay out of wishlist matches. `Wishlist Matches` finds crewmates with something to swap, and `Dismissed Matches` lets you give a trade a second look.",
@@ -460,7 +446,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.busy = False
 
   async def finish_tag(self, interaction, *, name="", start="resume"):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     r = self.request
     tags = self.cog.bot.get_cog("BadgeTags")
     if r.action == "create":
@@ -481,7 +467,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
                   query="", page=0)
 
   async def finish_wish(self, interaction, *, setting=None):
-    await lock_screen(interaction, self)
+    await interaction.response.defer(ephemeral=True, invisible=False)
     r = self.request
     key = r.action[5:]
     ctx = await self.cog.bot.get_application_context(interaction)
@@ -492,7 +478,6 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
         channels = ", ".join(f"<#{cid}>" for name in settings.get("channels", []) if (cid := get_channel_id(name)))
         message = f"Open the Badge Hub in one of these channels: {channels}." if channels else "This wishlist action is unavailable here."
         await interaction.followup.send(embed=discord.Embed(description=message), ephemeral=True)
-        await interaction.edit_original_response(view=self)
         self.busy = False
         return
     args = (r.category, r.selection) if key.endswith("_set") else (r.badge,)
@@ -505,7 +490,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     self.stop()
 
   async def open_trade(self, interaction, *, action):
-    await self.cog.bot.get_cog("Trade").launch_from_hub(interaction, action, self)
+    await self.cog.bot.get_cog("Trade").launch_from_hub(interaction, action)
     self.stop()
 
   def render_ready(self, destination):
@@ -583,7 +568,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.busy = False
 
   async def go(self, interaction, *, request=None, query=None, page=None):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     r = self.request if request is None else request
     tiers = await unlocked_prestige_tiers(self.user_id)
     notice = ""
@@ -643,7 +628,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       await self.open_section(interaction, section=r.section if r.action else "hub")
 
   async def launch(self, interaction, *, public):
-    await self.cog.run_report(interaction, self.request, public=public, source_view=self)
+    await self.cog.run_report(interaction, self.request, public=public)
     self.stop()
 
   async def on_timeout(self):
@@ -667,7 +652,7 @@ class BadgeConfirmationView(PrivateControls, discord.ui.DesignerView):
     self.add_item(self.card)
 
   async def back(self, interaction):
-    await interaction.client.get_cog("Badges").open_hub(interaction, self.prestige, section=self.section, source_view=self)
+    await interaction.client.get_cog("Badges").open_hub(interaction, self.prestige, section=self.section)
     self.stop()
 
   async def on_timeout(self):
@@ -726,19 +711,19 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
     return [discord.File(BytesIO(data), filename=name) for name, data in self.current_batch()]
 
   async def turn(self, interaction, *, offset):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     self.page = (self.page + offset) % self.page_count
     self.rebuild()
     self.private_message = await interaction.edit_original_response(view=self, attachments=[], files=self.current_files())
     self.busy = False
 
   async def home(self, interaction):
-    await self.cog.open_hub(interaction, self.request.prestige, section=self.request.section, source_view=self)
+    await self.cog.open_hub(interaction, self.request.prestige, section=self.request.section)
     self.stop()
     self.pages = ()
 
   async def publish(self, interaction):
-    await self.cog.run_report(interaction, self.request, public=True, preview=(self.embed, self.pages), source_view=self)
+    await self.cog.run_report(interaction, self.request, public=True, preview=(self.embed, self.pages))
     self.stop()
     self.pages = ()
 

@@ -94,16 +94,16 @@ class Badges(commands.Cog):
   async def hub(self, ctx: discord.ApplicationContext):
     await self.open_hub(ctx.interaction)
 
-  async def open_hub(self, interaction, prestige=None, *, section="hub", source_view=None):
-    await acknowledge_launch(interaction, source_view)
+  async def open_hub(self, interaction, prestige=None, *, section="hub"):
+    await acknowledge_launch(interaction)
     tiers = await unlocked_prestige_tiers(interaction.user.id)
     tier = prestige if prestige in tiers else tiers[-1]
     view = BadgeHubView(self, interaction.user.id, tiers, BadgeRequest(prestige=tier, section=section))
     await view.render(interaction=interaction)
     view.private_message = await fresh_private_message(interaction, view=view, files=view.files)
 
-  async def run_report(self, interaction, request, *, public, preview=None, source_view=None):
-    await acknowledge_launch(interaction, source_view)
+  async def run_report(self, interaction, request, *, public, preview=None):
+    await acknowledge_launch(interaction)
     user = interaction.user
     progress = await fresh_private_message(interaction, embed=discord.Embed(
       title=ACTION_NAMES[request.action] if request.action in ("lookup", "spotlight") else "Processing Badge Grids",

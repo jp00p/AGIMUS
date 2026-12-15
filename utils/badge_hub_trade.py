@@ -8,7 +8,7 @@ from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_ba
 from queries.trade_transactions import TradeConflict
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE
 from utils.badge_cards import BadgeContainer
-from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for, lock_screen, send_badge_confirmation
+from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for, send_badge_confirmation
 from utils.badge_trades import trade_badge_choices
 from utils.prestige import PRESTIGE_TIERS, unlocked_prestige_tiers
 from utils.string_utils import strip_bullshit
@@ -34,7 +34,7 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     self.add_item(card)
 
   async def open(self, interaction):
-    await lock_screen(interaction, self)
+    await interaction.response.defer(ephemeral=True, invisible=False)
     try:
       destination = await destination_for(interaction, "trade start", posting=True)
       if not destination or destination.id != interaction.channel.id:
@@ -47,8 +47,6 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
         await self.private_message.delete()
         self.stop()
     finally:
-      if not self.is_finished():
-        await interaction.edit_original_response(view=self)
       self.busy = False
 
   async def on_timeout(self):
@@ -221,7 +219,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     await self.go(interaction, choices=choices, page=0, query="")
 
   async def go(self, interaction, *, choices=None, query=None, page=None):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     choices = choices or self.choices
     tiers = await self.shared_tiers(self.user_id, self.partner.id)
     if choices.tier not in tiers:
@@ -238,7 +236,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.stop()
 
   async def submit(self, interaction):
-    await lock_screen(interaction, self)
+    await interaction.response.defer()
     c = self.choices
     command = "trade propose" if self.draft else "trade start"
     destination = await destination_for(interaction, command, posting=True)

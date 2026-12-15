@@ -24,7 +24,7 @@ from queries.wishlists import (
   db_lock_badge_instances_by_badge_info_id,
 )
 from utils.badge_cards import report_card
-from utils.badge_hub_views import close_button, lock_screen
+from utils.badge_hub_views import close_button
 from utils.image_utils import generate_badge_collection_images
 from utils.prestige import PRESTIGE_TIERS
 
@@ -234,7 +234,7 @@ class BadgeTags(commands.Cog):
         )
 
       async def callback(self, interaction: discord.Interaction):
-        await lock_screen(interaction, self.view)
+        await interaction.response.defer()
         selected_tag_ids = [int(v) for v in self.values]
 
         tag_ids_to_delete = [t['id'] for t in associated_tags if t['id'] not in selected_tag_ids]
@@ -397,7 +397,7 @@ class BadgeTags(commands.Cog):
         )
 
       async def callback(self, interaction: discord.Interaction):
-        await lock_screen(interaction, self.view)
+        await interaction.response.defer()
 
         # Sync tag state to DB
         associated_tags = await db_get_associated_user_badge_tags_by_info_id(self.user_discord_id, self.current_info['id'])
@@ -547,7 +547,7 @@ class BadgeTags(commands.Cog):
           target = self.index + offset
           control = discord.ui.Button(label=label, disabled=not 0 <= target < len(self.catalog))
           async def move(ix, target=target):
-            await lock_screen(ix, self)
+            await ix.response.defer()
             await cog.open_carousel(ix, "browse", self.auto_lock, badge_id=self.catalog[target]["id"])
             await ix.delete_original_response()
             self.stop()
@@ -563,7 +563,7 @@ class BadgeTags(commands.Cog):
           await ix.delete_original_response()
           self.stop()
         async def return_to_tags(ix):
-          await cog.bot.get_cog("Badges").open_hub(ix, section="tagging", source_view=self)
+          await cog.bot.get_cog("Badges").open_hub(ix, section="tagging")
           self.stop()
         close.callback = exit_card
         back.callback = return_to_tags
