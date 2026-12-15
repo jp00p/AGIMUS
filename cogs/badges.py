@@ -42,6 +42,7 @@ from queries.badge_instances import (
 from queries.crystal_instances import db_get_crystal_by_id
 from queries.wishlists import db_get_simple_wishlist_badges
 from utils.badge_cards import badge_art, report_card
+from utils.badge_hub_views import BadgeConfirmationView
 from utils.badge_hub_views import (
   ACTION_NAMES, BadgeHubView, BadgeRequest, BadgeResultView, acknowledge_launch, fresh_private_message,
   destination_for,
@@ -112,13 +113,13 @@ class Badges(commands.Cog):
     command = "badge_tags collection" if request.action == "tagged" else f"badges {request.action}"
     destination = await destination_for(interaction, command, posting=public)
     notice = "" if destination else "You need access to a channel where this badge action is available."
-    if public and request.destination_id and destination and destination.id != request.destination_id:
-      notice = "The displayed channel is no longer available. Reopen the hub to choose where to post."
+    if public and (not destination or destination.id != request.destination_id):
+      notice = "`Post to Channel` is restricted in this channel."
     if request.action != "lookup" and request.prestige not in tiers:
       notice = "Choose one of your available prestige tiers."
     if notice:
-      controls = BadgeResultView(self, user.id, request)
-      controls.private_message = await progress.edit(embed=discord.Embed(title="Badge Hub", description=notice), view=controls)
+      controls = BadgeConfirmationView(interaction, request.section, discord.Embed(title="Badge Hub", description=notice), prestige=request.prestige)
+      controls.private_message = await progress.edit(embed=None, view=controls)
       return
 
     builders = {
@@ -151,9 +152,10 @@ class Badges(commands.Cog):
       else:
         target = await destination_for(interaction, command, posting=True) if pages else None
         request = replace(request, destination_id=target.id if target else None)
-        controls = BadgeResultView(self, user.id, request, pages, embed=embed, destination=target)
+        controls = (BadgeResultView(self, user.id, request, pages, embed=embed, destination=target) if pages else
+                    BadgeConfirmationView(interaction, request.section, embed, prestige=request.prestige))
         files = controls.current_files() if pages else []
-        controls.private_message = await progress.edit(embed=None if pages else embed, attachments=[], files=files, view=controls)
+        controls.private_message = await progress.edit(embed=None, attachments=[], files=files, view=controls)
     except Exception:
       # Keep the failure visible to the requester and propagate it to the bot's error handler.
       await progress.edit(embed=discord.Embed(title="Badge display interrupted",
@@ -187,10 +189,10 @@ class Badges(commands.Cog):
       description += f"\n[View public post]({sent[0].jump_url})"
       if len(sent) > 1:
         description += f" · [Last message]({sent[-1].jump_url})"
-    controls = BadgeResultView(self, interaction.user.id, request)
-    controls.private_message = await progress.edit(embed=discord.Embed(
+    controls = BadgeConfirmationView(interaction, request.section, discord.Embed(
       title=title, description=description, color=discord.Color.green() if len(sent) == total else discord.Color.orange()
-    ), attachments=[], view=controls)
+    ), prestige=request.prestige)
+    controls.private_message = await progress.edit(embed=None, attachments=[], view=controls)
 
 
 

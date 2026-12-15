@@ -30,10 +30,10 @@ TAG_ROWS = (
   (("create", "Create Tag"), ("rename", "Rename Tag"), ("delete", "Delete Tag")),
 )
 TRADE_ROWS = (
-  (("start", "Start a Trade"), ("propose", "Add Badges to Trade Draft")),
+  (("start", "Start a Trade"), ("propose", "Add Badges to Trade")),
   (("send", "Outgoing Trade"), ("incoming", "Incoming Trades")),
 )
-ACTION_NAMES.update({action: label for row in TAG_ROWS for action, label in row})
+ACTION_NAMES.update({action: label for row in (*TAG_ROWS, *TRADE_ROWS) for action, label in row})
 WISH_ROWS = (
   (("display", "View Wishlist"), ("matches", "Wishlist Matches"), ("dismissals", "Dismissed Matches")),
   (("add", "Add Badge"), ("remove", "Remove Badge"), ("add_set", "Add Set"), ("remove_set", "Remove Set")),
@@ -70,7 +70,9 @@ async def destination_for(interaction, command, *, posting):
   candidates = []
   if (not posting or designated) and await perform_channel_check(interaction, settings, command):
     candidates.append(here)
-  candidates.extend(guild.get_channel(cid) for cid in allowed_ids)
+  # Private access checks and trading directions can consult other allowed channels.
+  if not posting or command.startswith("trade "):
+    candidates.extend(guild.get_channel(cid) for cid in allowed_ids)
   for channel in candidates:
     if channel is None or not hasattr(channel, "send"):
       continue
@@ -116,6 +118,14 @@ def button(label, callback, *, style=discord.ButtonStyle.secondary, disabled=Fal
   item = discord.ui.Button(label=label, style=style, disabled=disabled)
   item.callback = callback
   return item
+
+
+def close_button(view):
+  async def dismiss(interaction):
+    await interaction.response.defer()
+    view.stop()
+    await interaction.delete_original_response()
+  return button("Close", dismiss)
 
 
 def label_for(value):
@@ -201,13 +211,12 @@ class TagNameModal(HubModal):
 
 
 class BadgeHubView(PrivateControls, discord.ui.DesignerView):
-  def __init__(self, cog, user_id, tiers, request, *, options=False, query="", page=0):
+  def __init__(self, cog, user_id, tiers, request, *, query="", page=0):
     super().__init__(timeout=600)
     self.cog = cog
     self.user_id = user_id
     self.tiers = tiers
     self.request = request
-    self.options = options
     self.query = query
     self.page = page
     self.choices = []
@@ -275,7 +284,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.card.add_text(notice)
     if not r.action and r.section != "hub":
       help_text = {
-        "my_badges": "Pick a prestige tier to view your collection or see what’s missing. Use `Browse a Set` to see its badges, or check `Set Progress` to see how close you are. `Look Up a Badge` opens its catalog entry. `Spotlight a Badge` lets one of your own badges enjoy a little time on the bridge.",
+        "my_badges": "Pick a prestige tier to view your collection or see what’s missing. Use `Browse a Set` to see its badges, or check `Set Progress` to see how close you are. `Look Up a Badge` opens its catalog entry. `Spotlight a Badge` shows it off to others.",
         "tagging": "Create your own collections with custom tags! Tag a single badge, or open the carousel to work through the catalog at your own pace. `Tagged Collection` shows the results. You can rename or delete a tag here, too.",
         "trading": "Start a trade by picking a crewmate, then choose what to offer and what to request. Add badges while the trade is still a draft. If valid you'll be presented with `Outgoing Trade` to review your outbound trade, and `Incoming Trades` is where you answer someone else’s offer.",
         "wishlist": "Add the badges you’re chasing one at a time or by the set. Lock the keepers so they stay out of wishlist matches. `Wishlist Matches` finds crewmates with something to swap, and `Dismissed Matches` lets you give a trade a second look.",
@@ -372,14 +381,12 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     else:
       if r.action == "tagged":
         self.tier_picker()
-      if self.options:
-        if r.action == "collection":
-          self.field("filter", "Filter badges", FILTERS, default_label="All badges")
-          self.field("sortby", "Sort badges", SORTS, default_label="Badge name")
-        if r.prestige == 0:
-          self.field("color", "Standard page color", COLORS, default_label="Saved page color")
-        self.card.add_row(button("Done", partial(self.go, options=False), style=discord.ButtonStyle.primary))
-      elif r.action in ("sets", "completion") and not r.category:
+      if r.action == "collection":
+        self.field("filter", "Filter Badges", FILTERS, default_label="All Badges")
+        self.field("sortby", "Sort Badges", SORTS, default_label="Badge Name")
+      if r.prestige == 0 and r.action in ("collection", "unowned", "sets", "completion"):
+        self.field("color", "Standard Page Color", COLORS, default_label="Saved Page Color")
+      if r.action in ("sets", "completion") and not r.category:
         self.field("category", "Choose a set category", CATEGORIES)
       elif r.action == "tagged" and not r.selection:
         await self.render_tag_picker()
@@ -457,7 +464,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
 
   async def open_section(self, interaction, *, section):
     await self.go(interaction, request=BadgeRequest(section=section, prestige=self.request.prestige),
-                  options=False, query="", page=0)
+                  query="", page=0)
 
   async def finish_wish(self, interaction, *, setting=None):
     await interaction.response.defer(ephemeral=True, invisible=False)
@@ -502,8 +509,6 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       details.append(f"**Page Color:** {r.color.title()}")
     if details:
       self.card.add_text("\n".join(details))
-    if r.action == "collection" or (r.prestige == 0 and r.action in ("unowned", "sets", "completion")):
-      self.card.add_row(button("Display Options", partial(self.go, options=True)))
     if r.action == "spotlight":
       self.card.add_row(button(f"Full Metadata: {'On' if r.full_metadata else 'Off'}",
                                partial(self.go, request=replace(r, full_metadata=not r.full_metadata))))
@@ -562,14 +567,14 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     finally:
       self.busy = False
 
-  async def go(self, interaction, *, request=None, options=None, query=None, page=None):
+  async def go(self, interaction, *, request=None, query=None, page=None):
     await interaction.response.defer()
     r = self.request if request is None else request
     tiers = await unlocked_prestige_tiers(self.user_id)
     notice = ""
     destination = None
     if r.prestige not in tiers:
-      options, query, page = False, "", 0
+      query, page = "", 0
       r = BadgeRequest(section=r.section, prestige=tiers[-1])
       notice = "Your available tiers have changed."
     if r.action in ("tagged", "collection", "unowned", "sets", "completion", "lookup", "spotlight"):
@@ -581,7 +586,6 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
         destination = await destination_for(interaction, command, posting=True)
     r = replace(r, destination_id=destination.id if destination else None)
     view = BadgeHubView(self.cog, self.user_id, tiers, r,
-                        options=self.options if options is None else options,
                         query=self.query if query is None else query,
                         page=self.page if page is None else page)
     await view.render(notice, destination=destination, interaction=interaction)
@@ -595,7 +599,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
 
   async def open_action(self, interaction, *, action):
     await self.go(interaction, request=BadgeRequest(section=self.request.section, action=action, prestige=self.request.prestige),
-                  options=False, query="", page=0)
+                  query="", page=0)
 
   async def set_field(self, interaction, *, key):
     value = interaction.data["values"][0]
@@ -616,9 +620,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
 
   async def back(self, interaction):
     r = self.request
-    if self.options:
-      await self.go(interaction, options=False)
-    elif r.badge or r.selection:
+    if r.badge or r.selection:
       await self.go(interaction, request=replace(r, badge="", badge_name="", selection=""))
     elif r.category:
       await self.go(interaction, request=replace(r, category=""), page=0, query="")
@@ -637,6 +639,41 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
         pass
 
 
+class BadgeConfirmationView(PrivateControls, discord.ui.DesignerView):
+  def __init__(self, interaction, section, embed, *, file=None, prestige=None):
+    super().__init__(timeout=600)
+    self.user_id = interaction.user.id
+    self.section = section
+    self.prestige = prestige
+    self.busy = False
+    self.card = report_card(embed, [file.filename] if file else [])
+    self.card.add_row(button(f"Back to {SECTIONS[section]}", self.back, style=discord.ButtonStyle.primary),
+                      button("Close", self.close))
+    self.add_item(self.card)
+
+  async def back(self, interaction):
+    await interaction.client.get_cog("Badges").open_hub(interaction, self.prestige, section=self.section)
+    self.stop()
+
+  async def on_timeout(self):
+    if self.private_message and not self.busy:
+      self.card.remove_item(self.card.items[-1])
+      try:
+        await self.private_message.edit(view=discord.ui.DesignerView(self.card, store=False))
+      except discord.NotFound:
+        pass
+
+
+async def send_badge_confirmation(interaction, section, embed, *, file=None, prestige=None):
+  view = BadgeConfirmationView(interaction, section, embed, file=file, prestige=prestige)
+  files = [file] if file else []
+  if interaction.response.is_done():
+    view.private_message = await interaction.followup.send(view=view, files=files, ephemeral=True, wait=True)
+  else:
+    await interaction.response.send_message(view=view, files=files, ephemeral=True)
+    view.private_message = await interaction.original_response()
+
+
 class BadgeResultView(PrivateControls, discord.ui.DesignerView):
   def __init__(self, cog, user_id, request, pages=(), *, embed=None, destination=None):
     super().__init__(timeout=600)
@@ -652,15 +689,15 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
 
   def rebuild(self):
     self.clear_items()
-    if not self.pages:
-      self.add_item(discord.ui.ActionRow(button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary)))
-      return
     card = report_card(self.embed, [name for name, _ in self.current_batch()])
     if self.page_count > 1:
       card.add_row(button("Previous", partial(self.turn, offset=-1)), discord.ui.Button(label=f"{self.page+1}/{self.page_count}", disabled=True),
                    button("Next", partial(self.turn, offset=1)))
-    actions = [button(f"Post to #{self.destination.name}"[:80], self.publish)] if self.destination else []
-    card.add_row(*actions, button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary))
+    label = f"Post to #{self.destination.name}"[:80] if self.destination else "Post to Channel"
+    actions = [button(label, self.publish, disabled=self.destination is None)]
+    card.add_row(*actions, button(f"Back to {SECTIONS[self.request.section]}", self.home, style=discord.ButtonStyle.primary))
+    card.add_disabled_help()
+    card.add_row(button("Close", self.close))
     self.add_item(card)
 
   @property
@@ -681,7 +718,7 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
     self.busy = False
 
   async def home(self, interaction):
-    await self.cog.open_hub(interaction, self.request.prestige)
+    await self.cog.open_hub(interaction, self.request.prestige, section=self.request.section)
     self.stop()
     self.pages = ()
 

@@ -291,7 +291,7 @@ async def draw_dynamic_text(
         canvas.paste(emoji_img, (int(current_x), int(y)), emoji_img)
         current_x += emoji_size
       else:
-        logger.warning(f"[emoji-missing] {cluster} → {emoji_file}")
+        logger.debug("[emoji-missing] %s → %s", cluster, emoji_file)
     else:
       draw.text((current_x, y), cluster, font=font, fill=fill)
       current_x += font.getlength(cluster)

@@ -30,7 +30,7 @@ class BadgeContainer(discord.ui.Container):
     if isinstance(item, discord.ui.ActionRow):
       if not self.items or not isinstance(self.items[-1], discord.ui.Separator):
         self.add_separator()
-      ordered = sorted(item.items, key=lambda control: (getattr(control, "label", None) not in ("⬅️ Back", "Back"),
+      ordered = sorted(item.items, key=lambda control: ((getattr(control, "label", "") or "").removeprefix("⬅️ ").split(" ", 1)[0] != "Back",
                        getattr(control, "label", None) != "Close",
                        isinstance(control, discord.ui.Button) and control.style == discord.ButtonStyle.primary))
       if ordered != item.items:
