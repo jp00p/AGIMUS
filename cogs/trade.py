@@ -33,7 +33,7 @@ from queries.trade import (
 )
 from utils.badge_trades import get_offered_and_requested_badge_names
 from utils.badge_hub_trade import TradeChannelView, TradeDraftView
-from utils.badge_hub_views import BadgeRequest, BadgeResultView, destination_for, fresh_private_message, trading_here
+from utils.badge_hub_views import BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, trading_here
 from utils.image_utils import generate_badge_preview
 from utils.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
@@ -1077,6 +1077,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
     select.callback = _select_cb
     row.add_item(select)
     container.add_item(row)
+    container.add_row(close_button(self))
 
     self.clear_items()
     self.add_item(container)

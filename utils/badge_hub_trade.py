@@ -30,6 +30,7 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     self.partner_menu = discord.ui.Select(select_type=discord.ComponentType.user_select, placeholder="Choose your trading partner")
     self.partner_menu.callback = self.open
     card.add_row(self.partner_menu)
+    card.add_row(button("Close", self.close))
     self.add_item(card)
 
   async def open(self, interaction):

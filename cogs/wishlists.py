@@ -499,13 +499,13 @@ class WishlistPages(discord.ui.DesignerView):
 
   def render(self):
     from utils.badge_cards import report_card
-    from utils.badge_hub_views import button
+    from utils.badge_hub_views import button, close_button
     from functools import partial
     self.clear_items()
     card = report_card(self.pages[self.index], [])
     if len(self.pages) > 1:
       card.add_row(button("Previous", partial(self.turn, -1)), button("Next", partial(self.turn, 1)))
-    card.add_row(button("⬅️ Back", self.back))
+    card.add_row(button("⬅️ Back", self.back), close_button(self))
     self.add_item(card)
 
   async def back(self, interaction):

@@ -118,6 +118,14 @@ def button(label, callback, *, style=discord.ButtonStyle.secondary, disabled=Fal
   return item
 
 
+def close_button(view):
+  async def dismiss(interaction):
+    await interaction.response.defer()
+    view.stop()
+    await interaction.delete_original_response()
+  return button("Close", dismiss)
+
+
 def label_for(value):
   return value.replace("_", " ").title()
 
@@ -654,6 +662,7 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
     self.clear_items()
     if not self.pages:
       self.add_item(discord.ui.ActionRow(button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary)))
+      self.add_item(discord.ui.ActionRow(button("Close", self.close)))
       return
     card = report_card(self.embed, [name for name, _ in self.current_batch()])
     if self.page_count > 1:
@@ -661,6 +670,7 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
                    button("Next", partial(self.turn, offset=1)))
     actions = [button(f"Post to #{self.destination.name}"[:80], self.publish)] if self.destination else []
     card.add_row(*actions, button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary))
+    card.add_row(button("Close", self.close))
     self.add_item(card)
 
   @property

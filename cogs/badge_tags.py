@@ -23,7 +23,7 @@ from queries.wishlists import (
   db_lock_badge_instances_by_badge_info_id,
 )
 from utils.badge_cards import report_card
-from utils.badge_hub_views import BadgeRequest, BadgeResultView
+from utils.badge_hub_views import BadgeRequest, BadgeResultView, close_button
 from utils.image_utils import generate_badge_collection_images
 from utils.prestige import PRESTIGE_TIERS
 
@@ -356,7 +356,10 @@ class BadgeTags(commands.Cog):
     badge_file = await self.bot.get_cog("Badges").preview_art(user_discord_id, badge_info, tier if tier is not None and tier <= current_max_tier else current_max_tier)
     card = report_card(embed, [badge_file.filename])
     card.add_row(TagSelector())
-    await interaction.followup.send(file=badge_file, view=discord.ui.DesignerView(card), ephemeral=True)
+    view = discord.ui.DesignerView()
+    card.add_row(close_button(view))
+    view.add_item(card)
+    await interaction.followup.send(file=badge_file, view=view, ephemeral=True)
 
 
 
