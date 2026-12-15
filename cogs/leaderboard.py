@@ -2,6 +2,7 @@ import json
 import random
 import re
 
+from utils.component_layout import BadgeContainer
 import discord
 from colorama import Style
 from discord.ext import commands
@@ -31,7 +32,7 @@ class ResultsView(discord.ui.DesignerView):
                                              f"{min_runs} and {max_runs} times"))
         
     def add_winners(self, winners: list[dict]):
-        best_container = discord.ui.Container(color=discord.Colour.random())
+        best_container = BadgeContainer(color=discord.Colour.random())
         # best_container.add_text("## The Best")
         for index, ep in enumerate(winners):
             text = (f"{index + 1}. {ep['show_name'] if self.all_trek else ''} S{ep['season']}E{ep['episode_number']}: "
@@ -45,7 +46,7 @@ class ResultsView(discord.ui.DesignerView):
         self.add_item(best_container)
         
     def add_losers(self, losers: list[dict]):
-        worst_container = discord.ui.Container(color=discord.Colour.random())
+        worst_container = BadgeContainer(color=discord.Colour.random())
         # worst_container.add_text("### The Worst")
         for index, ep in reversed(list(enumerate(losers))):
             worst_container.add_text(

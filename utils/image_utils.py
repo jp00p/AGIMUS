@@ -29,7 +29,7 @@ from utils.animation_cache import (
 )
 from utils.badge_cache import get_cached_base_badge_canvas
 from utils.crystal_effects import apply_crystal_effect
-from utils.database import AgimusDB
+from utils.database import AgimusDB, AgimusTransactionDB
 from utils.encode_utils import encode_webp
 from utils.prestige import PRESTIGE_THEMES, PRESTIGE_TIERS
 from utils.thread_utils import threaded_image_open
@@ -339,7 +339,7 @@ async def generate_badge_collection_images(user, prestige, badge_data, collectio
       try:
         await discord_message.edit(
           embed=discord.Embed(
-            title="Processing Request",
+            title="Processing Badge Grids",
             description=f"Working on Page {page_number} of {total_pages}...",
             color=discord.Color.blurple()
           ).set_footer(text=random.choice(BEEP_BOOPS))
@@ -623,7 +623,7 @@ async def generate_badge_set_completion_images(user, prestige, badge_data, categ
       try:
         await discord_message.edit(
           embed=discord.Embed(
-            title="Processing Request",
+            title="Processing Badge Grids",
             description=f"Working on Page {page_number} of {total_pages}...",
             color=discord.Color.blurple()
           ).set_footer(text=random.choice(BEEP_BOOPS))
@@ -2721,31 +2721,27 @@ async def build_rematerialization_animation(
 # /   \_/.  \  |  /\  ___/|  | \/  \  ___/ \___ \
 # \_____\ \_/____/  \___  >__|  |__|\___  >____  >
 #        \__>           \/              \/     \/
+BADGE_COLOR_COLUMNS = {"collection": "badge_showcase_color", "sets": "badge_sets_color"}
+
+
 async def db_set_user_badge_page_color_preference(user_id, type, color):
-  async with AgimusDB() as query:
-    if type == "collection":
-      sql = "UPDATE user_preferences SET badge_showcase_color = %s WHERE user_discord_id = %s"
-    elif type == "sets":
-      sql = "UPDATE user_preferences SET badge_sets_color = %s WHERE user_discord_id = %s"
-    vals = (color, user_id)
-    await query.execute(sql, vals)
+  column = BADGE_COLOR_COLUMNS[type]
+  async with AgimusTransactionDB() as db:
+    await db.begin()
+    # The preferences table has no unique key on the user. Serialize first-time writes per account.
+    await db.execute("SELECT discord_id FROM users WHERE discord_id = %s FOR UPDATE", (user_id,))
+    await db.fetchone()
+    await db.execute("SELECT id FROM user_preferences WHERE user_discord_id = %s LIMIT 1", (user_id,))
+    if await db.fetchone():
+      await db.execute(f"UPDATE user_preferences SET {column} = %s WHERE user_discord_id = %s", (color, user_id))
+    else:
+      await db.execute(f"INSERT INTO user_preferences (user_discord_id, {column}) VALUES (%s, %s)", (user_id, color))
+    await db.commit()
+
 
 async def db_get_user_badge_page_color_preference(user_id, type="collection"):
+  column = BADGE_COLOR_COLUMNS[type]
   async with AgimusDB(dictionary=True) as query:
-    sql = "SELECT * FROM user_preferences WHERE user_discord_id = %s"
-    vals = (user_id,)
-    await query.execute(sql, vals)
-    result = await query.fetchone()
-    if result is None:
-      sql = "INSERT INTO user_preferences (user_discord_id) VALUES (%s)"
-      await query.execute(sql, vals)
-
-    if type == "collection":
-      sql = "SELECT badge_showcase_color AS color_preference FROM user_preferences WHERE user_discord_id = %s"
-    elif type == "sets":
-      sql = "SELECT badge_sets_color AS color_preference FROM user_preferences WHERE user_discord_id = %s"
-
-    await query.execute(sql, vals)
-    result = await query.fetchone()
-  color_preference = result['color_preference']
-  return color_preference
+    await query.execute(f"SELECT {column} AS color FROM user_preferences WHERE user_discord_id = %s ORDER BY id LIMIT 1", (user_id,))
+    row = await query.fetchone()
+  return row["color"] if row else {"collection": "orange", "sets": "teal"}[type]

@@ -9,6 +9,7 @@ from io import BytesIO
 from weakref import WeakValueDictionary
 
 import aiohttp
+from utils.component_layout import BadgeContainer
 import discord
 
 from common.emoji_utils import get_emoji
@@ -58,7 +59,7 @@ class CardImage:
     return discord.File(BytesIO(self.png), filename="wrapped.png")
 
   def container(self, year, member):
-    container = discord.ui.Container()
+    container = BadgeContainer()
     container.add_text(f"## {get_emoji('agimus')} AGIMUS WRAPPED {year} - {member.mention}")
     container.add_gallery(discord.MediaGalleryItem("attachment://wrapped.png", description=self.description))
     return container

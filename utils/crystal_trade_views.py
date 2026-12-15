@@ -1,6 +1,7 @@
 from functools import partial
 from pathlib import Path
 
+from utils.component_layout import BadgeContainer
 import discord
 
 from common.db import get_user
@@ -129,7 +130,7 @@ class CrystalTradeView(TradeViewTimeout, discord.ui.DesignerView):
     self.page = max(0, min(page, len(pages) - 1))
     side, entries = pages[self.page]
     sender = self.actor == trade["requestor_id"]
-    container = discord.ui.Container(color=discord.Color.teal().value)
+    container = BadgeContainer(color=discord.Color.teal().value)
     title = TITLES[trade["status"]]
     container.add_item(discord.ui.TextDisplay(f"# {title}\n{participants(trade)}"))
     container.add_item(discord.ui.Separator())
@@ -331,7 +332,7 @@ class InventoryPicker(TradeViewTimeout, discord.ui.DesignerView):
                                      if r["side"] == side and r["crystal_type_id"] == type_id))
     owner = trade[trades.SIDES[side][1]]
     tier = items[0]["tier"] if items else "Inventory"
-    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel = BadgeContainer(color=discord.Color.teal().value)
     panel.add_item(discord.ui.TextDisplay(f"# {side.title()} Crystals · {tier}\nInventory of <@{owner}>"))
     self.files = []
     add_art(panel, self.files, side)
@@ -463,7 +464,7 @@ def receipt_parts(trade, rows, detail, labels, footer="", *, artwork=False, mess
         entry = None
 
   for index, page in enumerate(pages):
-    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel = BadgeContainer(color=discord.Color.teal().value)
     panel.add_item(discord.ui.TextDisplay(header))
     panel.add_item(discord.ui.Separator())
     panel.add_item(discord.ui.TextDisplay(detail))
@@ -567,7 +568,7 @@ class CrystalInbox(TradeViewTimeout, discord.ui.DesignerView):
     options = [discord.SelectOption(label=(r["name"] or "Crewmember")[:100], value=str(r["id"])) for r in offers]
     select = discord.ui.Select(placeholder="Choose a Crystal Offer", options=options)
     select.callback = self.open_offer
-    panel = discord.ui.Container(color=discord.Color.teal().value)
+    panel = BadgeContainer(color=discord.Color.teal().value)
     panel.add_item(discord.ui.TextDisplay("# Incoming Crystal Trades"))
     panel.add_item(discord.ui.Separator())
     panel.add_item(discord.ui.ActionRow(select))

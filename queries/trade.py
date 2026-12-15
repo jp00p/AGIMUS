@@ -106,7 +106,7 @@ async def _add_badge_line(trade_id, instance_id, side):
     await db.execute(f"SELECT badge_instance_id FROM {table} WHERE trade_id = %s", (trade_id,))
     ids = [r["badge_instance_id"] for r in await db.fetchall()]
     if len(ids) >= MAX_BADGES_PER_SIDE or instance_id in ids:
-      raise TradeConflict("This badge is already in the draft or this side is full. Review it with `/trade send`.")
+      raise TradeConflict("This badge is already in the draft or this side is full. Review it with `Badge Trading` → `Outgoing Trade`.")
     await db.execute(f"INSERT INTO {table} (trade_id, badge_instance_id) VALUES (%s, %s)", (trade_id, instance_id))
 
 
@@ -115,7 +115,7 @@ async def db_initiate_trade(requestor_id: int, requestee_id: int, prestige_level
   async with trade_transaction() as db:
     await lock_trade_users(db, requestor_id, requestee_id)
     if await badge_draft(db, requestor_id):
-      raise TradeConflict("You already have an outgoing badge draft or offer. Open it with `/trade send`.")
+      raise TradeConflict("You already have an outgoing badge draft or offer. Open it with `Badge Trading` → `Outgoing Trade`.")
     await check_badge_inbox(db, requestee_id)
     trade_id = await insert_badge_draft(db, requestor_id, requestee_id, prestige_level)
     for side, instance_id, owner in (("offer", offer_instance_id, requestor_id), ("request", request_instance_id, requestee_id)):
@@ -142,7 +142,7 @@ async def db_activate_trade(active_trade):
       await db.execute(f"SELECT badge_instance_id FROM {table} WHERE trade_id = %s ORDER BY badge_instance_id", (active_trade["id"],))
       actual.extend((side, r["badge_instance_id"]) for r in await db.fetchall())
     if not actual or tuple(actual) != active_trade["reviewed_terms"]:
-      raise TradeConflict("Your badge draft changed. Reopen `/trade send` to review its current contents.")
+      raise TradeConflict("Your badge draft changed. Reopen `Badge Trading` → `Outgoing Trade` to review its current contents.")
     await check_badge_inbox(db, active_trade["requestee_id"])
     await db.execute("UPDATE badge_instance_trades SET status = 'active' WHERE id = %s", (active_trade["id"],))
 
@@ -253,3 +253,51 @@ async def db_get_global_in_progress_trade_instance_ids() -> set[int]:
     await db.execute(sql)
     rows = await db.fetchall()
     return {row['badge_instance_id'] for row in rows}
+
+async def save_badge_selections(actor, partner, tier, selections, expected_id=None):
+  """Commit both sides of an explicitly selected trade draft together."""
+  actor, partner = str(actor), str(partner)
+  async with trade_transaction() as db:
+    users = await lock_trade_users(db, actor, partner)
+    if actor == partner or not users[partner]["xp_enabled"]:
+      raise TradeConflict("This trading partner is unavailable.")
+    await db.execute("SELECT current_prestige_tier FROM echelon_progress WHERE user_discord_id IN (%s,%s)", (actor, partner))
+    levels = await db.fetchall()
+    if tier and (len(levels) != 2 or any(row["current_prestige_tier"] < tier for row in levels)):
+      raise TradeConflict("This tier is no longer available to both traders.")
+    draft = await badge_draft(db, actor)
+    if (draft and (draft["id"] != expected_id or draft["status"] != "pending" or str(draft["requestee_id"]) != partner or draft["prestige_level"] != tier)) or (not draft and expected_id is not None):
+      raise TradeConflict("Your draft has changed. Reopen it to review the current terms.")
+    if not draft:
+      if not selections["offer"]:
+        raise TradeConflict("Choose at least one badge to offer.")
+      await check_badge_inbox(db, partner)
+    trade_id = draft["id"] if draft else await insert_badge_draft(db, actor, partner, tier)
+    await db.execute("SELECT status FROM badge_instance_trades WHERE id=%s FOR UPDATE", (trade_id,))
+    if (await db.fetchone())["status"] != "pending":
+      raise TradeConflict("This draft has already been sent.")
+    for side, table in BADGE_SIDES.items():
+      owner, recipient = (actor, partner) if side == "offer" else (partner, actor)
+      await db.execute(f"SELECT badge_instance_id FROM {table} WHERE trade_id=%s", (trade_id,))
+      existing = {row["badge_instance_id"] for row in await db.fetchall()}
+      ids = selections[side]
+      if len(existing) + len(ids) > MAX_BADGES_PER_SIDE or existing.intersection(ids) or len(set(ids)) != len(ids):
+        raise TradeConflict("The draft changed or this side is full. Review your selections.")
+      if ids:
+        await db.execute("""
+          SELECT COUNT(*) AS owned, (SELECT COUNT(*) FROM badge_info) AS capacity
+          FROM badge_instances
+          WHERE owner_discord_id=%s AND prestige_level=%s AND active
+        """, (recipient, tier))
+        inventory = await db.fetchone()
+        if inventory["owned"] + len(existing) + len(ids) > inventory["capacity"]:
+          raise TradeConflict("Adding these badges would exceed the recipient’s inventory capacity at this tier.")
+      for instance in ids:
+        await db.execute("""SELECT b.id FROM badge_instances b JOIN badge_info i ON i.id=b.badge_info_id
+          WHERE b.id=%s AND b.owner_discord_id=%s AND b.prestige_level=%s AND b.active AND NOT i.special
+          AND NOT EXISTS (SELECT 1 FROM badge_instances x WHERE x.badge_info_id=b.badge_info_id
+            AND x.owner_discord_id=%s AND x.prestige_level=%s AND x.active) FOR UPDATE""",
+          (instance, owner, tier, recipient, tier))
+        if not await db.fetchone():
+          raise TradeConflict("A selected badge is no longer available. Review the draft again.")
+        await db.execute(f"INSERT INTO {table} (trade_id,badge_instance_id) VALUES (%s,%s)", (trade_id,instance))

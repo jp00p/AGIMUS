@@ -33,7 +33,7 @@ basic_commands = [
   },
   {
     "name" : "/badges",
-    "description" : "See the badges you've collected"
+    "description" : "Browse your badges, manage tags, or open a trade"
   },
   {
     "name" : "/wordcloud",

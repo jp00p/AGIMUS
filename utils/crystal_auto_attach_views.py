@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from functools import partial
 
+from utils.component_layout import BadgeContainer
 import discord
 
 from queries import crystal_auto_attach as auto
@@ -40,7 +41,7 @@ class AutoAttachView(discord.ui.DesignerView):
     super().__init__(timeout=600)
     self.user = user
     self.screen = screen
-    self.panel = discord.ui.Container(color=discord.Color.teal().value)
+    self.panel = BadgeContainer(color=discord.Color.teal().value)
     self.add_item(self.panel)
     self.files = []
     self.plan = None

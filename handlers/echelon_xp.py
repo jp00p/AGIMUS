@@ -160,7 +160,7 @@ async def post_level_up_embed(member: discord.User, level: int, badge_data: dict
   embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
   if source_details:
     embed.add_field(name="Echelon Level Source", value=source_details)
-  embed.set_footer(text="See all your badges by typing '/badges collection' - disable this by typing '/settings'")
+  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
 
   notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
   message = await notification_channel.send(content=f"## {level_up_msg}", file=discord_file, embed=embed)
@@ -361,7 +361,7 @@ async def post_badge_repair_embed(member: discord.User, badge_data: dict, reason
   embed.set_image(url=attachment_url)
   embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
   embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  embed.set_footer(text="See all your badges by typing '/badges collection' - disable this by typing '/settings'")
+  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
 
   notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
   message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Correction", file=discord_file, embed=embed)
@@ -397,7 +397,7 @@ async def post_badge_grant_embed(member: discord.User, badge_data: dict, reason:
   embed.set_image(url=attachment_url)
   embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
   embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  embed.set_footer(text="See all your badges by typing '/badges collection' - disable this by typing '/settings'")
+  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
 
   notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
   message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Grant!", file=discord_file, embed=embed)

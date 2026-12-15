@@ -9,7 +9,7 @@ Follow these simple steps for a crystal enriched life:
 3. Then add them to a badge with `/crystals attach`.
 4. Turn on the effect with `/crystals activate`.
 
-Now it’s time to show off your improved badge with `/badges spotlight` or `/profile set_badge`!
+Now it’s time to show off your improved badge with **Collection → Spotlight a Badge** or `/profile set_badge`!
 
 **Send a Crystal Offer**
 In Bahrat’s Bazaar, run `/crystals trade outgoing` and choose a Crewmember. Open **Offer** or **Request**, then choose a tier, crystal, and quantity. Each side can include up to 5 types and 10 copies per type. For a gift, leave one side empty. Review the draft and select **Send**.

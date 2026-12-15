@@ -159,7 +159,7 @@ class Admin(commands.Cog):
       ephemeral=True
     )
 
-  @admin_group.command(name='grant_random_badge', description='(ADMIN RESTRICTED) Grant random badges to a user.')
+  @admin_group.command(name='grant_random_badges', description='(ADMIN RESTRICTED) Grant random badges to a user.')
   @option('prestige', int, description='Prestige Tier', required=True, autocomplete=autocomplete_prestige_for_user)
   @option('user', discord.User, description='The user to receive a random badge.', required=True)
   @option(
@@ -181,7 +181,7 @@ class Admin(commands.Cog):
   @option('reason', str, description='Reason for Grant', required=False)
   @option('number', int, description='How many distinct random badges to grant.', default=1, min_value=1)
   @commands.check(user_check)
-  async def grant_random_badge(self, ctx, user: discord.User, prestige: int, public: bool, reason: str = None, number: int = 1):
+  async def grant_random_badges(self, ctx, user: discord.User, prestige: int, public: bool, reason: str = None, number: int = 1):
     await ctx.defer(ephemeral=True)
     prestige = int(prestige)
     grants, available = await grant_random_badges(str(user.id), prestige, number)

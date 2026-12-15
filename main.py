@@ -359,7 +359,7 @@ async def process_command(message:discord.Message):
     #logger.info(f"Parsed command: {Fore.LIGHTBLUE_EX}{user_command}{Fore.RESET}")
     if config["commands"][user_command]["enabled"]:
       # Check Channel Access Restrictions
-      access_granted = await perform_channel_check(message, config["commands"][user_command])
+      access_granted = await perform_channel_check(message, config["commands"][user_command], user_command)
       logger.info(f"Access granted? {Fore.LIGHTGREEN_EX}{access_granted}{Fore.RESET}")
       if access_granted:
         logger.info(f"Firing command: {Fore.LIGHTGREEN_EX}{user_command}{Fore.RESET}")

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from io import BytesIO
 from pathlib import Path
 
+from utils.component_layout import BadgeContainer
 import discord
 from colorama import Style
 from discord import option
@@ -134,8 +135,8 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     count = high_count
   success = random.choice(messages).format(user=user_mention, count=count)
 
-  header = (
-    '# BULK CRYSTAL REPLICATION COMPLETE\n'
+  header = '# BULK CRYSTAL REPLICATION COMPLETE'
+  transaction_text = (
     f'{user_mention} has redeemed **{len(crystals)} Crystal Pattern Buffers** and '
     f'materialized **{len(crystals)} new Crystals!**'
   )
@@ -147,10 +148,10 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
   footer = '-# Use `/crystals attach` to attune Crystals to your Badges, then `/crystals activate` to harmonize them!'
   if placed:
     footer = f"-# Auto Attach placed {placed} of these Crystals on your badges."
-  headings = [f"### {c['emoji']} {c['crystal_name']} (*x{type_counts[tid]}*)\n" for tid, c in grouped.items()]
-  descriptions = [c['description'] or '' for c in grouped.values()]
+  headings = [f"### {c['emoji']} {c['crystal_name']} (*x{type_counts[tid]}*)" for tid, c in grouped.items()]
+  descriptions = [(c['description'] or '').strip() for c in grouped.values()]
   # Preserve all headings and counts if future descriptions exceed the message text budget.
-  fixed_length = sum(len(text.encode('utf-16-le')) // 2 for text in [header, success, summary, '## REPLICATED', footer, *headings])
+  fixed_length = sum(len(text.encode('utf-16-le')) // 2 for text in [header, transaction_text, success, summary, '## REPLICATED', footer, *headings])
   budget = max(0, 4000 - fixed_length - len(headings) - 2)
   texts = []
   for heading, description in zip(headings, descriptions):
@@ -160,20 +161,21 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     texts.append(f'{heading}\n{description}' if description else heading)
 
   view = discord.ui.DesignerView(timeout=None, store=False)
-  container = discord.ui.Container(color=discord.Color.green().value)
+  container = BadgeContainer(color=discord.Color.green().value)
   files = []
   container.add_item(discord.ui.TextDisplay(header))
+  container.add_separator()
+  container.add_text(transaction_text)
   if animation is not None:
     filename = 'bulk_replication.webp'
     files.append(discord.File(animation, filename=filename))
-    container.add_item(discord.ui.Separator())
     container.add_gallery(discord.MediaGalleryItem(url=f'attachment://{filename}', description='Bulk Replication Sequence'))
   container.add_item(discord.ui.Separator())
   container.add_item(discord.ui.TextDisplay(summary))
   container.add_item(discord.ui.Separator())
   container.add_item(discord.ui.TextDisplay(f'> **{success}**'))
-  container.add_item(discord.ui.Separator())
   container.add_item(discord.ui.TextDisplay('## REPLICATED'))
+  container.add_separator()
 
   # The replication limit reserves one attachment for the animation.
   for (tid, crystal), text in zip(grouped.items(), texts):
@@ -538,7 +540,7 @@ class Crystals(commands.Cog):
 
     def build_status_view(title, description, color, *, image=None, inventory=None, footer=None):
       view = discord.ui.DesignerView(timeout=None, store=False)
-      container = discord.ui.Container(color=color.value)
+      container = BadgeContainer(color=color.value)
       container.add_item(discord.ui.TextDisplay(f'# {title}\n{description}'))
       if image:
         container.add_item(discord.ui.Separator())
@@ -594,7 +596,7 @@ class Crystals(commands.Cog):
         self.finished = False
         self.lock = asyncio.Lock()
 
-        container = discord.ui.Container(color=discord.Color.teal().value)
+        container = BadgeContainer(color=discord.Color.teal().value)
         description = (
           f'You may redeem up to **{MAX_REPLICATION_QUANTITY}** Pattern Buffers in exchange for randomized Crystals.'
         )
@@ -824,7 +826,7 @@ class Crystals(commands.Cog):
 
           if crystal.get("auto_attach"):
             channel_embed.set_footer(text="Your Auto Attach rule attached this Crystal to a badge.")
-          await gelrak_v.send(embed=channel_embed, files=[discord_file] if discord_file is not None else [])
+          announcement = await gelrak_v.send(embed=channel_embed, files=[discord_file] if discord_file is not None else [])
 
         else:
           animation = None
@@ -833,7 +835,7 @@ class Crystals(commands.Cog):
           except Exception:
             logger.exception("Bulk Crystal Replicator animation generation failed")
           public_view, files = _bulk_replication_results(crystals, user.mention, animation)
-          await gelrak_v.send(view=public_view, files=files)
+          announcement = await gelrak_v.send(view=public_view, files=files)
 
         placed = [c["auto_attach"] for c in crystals if c.get("auto_attach")]
         receipt = ""
@@ -842,7 +844,8 @@ class Crystals(commands.Cog):
           waiting = sorted({name for name, full in placed if full})
           if waiting:
             receipt += " Waiting for more badges in **" + ", ".join(waiting) + "**."
-        await self.refresh_panel(interaction, receipt=receipt)
+        link = f"[View the replication]({announcement.jump_url}) in {gelrak_v.mention}."
+        await self.refresh_panel(interaction, receipt="\n".join(filter(None, (receipt, link))))
 
       async def refresh_panel(self, interaction, *, insufficient=False, receipt=""):
         # Recompute counts and either re-open Replicator or show No Buffers
@@ -1151,7 +1154,7 @@ class Crystals(commands.Cog):
                   "-# You can have multiple crystals attached to a badge, but once an individual crystal is attuned to a badge it cannot be attached to a *different* badge!",
       color=discord.Color.teal()
     )
-    landing_embed.add_field(name="Rank", value=f"{crystal_instance['emoji']}  {crystal_instance['rarity_name']}", inline=False)
+    landing_embed.add_field(name="Rank", value=f"{crystal_instance['emoji']} {crystal_instance['rarity_name']}", inline=False)
     landing_embed.add_field(name=f"{crystal_instance['crystal_name']}", value=crystal_instance['description'], inline=False)
     landing_embed.set_image(url="https://i.imgur.com/Pu6H9ep.gif")
 
@@ -1330,7 +1333,7 @@ class Crystals(commands.Cog):
       color=discord.Color.teal()
     )
     preview_embed.add_field(name=f"{crystal_instance['crystal_name']}", value=crystal_instance['description'], inline=False)
-    preview_embed.add_field(name="Rank", value=f"{crystal_instance['emoji']}  {crystal_instance['rarity_name']}", inline=False)
+    preview_embed.add_field(name="Rank", value=f"{crystal_instance['emoji']} {crystal_instance['rarity_name']}", inline=False)
     preview_embed.set_footer(text="Click Confirm to Harmonize this Crystal, or Cancel.")
     preview_embed.set_image(url=attachment_url)
 
@@ -1639,7 +1642,7 @@ class CrystalManifestView(discord.ui.DesignerView):
     unavailable_note: str | None = None
   ) -> tuple[discord.ui.Container, list[discord.File]]:
     files: list[discord.File] = []
-    container = discord.ui.Container(color=discord.Color.teal().value)
+    container = BadgeContainer(color=discord.Color.teal().value)
 
     container.add_item(discord.ui.TextDisplay("# Crystal Manifest"))
     container.add_item(discord.ui.Separator())
@@ -1680,7 +1683,7 @@ class CrystalManifestView(discord.ui.DesignerView):
 
   def _build_attach_confirm_container(self) -> tuple[discord.ui.Container, list[discord.File]]:
     files: list[discord.File] = []
-    container = discord.ui.Container(color=discord.Color.teal().value)
+    container = BadgeContainer(color=discord.Color.teal().value)
 
     container.add_item(discord.ui.TextDisplay("# Crystal Attunement"))
     container.add_item(discord.ui.Separator())
@@ -1745,7 +1748,7 @@ class CrystalManifestView(discord.ui.DesignerView):
     return container, files
 
   def _build_success_container(self, text: str) -> discord.ui.Container:
-    container = discord.ui.Container(color=discord.Color.green().value)
+    container = BadgeContainer(color=discord.Color.green().value)
     container.add_item(discord.ui.TextDisplay("# Crystal Attuned!"))
     container.add_item(discord.ui.Separator())
     container.add_item(discord.ui.TextDisplay(text))

@@ -3,6 +3,7 @@ import io
 import os
 import random
 
+from utils.component_layout import BadgeContainer
 import discord
 from discord.ext import commands
 
@@ -413,7 +414,7 @@ class RematerializationView(discord.ui.DesignerView):
       pass
 
   def _build_container(self) -> tuple[discord.ui.Container, list[discord.File]]:
-    container = discord.ui.Container(color=discord.Color.teal().value)
+    container = BadgeContainer(color=discord.Color.teal().value)
     files: list[discord.File] = []
 
     header_lines = [f'# {self._ui_title()}']
@@ -457,7 +458,7 @@ class RematerializationView(discord.ui.DesignerView):
     return container, files
 
   def _build_end_container(self, title: str, body: str, color: discord.Color) -> discord.ui.Container:
-    container = discord.ui.Container(color=color.value)
+    container = BadgeContainer(color=color.value)
     container.add_item(discord.ui.TextDisplay(f'# {title}'))
     container.add_item(discord.ui.Separator())
     container.add_item(discord.ui.TextDisplay(body))
@@ -726,7 +727,7 @@ class RematerializationView(discord.ui.DesignerView):
       self.message = new_msg
 
   def _build_pending_container_only(self) -> discord.ui.Container:
-    container = discord.ui.Container(color=discord.Color.teal().value)
+    container = BadgeContainer(color=discord.Color.teal().value)
     container.add_item(discord.ui.TextDisplay('# Crystal Rematerialization In Progress!'))
     container.add_item(discord.ui.Separator())
 
@@ -1273,7 +1274,7 @@ class RematerializationView(discord.ui.DesignerView):
 
       public_view = discord.ui.DesignerView(timeout=None, store=False)
 
-      container = discord.ui.Container(color=discord.Color.green().value)
+      container = BadgeContainer(color=discord.Color.green().value)
       container.add_item(discord.ui.TextDisplay(
         f'# CRYSTAL REMATERIALIZATION\n'
         f'{user_mention} has converted **{self.contents_target}** {source_rarity_text} Crystals '

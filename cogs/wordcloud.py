@@ -3,6 +3,7 @@ import re
 import string
 from collections import Counter
 
+from utils.component_layout import BadgeContainer
 import discord
 import numpy as np
 from PIL import Image
@@ -34,7 +35,7 @@ class WordcloudView(discord.ui.DesignerView):
   ):
     super().__init__(timeout=60)
 
-    container = discord.ui.Container()
+    container = BadgeContainer()
 
     container.add_text(f"## {user.mention}'s Wordcloud!")
     container.add_separator()
