@@ -6,6 +6,7 @@ import traceback
 from pathlib import Path
 
 from utils.component_layout import BadgeContainer
+from utils.badge_hub_views import send_badge_confirmation
 import discord
 from discord.ext import commands
 
@@ -33,7 +34,7 @@ from queries.trade import (
 )
 from utils.badge_trades import get_offered_and_requested_badge_names
 from utils.badge_hub_trade import TradeChannelView, TradeDraftView
-from utils.badge_hub_views import ACTION_NAMES, BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, trading_here
+from utils.badge_hub_views import ACTION_NAMES, BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, lock_screen, trading_here
 from utils.image_utils import generate_badge_preview
 from utils.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
@@ -1026,14 +1027,11 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
         options.append(discord.SelectOption(label=label, value=str(rid)))
 
     if not options:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="Error fetching users",
           description="We couldn't find any of the users who have open trades with you. They may have left the server.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return
 
     container = BadgeContainer(color=_trade_color_ok().value)
@@ -1098,8 +1096,8 @@ class Trade(commands.Cog):
     self.max_badges_per_trade = MAX_BADGES_PER_SIDE
 
 
-  async def launch_from_hub(self, interaction, action):
-    await interaction.response.defer()
+  async def launch_from_hub(self, interaction, action, source_view):
+    await lock_screen(interaction, source_view)
     destination = await destination_for(interaction, f"trade {action}", posting=True)
     if not trading_here(interaction) or not destination or destination.id != interaction.channel.id:
       await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat’s Bazaar."))
@@ -1121,14 +1119,11 @@ class Trade(commands.Cog):
     incoming_trades = await db_get_active_requestee_trades(interaction.user.id)
 
     if not incoming_trades:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="No Incoming Trade Requests",
           description="You have no incoming badge offers.",
           color=_trade_color_ok()
-        ),
-        ephemeral=True
-      )
+        ))
       return
 
     incoming_requestor_ids = [int(t["requestor_id"]) for t in incoming_trades]
@@ -1145,10 +1140,7 @@ class Trade(commands.Cog):
         description="There doesn't appear to be an active trade between you and this user.",
         color=_trade_color_error()
       )
-      if not interaction.response.is_done():
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-      else:
-        await interaction.followup.send(embed=embed, ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", embed)
       return
 
     view = TradeStatusView(cog=self, active_trade=active_trade, mode="incoming")
@@ -1161,44 +1153,34 @@ class Trade(commands.Cog):
     requestee_id = requestee.id
 
     if requestor_id == requestee_id:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="Don't be silly!",
           description="You can't request a trade from yourself!",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return False
 
     if requestee_id == self.bot.user.id:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="Nope",
           description="AGIMUS has no badges to trade!",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return False
 
     requestee_details = await get_user(requestee_id)
     if not requestee_details or not requestee_details["xp_enabled"]:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="This user is not participating.",
           description=f"Sorry, **{requestee.display_name}** has opted out of the XP system and is not available for trading.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return False
 
     active_trade = await db_get_active_requestor_trade(requestor_id)
     if active_trade:
       active_trade_requestee = await self.bot.current_guild.fetch_member(active_trade["requestee_id"])
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="You already have an active trade!",
           description=(
             f"You have an outgoing trade open with **{active_trade_requestee.display_name}**.\n\n"
@@ -1206,24 +1188,19 @@ class Trade(commands.Cog):
             "This must be resolved before you can open another request."
           ),
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return False
 
     requestee_trades = await db_get_active_requestee_trades(requestee_id)
     if len(requestee_trades) >= self.max_trades:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title=f"{requestee.display_name} has too many pending trades!",
           description=(
             f"Sorry, the person you've requested a trade from already has the maximum number "
             f"of incoming trade requests pending ({self.max_trades})."
           ),
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return False
 
     return True
@@ -1248,14 +1225,11 @@ class Trade(commands.Cog):
   async def check_for_active_trade(self, interaction: discord.Interaction):
     active_trade = await db_get_active_requestor_trade(interaction.user.id)
     if not active_trade:
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="You don't have a pending or active trade open!",
           description="You can start a new trade with `Badge Trading` → `Start a Trade`.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
     return active_trade
 
   async def _cancel_trade_callback(self, interaction, active_trade):
@@ -1297,10 +1271,7 @@ class Trade(commands.Cog):
           except discord.Forbidden:
             pass
 
-      if not interaction.response.is_done():
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-      else:
-        await interaction.followup.send(embed=embed, ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", embed)
 
     except Exception:
       logger.info(traceback.format_exc())
@@ -1341,21 +1312,21 @@ class Trade(commands.Cog):
             announcement_channel_id = %s, announcement_home_id = %s WHERE id = %s""",
             (step + 1, channel.id, home_id, active_trade["id"]))
     except TradeConflict as exc:
-      await interaction.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc)), ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", discord.Embed(title="Badge Trade", description=str(exc)))
       return
     except Exception:
       logger.exception("Badge trade announcement failed for trade %s", active_trade["id"])
       detail = "Use `Badge Trading` → `Outgoing Trade` to check the trade’s status."
       if first_message:
         detail += f"\n[View the public offer]({first_message.jump_url})"
-      await interaction.followup.send(embed=discord.Embed(title="Trade announcement interrupted",
-        description=detail, color=_trade_color_error()), ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade announcement interrupted",
+        description=detail, color=_trade_color_error()))
       return
 
     prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
     jump_url = f"https://discord.com/channels/{interaction.guild.id}/{channel.id}/{home_id}"
-    await interaction.followup.send(embed=discord.Embed(title=f"{prestige_tier} Trade Sent!",
-      description=f"[View the public offer]({jump_url})", color=_trade_color_ok()), ephemeral=True)
+    await send_badge_confirmation(interaction, "trading", discord.Embed(title=f"{prestige_tier} Trade Sent!",
+      description=f"[View the public offer]({jump_url})", color=_trade_color_ok()))
     requestor = interaction.user
     requestee = await self.bot.current_guild.fetch_member(int(active_trade["requestee_id"]))
     user = await get_user(requestee.id)
@@ -1405,26 +1376,20 @@ class Trade(commands.Cog):
 
     if requestor_echelon_progress["current_prestige_tier"] < active_trade_prestige:
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="Invalid Trade",
           description=f"{requestor.display_name} is not eligible to send {PRESTIGE_TIERS[active_trade_prestige]} badges.\n\nTrade Canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return
 
     if requestee_echelon_progress["current_prestige_tier"] < active_trade_prestige:
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title="Invalid Trade",
           description=f"{requestee.display_name} is not eligible to receive {PRESTIGE_TIERS[active_trade_prestige]} badges.\n\nTrade Canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       return
 
     if await self._requestor_already_has_badges(interaction, active_trade, requestor, requestee):
@@ -1461,8 +1426,8 @@ class Trade(commands.Cog):
     success_embed.set_image(url="attachment://trade_successful.jpg")
 
     message = await interaction.channel.send(embed=success_embed, file=success_image)
-    await interaction.followup.send(embed=discord.Embed(title="Trade Complete",
-      description=f"[View the trade receipt]({message.jump_url}) in {message.channel.mention}.", color=_trade_color_ok()), ephemeral=True)
+    await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Complete",
+      description=f"[View the trade receipt]({message.jump_url}) in {message.channel.mention}.", color=_trade_color_ok()))
 
     requestor_user = await get_user(requestor.id)
     if requestor_user and requestor_user.get("receive_notifications"):
@@ -1481,14 +1446,11 @@ class Trade(commands.Cog):
 
     await db_decline_trade(active_trade)
 
-    await interaction.followup.send(
-      embed=discord.Embed(
+    await send_badge_confirmation(interaction, "trading", discord.Embed(
         title="Trade Declined",
         description=f"You declined the proposed {prestige_tier} trade with **{requestor.display_name}**.",
         color=_trade_color_ok()
-      ),
-      ephemeral=True
-    )
+      ))
 
     offered_badge_names, requested_badge_names = await get_offered_and_requested_badge_names(active_trade)
 
@@ -1591,14 +1553,11 @@ class Trade(commands.Cog):
     if overlap:
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title=f"Invalid {prestige_tier} Trade",
           description=f"**{requestor.display_name}** already owns one or more badges they requested from you.\n\nThe trade has been canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       await self._dm_trade_canceled(
         requestor=requestor,
         requestee=requestee,
@@ -1621,14 +1580,11 @@ class Trade(commands.Cog):
     if overlap:
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title=f"Invalid {prestige_tier} Trade",
           description="You already received some of the badges that were offered while this trade was pending.\n\nThe trade has been canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       await self._dm_trade_canceled(
         requestor=requestor,
         requestee=requestee,
@@ -1649,14 +1605,11 @@ class Trade(commands.Cog):
     if not offered_ids.issubset(current_ids):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title=f"Invalid {prestige_tier} Trade",
           description=f"**{requestor.display_name}** no longer owns one or more badges they offered.\n\nThe trade has been canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       await self._dm_trade_canceled(
         requestor=requestor,
         requestee=requestee,
@@ -1677,14 +1630,11 @@ class Trade(commands.Cog):
     if not requested_ids.issubset(current_ids):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
-      await interaction.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
           title=f"Invalid {prestige_tier} Trade",
           description="You no longer have some of the badges they requested.\n\nThe trade has been canceled.",
           color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
+        ))
       await self._dm_trade_canceled(
         requestor=requestor,
         requestee=requestee,

@@ -4,6 +4,7 @@ import json
 import math
 
 from utils.component_layout import BadgeContainer
+from utils.badge_hub_views import BadgeConfirmationView, lock_screen, send_badge_confirmation
 import discord
 from colorama import Style
 from discord.ext import commands, pages
@@ -509,7 +510,7 @@ class WishlistPages(discord.ui.DesignerView):
     self.add_item(card)
 
   async def back(self, interaction):
-    await self.badges.open_hub(interaction, self.tier, section="wishlist")
+    await self.badges.open_hub(interaction, self.tier, section="wishlist", source_view=self)
     self.stop()
 
   async def turn(self, delta, interaction):
@@ -748,14 +749,11 @@ class Wishlist(commands.Cog):
 
     # No active wants: user has them all
     if not wishes:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="No Badges Needed",
           description=f"You've already collected all your desired wishlist badges at the {PRESTIGE_TIERS[prestige_level]} tier!",
           color=discord.Color.green()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     # Paginate the active wants
@@ -830,41 +828,32 @@ class Wishlist(commands.Cog):
 
     wants = await db_get_active_wants(user_id, prestige_level)
     if not wants:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title='Wishlist Complete',
           description=f"You have no {PRESTIGE_TIERS[prestige_level]} badges missing from your Wishlist.",
           color=discord.Color.green()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     if await db_has_user_opted_out_of_prestige_matches(user_id, prestige_level):
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title='Matchmaking Disabled',
           description=(
             f"You have opted out of Wishlist matchmaking at the {PRESTIGE_TIERS[prestige_level]} tier.\n\n"
             "You may re-enable it via `Wishlist` → `Match Preferences`."
           ),
           color=discord.Color.orange()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     partners = await self.match_partners(user_id, prestige_level)
 
     if not partners:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title=f"No {PRESTIGE_TIERS[prestige_level]} Matches Found",
           description='No users currently have what you want and want what you have.',
           color=discord.Color.blurple()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     view = WishlistPartnerView(
@@ -896,14 +885,11 @@ class Wishlist(commands.Cog):
     records = await db_get_all_wishlist_dismissals(user_id)
     recs = [r for r in (records or []) if int(r.get('prestige_level', -1)) == prestige_level]
     if not recs:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title='No Wishlist Dismissals Found',
           description=f"You have no dismissed matches at the {PRESTIGE_TIERS[prestige_level]} tier.",
           color=discord.Color.green()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     groups: dict[str, list[dict]] = {}
@@ -919,17 +905,14 @@ class Wishlist(commands.Cog):
     )
 
     if not partners:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title='No Active Members',
           description=(
             "You had one or more dismissals but the relevant member(s) are no longer active on the server. "
             "Their wishlist(s) have been cleared."
           ),
           color=discord.Color.orange()
-        ),
-        ephemeral=True
-      )
+        ), prestige=int(prestige))
       return
 
     view = WishlistPartnerView(
@@ -954,32 +937,30 @@ class Wishlist(commands.Cog):
     try:
       badge_info_id = int(badge)
     except ValueError:
-      await ctx.respond(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="Invalid Badge Selection",
         description="Please select a valid badge from the dropdown.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     badge_info = await db_get_badge_info_by_id(badge_info_id)
     if not badge_info:
       channel = await bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="That Badge Doesn't Exist (Yet?)",
           description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     special_badge_ids = {b['id'] for b in await db_get_special_badge_info()}
     if badge_info_id in special_badge_ids:
-      await ctx.respond(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="That's a Special Badge",
         description="Special Badges cannot be added to your wishlist!",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}add{Style.RESET_ALL} the badge {Style.BRIGHT}{badge_info['badge_name']}{Style.RESET_ALL} to their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -989,13 +970,11 @@ class Wishlist(commands.Cog):
 
     special_badge_ids = [b['id'] for b in await db_get_special_badge_info()]
     if badge_info_id in special_badge_ids:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Invalid Badge Selection!",
           description=f"Unable to complete your request, **{badge_name}** is a ✨ *special badge* ✨ and cannot be acquired via trading!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     # We're good to actually retrieve the user's wishlist now
@@ -1003,13 +982,11 @@ class Wishlist(commands.Cog):
 
     # Check to make sure the badge is not already present in their wishlist
     if badge_info_id in [b['badge_info_id'] for b in wishlist_badges]:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Badge Already Added!",
           description=f"Unable to complete your request, **{badge_name}** is already present in your Wishlist!",
           color=discord.Color.red()
-        ).set_footer(text="Maybe you meant to use `Wishlist` → `Remove Badge`?")
-      , ephemeral=True)
+        ).set_footer(text="Maybe you meant to use `Wishlist` → `Remove Badge`?"))
       return
 
     # Otherwise, good to go and add the badge
@@ -1055,7 +1032,7 @@ class Wishlist(commands.Cog):
       )
 
     embed.set_image(url=attachment_url)
-    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed, file=discord_file)
 
 
   #    _____       .___  .____________       __
@@ -1079,24 +1056,20 @@ class Wishlist(commands.Cog):
     elif category == 'type':
       all_set_badges = await db_get_all_type_badges(selection)
     else:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Invalid Category",
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     category_title = category.replace("_", " ").title()
 
     if not all_set_badges:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     wishlist_badges = await db_get_simple_wishlist_badges(user_discord_id)
@@ -1124,7 +1097,7 @@ class Wishlist(commands.Cog):
                    "Any Badges you may already possess from this set have been Locked across all Prestige Tiers.",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
 
   # __________
@@ -1139,11 +1112,11 @@ class Wishlist(commands.Cog):
     try:
       badge_info_id = int(badge)
     except ValueError:
-      await ctx.respond(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="Invalid Badge Selection",
         description="Please select a valid badge from the dropdown.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     badge_info = await db_get_badge_info_by_id(badge_info_id)
@@ -1153,11 +1126,11 @@ class Wishlist(commands.Cog):
 
     # Check to make sure the badges are present in their wishlist
     if not await db_is_badge_on_users_wishlist(user_discord_id, badge_info_id):
-      await ctx.followup.send(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="Badge Not Present in Wishlist!",
         description=f"Unable to complete your request, `{badge_name}` is not present in your Wishlist",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     # If they are go ahead and remove the badges
@@ -1188,7 +1161,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
 
   # __________                                    _________       __
@@ -1212,24 +1185,20 @@ class Wishlist(commands.Cog):
     elif category == 'type':
       all_set_badges = await db_get_all_type_badges(selection)
     else:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Invalid Category",
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     category_title = category.replace("_", " ").title()
 
     if not all_set_badges:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     wishlist_badges = await db_get_simple_wishlist_badges(user_discord_id)
@@ -1250,7 +1219,7 @@ class Wishlist(commands.Cog):
                    "They will no longer used for matching at your current Prestige Tier, as well as future Tiers as you continue to progress.",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
 
 
@@ -1270,14 +1239,14 @@ class Wishlist(commands.Cog):
         description=f"You've successfully removed all badges from your Wishlist.",
         color=discord.Color.green()
       )
-      await ctx.followup.send(embed=embed, ephemeral=True)
+      await send_badge_confirmation(ctx.interaction, "wishlist", embed)
     else:
       embed = discord.Embed(
         title="No Action Taken",
         description=f"Confirmation was not verified. If you intend to clear your wishlist, please select Yes as your confirmation choice.",
         color=discord.Color.red()
       )
-      await ctx.followup.send(embed=embed, ephemeral=True)
+      await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
 
   # .____                  __
@@ -1293,11 +1262,11 @@ class Wishlist(commands.Cog):
     try:
       badge_info_id = int(badge)
     except ValueError:
-      await ctx.respond(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="Invalid Badge Selection",
         description="Please select a valid badge from the dropdown.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}lock{Style.RESET_ALL} the badge {Style.BRIGHT}{badge}{Style.RESET_ALL} from being listed in their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1305,11 +1274,11 @@ class Wishlist(commands.Cog):
     badge_info = await db_get_badge_info_by_id(badge_info_id)
     if not badge_info:
       channel = await bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
-      await ctx.followup.send(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="That Badge Doesn't Exist (Yet?)",
         description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     badge_name = badge_info['badge_name']
@@ -1345,7 +1314,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed, file=discord_file)
 
 
 
@@ -1370,24 +1339,20 @@ class Wishlist(commands.Cog):
     elif category == 'type':
       all_set_badges = await db_get_all_type_badges(selection)
     else:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Invalid Category",
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     category_title = category.replace("_", " ").title()
 
     if not all_set_badges:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     all_set_badge_ids = [b['id'] for b in all_set_badges]
@@ -1398,7 +1363,7 @@ class Wishlist(commands.Cog):
       description=f"You've successfully locked all of the `{selection}` badges in your inventory from being listed in Wishlist matches (in the Prestige Tiers at which you possess it)!",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
   #  ____ ___      .__                 __
   # |    |   \____ |  |   ____   ____ |  | __
@@ -1413,11 +1378,11 @@ class Wishlist(commands.Cog):
     try:
       badge_info_id = int(badge)
     except ValueError:
-      await ctx.respond(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="Invalid Badge Selection",
         description="Please select a valid badge from the dropdown.",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}unlock {Style.RESET_ALL} the badge {Style.BRIGHT}{badge}{Style.RESET_ALL} from being listed in their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1425,11 +1390,11 @@ class Wishlist(commands.Cog):
     badge_info = await db_get_badge_info_by_id(badge_info_id)
     if not badge_info:
       channel = await bot.current_guild.fetch_channel(get_channel_id("megalomaniacal-computer-storage"))
-      await ctx.followup.send(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title="That Badge Doesn't Exist (Yet?)",
         description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
         color=discord.Color.red()
-      ), ephemeral=True)
+      ))
       return
 
     badge_name = badge_info['badge_name']
@@ -1465,7 +1430,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed, file=discord_file)
 
 
   #  ____ ___                     __      _________       __
@@ -1489,24 +1454,20 @@ class Wishlist(commands.Cog):
     elif category == 'type':
       all_set_badges = await db_get_all_type_badges(selection)
     else:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title="Invalid Category",
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     category_title = category.replace("_", " ").title()
 
     if not all_set_badges:
-      await ctx.followup.send(
-        embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
-        )
-      , ephemeral=True)
+        ))
       return
 
     all_set_badge_ids = [b['id'] for b in all_set_badges]
@@ -1517,7 +1478,7 @@ class Wishlist(commands.Cog):
       description=f"You've successfully unlocked all of the `{selection}` badges in your inventory from being listed in Wishlist matches (in the Prestige Tiers at which you possess it)!",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed)
 
 
   async def run_opt_out(self, ctx, prestige: str, opt_out: str):
@@ -1532,18 +1493,18 @@ class Wishlist(commands.Cog):
 
     # Prevent redundant toggle
     if is_opt_out and already_opted_out:
-      await ctx.followup.send(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title=f"Already Opted-Out at **{tier_name}**",
         description=f"You're already opted *out* of Wishlist matchmaking at **{tier_name}**.",
         color=discord.Color.orange()
-      ), ephemeral=True)
+      ), prestige=int(prestige))
       return
     elif not is_opt_out and not already_opted_out:
-      await ctx.followup.send(embed=discord.Embed(
+      await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
         title=f"Already Opted-In at **{tier_name}**",
         description=f"You're already opted *in* to Wishlist matchmaking at **{tier_name}**.",
         color=discord.Color.orange()
-      ), ephemeral=True)
+      ), prestige=int(prestige))
       return
 
     # Perform toggle
@@ -1574,7 +1535,7 @@ class Wishlist(commands.Cog):
     else:
       embed.set_footer(text="You are currently opted-in to all Prestige Tiers.")
 
-    await ctx.followup.send(embed=embed, ephemeral=True)
+    await send_badge_confirmation(ctx.interaction, "wishlist", embed, prestige=int(prestige))
 
 #  __      __.__       .__    .__  .__          __ __________                __                     ____   ____.__
 # /  \    /  \__| _____|  |__ |  | |__| _______/  |\______   \_____ ________/  |_  ____   __________\   \ /   /|__| ______  _  __
@@ -1956,7 +1917,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
             color=discord.Color.teal()
           )
         await self._edit_in_place(interaction)
-        await interaction.followup.send(embed=result, ephemeral=True)
+        await send_badge_confirmation(interaction, "wishlist", result)
 
     select.callback = pick
     row = discord.ui.ActionRow()
@@ -2079,7 +2040,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
   async def _run_state_change(self, interaction: discord.Interaction, fn):
     if not interaction.response.is_done():
-      await interaction.response.defer()
+      await lock_screen(interaction, self)
     async with self._lock:
       await fn()
       await self._edit_in_place(interaction)
@@ -2092,42 +2053,24 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
       try:
         await fn()
-      finally:
+      except Exception:
         self._status = None
         self._busy = False
+        await self._edit_in_place(interaction)
+        raise
+      self._status = None
+      self._busy = False
+      if self.mode != "matches" and self.partners:
         await self._edit_in_place(interaction)
 
   async def _show_final_message(self, interaction: discord.Interaction, *, title: str, text: str):
     async with self._lock:
-      try:
-        self.clear_items()
-      except Exception:
-        pass
-
-      container = BadgeContainer(color=discord.Color.blurple().value)
-      container.add_item(discord.ui.TextDisplay(f"# {title}"))
-      container.add_item(discord.ui.Separator())
-      container.add_item(discord.ui.TextDisplay(text))
-      self.add_item(container)
-
-      try:
-        if not interaction.response.is_done():
-          await interaction.response.edit_message(view=self)
-        else:
-          fn = getattr(interaction, "edit_original_response", None)
-          if fn:
-            await fn(view=self)
-          elif interaction.message:
-            await interaction.message.edit(view=self)
-          elif self.message:
-            await self.message.edit(view=self)
-      except Exception:
-        self._log_exc("_show_final_message:edit_failed")
-
-      try:
-        self.stop()
-      except Exception:
-        pass
+      if not interaction.response.is_done():
+        await interaction.response.defer()
+      embed = discord.Embed(title=title, description=text, color=discord.Color.blurple())
+      view = BadgeConfirmationView(interaction, "wishlist", embed, prestige=self.prestige_level)
+      view.private_message = await interaction.edit_original_response(view=view, attachments=[])
+      self.stop()
 
   async def _on_partner_select(self, interaction: discord.Interaction):
     async def _do():
@@ -2214,6 +2157,9 @@ class WishlistPartnerView(discord.ui.DesignerView):
       self.page = 0
 
     await self._run_db_action(interaction, _do, status="Saving...")
+    if not self.partners:
+      await self._show_final_message(interaction, title="Dismissal Revoked",
+                                     text="You have no remaining dismissed matches at this tier.")
 
   async def _on_close(self, interaction: discord.Interaction):
     async with self._lock:

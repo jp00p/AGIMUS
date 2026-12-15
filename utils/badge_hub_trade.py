@@ -8,7 +8,7 @@ from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_ba
 from queries.trade_transactions import TradeConflict
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE
 from utils.badge_cards import BadgeContainer
-from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for
+from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for, lock_screen, send_badge_confirmation
 from utils.badge_trades import trade_badge_choices
 from utils.prestige import PRESTIGE_TIERS, unlocked_prestige_tiers
 from utils.string_utils import strip_bullshit
@@ -34,11 +34,11 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     self.add_item(card)
 
   async def open(self, interaction):
-    await interaction.response.defer(ephemeral=True, invisible=False)
+    await lock_screen(interaction, self)
     try:
       destination = await destination_for(interaction, "trade start", posting=True)
       if not destination or destination.id != interaction.channel.id:
-        await interaction.followup.send(embed=discord.Embed(title="Trading is unavailable here."), ephemeral=True)
+        await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trading is unavailable here."))
         return
       partner_id = int(interaction.data["values"][0])
       partner = interaction.guild.get_member(partner_id) or await interaction.guild.fetch_member(partner_id)
@@ -47,6 +47,8 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
         await self.private_message.delete()
         self.stop()
     finally:
+      if not self.is_finished():
+        await interaction.edit_original_response(view=self)
       self.busy = False
 
   async def on_timeout(self):
@@ -93,12 +95,12 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     draft = await db_get_active_requestor_trade(interaction.user.id)
     if (not draft or draft["status"] != "pending"
         or (expected_id is not None and str(draft["id"]) != str(expected_id))):
-      await interaction.followup.send(embed=discord.Embed(title="No Pending Draft", description="Open your outgoing trade to check its status."), ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", discord.Embed(title="No Pending Draft", description="Open your outgoing trade to check its status."))
       return
     partner = await interaction.guild.fetch_member(int(draft["requestee_id"]))
     tiers = await cls.shared_tiers(interaction.user.id, partner.id)
     if draft["prestige_level"] not in tiers:
-      await interaction.followup.send(embed=discord.Embed(title="This tier is no longer available for this trade."), ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", discord.Embed(title="This tier is no longer available for this trade."))
       return
     view = cls(cog, interaction.user.id, partner, DraftChoices(tier=draft["prestige_level"]), draft)
     await view.render(tiers)
@@ -219,12 +221,12 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     await self.go(interaction, choices=choices, page=0, query="")
 
   async def go(self, interaction, *, choices=None, query=None, page=None):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     choices = choices or self.choices
     tiers = await self.shared_tiers(self.user_id, self.partner.id)
     if choices.tier not in tiers:
       if self.draft:
-        await interaction.followup.send(embed=discord.Embed(title="This tier is no longer available for this trade."), ephemeral=True)
+        await send_badge_confirmation(interaction, "trading", discord.Embed(title="This tier is no longer available for this trade."))
         await interaction.delete_original_response()
         self.stop()
         return
@@ -236,19 +238,19 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.stop()
 
   async def submit(self, interaction):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     c = self.choices
     command = "trade propose" if self.draft else "trade start"
     destination = await destination_for(interaction, command, posting=True)
     if not destination or destination.id != interaction.channel.id:
-      await interaction.followup.send(embed=discord.Embed(title="Trading is unavailable here."), ephemeral=True)
+      await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trading is unavailable here."))
     else:
       try:
         await save_badge_selections(self.user_id, self.partner.id, c.tier,
           {side: [value for _, value in getattr(c, side)] for side in ("offer","request")},
           self.draft["id"] if self.draft else None)
       except TradeConflict as error:
-        await interaction.followup.send(embed=discord.Embed(title="Badge Trade", description=str(error)), ephemeral=True)
+        await send_badge_confirmation(interaction, "trading", discord.Embed(title="Badge Trade", description=str(error)))
       else:
         await self.cog.show_outgoing(interaction)
     await interaction.delete_original_response()

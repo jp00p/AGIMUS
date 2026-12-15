@@ -132,9 +132,23 @@ def label_for(value):
   return value.replace("_", " ").title()
 
 
-async def acknowledge_launch(interaction):
+async def lock_screen(interaction, view):
+  enabled = [item for item in view.walk_children() if hasattr(item, "disabled") and not item.disabled]
+  for item in enabled:
+    item.disabled = True
+  try:
+    await interaction.response.edit_message(view=view)
+  finally:
+    # Restore the local controls for a retry or the next render. Discord keeps the sent state.
+    for item in enabled:
+      item.disabled = False
+
+
+async def acknowledge_launch(interaction, source_view=None):
   if interaction.type == discord.InteractionType.application_command:
     await interaction.response.defer(ephemeral=True)
+  elif source_view is not None:
+    await lock_screen(interaction, source_view)
   else:
     await interaction.response.defer()
 
@@ -174,7 +188,7 @@ class PrivateControls:
       await interaction.response.send_message(embed=discord.Embed(description=message, color=discord.Color.red()), ephemeral=True)
 
   async def close(self, interaction):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     self.stop()
     await interaction.delete_original_response()
 
@@ -446,7 +460,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.busy = False
 
   async def finish_tag(self, interaction, *, name="", start="resume"):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     r = self.request
     tags = self.cog.bot.get_cog("BadgeTags")
     if r.action == "create":
@@ -467,7 +481,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
                   query="", page=0)
 
   async def finish_wish(self, interaction, *, setting=None):
-    await interaction.response.defer(ephemeral=True, invisible=False)
+    await lock_screen(interaction, self)
     r = self.request
     key = r.action[5:]
     ctx = await self.cog.bot.get_application_context(interaction)
@@ -478,6 +492,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
         channels = ", ".join(f"<#{cid}>" for name in settings.get("channels", []) if (cid := get_channel_id(name)))
         message = f"Open the Badge Hub in one of these channels: {channels}." if channels else "This wishlist action is unavailable here."
         await interaction.followup.send(embed=discord.Embed(description=message), ephemeral=True)
+        await interaction.edit_original_response(view=self)
         self.busy = False
         return
     args = (r.category, r.selection) if key.endswith("_set") else (r.badge,)
@@ -490,7 +505,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     self.stop()
 
   async def open_trade(self, interaction, *, action):
-    await self.cog.bot.get_cog("Trade").launch_from_hub(interaction, action)
+    await self.cog.bot.get_cog("Trade").launch_from_hub(interaction, action, self)
     self.stop()
 
   def render_ready(self, destination):
@@ -568,7 +583,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       self.busy = False
 
   async def go(self, interaction, *, request=None, query=None, page=None):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     r = self.request if request is None else request
     tiers = await unlocked_prestige_tiers(self.user_id)
     notice = ""
@@ -628,7 +643,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
       await self.open_section(interaction, section=r.section if r.action else "hub")
 
   async def launch(self, interaction, *, public):
-    await self.cog.run_report(interaction, self.request, public=public)
+    await self.cog.run_report(interaction, self.request, public=public, source_view=self)
     self.stop()
 
   async def on_timeout(self):
@@ -637,6 +652,41 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
         await self.private_message.delete()
       except discord.NotFound:
         pass
+
+
+class BadgeConfirmationView(PrivateControls, discord.ui.DesignerView):
+  def __init__(self, interaction, section, embed, *, file=None, prestige=None):
+    super().__init__(timeout=600)
+    self.user_id = interaction.user.id
+    self.section = section
+    self.prestige = prestige
+    self.busy = False
+    self.card = report_card(embed, [file.filename] if file else [])
+    self.card.add_row(button(f"Back to {SECTIONS[section]}", self.back, style=discord.ButtonStyle.primary),
+                      button("Close", self.close))
+    self.add_item(self.card)
+
+  async def back(self, interaction):
+    await interaction.client.get_cog("Badges").open_hub(interaction, self.prestige, section=self.section, source_view=self)
+    self.stop()
+
+  async def on_timeout(self):
+    if self.private_message and not self.busy:
+      self.card.remove_item(self.card.items[-1])
+      try:
+        await self.private_message.edit(view=discord.ui.DesignerView(self.card, store=False))
+      except discord.NotFound:
+        pass
+
+
+async def send_badge_confirmation(interaction, section, embed, *, file=None, prestige=None):
+  view = BadgeConfirmationView(interaction, section, embed, file=file, prestige=prestige)
+  files = [file] if file else []
+  if interaction.response.is_done():
+    view.private_message = await interaction.followup.send(view=view, files=files, ephemeral=True, wait=True)
+  else:
+    await interaction.response.send_message(view=view, files=files, ephemeral=True)
+    view.private_message = await interaction.original_response()
 
 
 class BadgeResultView(PrivateControls, discord.ui.DesignerView):
@@ -654,17 +704,13 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
 
   def rebuild(self):
     self.clear_items()
-    if not self.pages:
-      self.add_item(discord.ui.ActionRow(button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary)))
-      self.add_item(discord.ui.ActionRow(button("Close", self.close)))
-      return
     card = report_card(self.embed, [name for name, _ in self.current_batch()])
     if self.page_count > 1:
       card.add_row(button("Previous", partial(self.turn, offset=-1)), discord.ui.Button(label=f"{self.page+1}/{self.page_count}", disabled=True),
                    button("Next", partial(self.turn, offset=1)))
     label = f"Post to #{self.destination.name}"[:80] if self.destination else "Post to Channel"
     actions = [button(label, self.publish, disabled=self.destination is None)]
-    card.add_row(*actions, button("Open Badge Hub", self.home, style=discord.ButtonStyle.primary))
+    card.add_row(*actions, button(f"Back to {SECTIONS[self.request.section]}", self.home, style=discord.ButtonStyle.primary))
     card.add_disabled_help()
     card.add_row(button("Close", self.close))
     self.add_item(card)
@@ -680,19 +726,19 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
     return [discord.File(BytesIO(data), filename=name) for name, data in self.current_batch()]
 
   async def turn(self, interaction, *, offset):
-    await interaction.response.defer()
+    await lock_screen(interaction, self)
     self.page = (self.page + offset) % self.page_count
     self.rebuild()
     self.private_message = await interaction.edit_original_response(view=self, attachments=[], files=self.current_files())
     self.busy = False
 
   async def home(self, interaction):
-    await self.cog.open_hub(interaction, self.request.prestige)
+    await self.cog.open_hub(interaction, self.request.prestige, section=self.request.section, source_view=self)
     self.stop()
     self.pages = ()
 
   async def publish(self, interaction):
-    await self.cog.run_report(interaction, self.request, public=True, preview=(self.embed, self.pages))
+    await self.cog.run_report(interaction, self.request, public=True, preview=(self.embed, self.pages), source_view=self)
     self.stop()
     self.pages = ()
 
