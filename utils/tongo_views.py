@@ -4,12 +4,21 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from io import BytesIO
 
+from utils.component_layout import BadgeContainer
 import discord
 
 from utils.prestige import PRESTIGE_TIERS
 
 
 QUARK_THUMBNAIL = "https://i.imgur.com/GTN4gQG.jpg"
+ZEK_THUMBNAIL = "https://i.imgur.com/scVHPNm.png"
+ZEK_QUOTES = (
+  # Rules of Acquisition
+  "All you have to do is earn it.",
+  "Well, suit yourself. More for me.",
+  # The Nagus
+  "Never allow family to stand in the way of opportunity.",
+)
 QUARK_TABLE_QUOTES = (
   # Rules of Acquisition
   "The risk is to you, Lieutenant.",
@@ -20,6 +29,11 @@ QUARK_TABLE_QUOTES = (
   "You realise we're not playing for drinks.",
   "This is a high stakes game.",
 )
+
+TONGO_SPEAKERS = {
+  QUARK_THUMBNAIL: ("Quark", QUARK_TABLE_QUOTES),
+  ZEK_THUMBNAIL: ("Grand Nagus Zek", ZEK_QUOTES),
+}
 
 
 class PlayTongo(discord.ui.Button):
@@ -40,48 +54,41 @@ class TongoCard:
   icon: str = ""
   sections: list[tuple[str, str]] = field(default_factory=list)
 
-  quark_quote: str = ""
+  header_quote: str = ""
 
   def container(self):
-    container = discord.ui.Container(color=self.color)
-    divide_header = self.title and (
-      self.icon == QUARK_THUMBNAIL or self.title == "The Great Material Continuum"
-      or self.title.endswith(("'s Results:", " Did Not Receive Any Badges..."))
-    )
+    container = BadgeContainer(color=self.color)
     if self.title:
-      heading = f"## {self.title}"
+      heading = f"## {self.title.strip()}"
       if self.icon:
         header = [discord.ui.TextDisplay(heading)]
-        if self.icon == QUARK_THUMBNAIL:
-          if not self.quark_quote:
-            self.quark_quote = random.choice(QUARK_TABLE_QUOTES)
-          header.append(discord.ui.TextDisplay(f"> *“{self.quark_quote}”* - Quark"))
+        if self.icon in TONGO_SPEAKERS:
+          speaker, quotes = TONGO_SPEAKERS[self.icon]
+          if not self.header_quote:
+            self.header_quote = random.choice(quotes)
+          header.append(discord.ui.TextDisplay(f"> *“{self.header_quote}”* - {speaker}"))
         container.add_section(*header, accessory=discord.ui.Thumbnail(self.icon))
       else:
         container.add_text(heading)
-      if divide_header:
+      if self.description or self.sections or self.image or self.footer:
         container.add_separator()
     if self.description:
-      container.add_text(self.description)
+      container.add_text(self.description.strip())
     if self.sections:
-      if self.description or not divide_header:
+      if self.description:
         container.add_separator()
       blocks = []
       for name, value in self.sections:
         if blocks and name.endswith("The Great Material Continuum"):
-          container.add_text("\n\n".join(blocks))
+          container.add_text("\n".join(blocks))
           container.add_separator()
           blocks.clear()
-        section = f"### {name}\n{value}"
-        if blocks and name.startswith("Current Players ("):
-          blocks[-1] = blocks[-1].rstrip("\n") + "\n" + section
-        else:
-          blocks.append(section)
-      container.add_text("\n\n".join(blocks))
+        blocks.append(f"### {name.strip()}\n{value.strip()}".rstrip())
+      container.add_text("\n".join(blocks))
     if self.image:
       container.add_gallery(discord.MediaGalleryItem(url=self.image))
     if self.footer:
-      if self.footer.startswith(("Ferengi Rule of Acquisition", "Rule of Acquisition")):
+      if (self.description or self.sections or self.image) and self.footer.startswith(("Ferengi Rule of Acquisition", "Rule of Acquisition")):
         container.add_separator()
       container.add_text(f"-# {self.footer}")
     return container

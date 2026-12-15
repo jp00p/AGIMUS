@@ -1,5 +1,6 @@
 import asyncio
 
+from utils.component_layout import BadgeContainer
 import discord
 from discord.ext import commands
 
@@ -53,8 +54,7 @@ CATEGORY_TEXT = {
       "The XP System on the USS Hood awards users XP for participating in the server in various ways. "
       "Some of these include posting messages, reacting to messages, and receiving reactions to your own messages.\n\n"
       "Once you've received a set amount of XP, you will Level Up and receive a new Badge with a notification in "
-      "{badge_channel_mention}. You can start typing `/badges` to see the various badge-specific commands available "
-      "for taking a look at your collection.\n\n"
+      "{badge_channel_mention}. Open `/badges` to browse, tag, or trade your badges.\n\n"
       "If you do not wish to participate, you can configure that here. You can always re-enable if desired in the future."
     ),
     "footer": "Select your preference below."
@@ -387,7 +387,7 @@ class SettingsView(discord.ui.DesignerView):
 
     media_url = CATEGORY_MEDIA_URLS[self.category]
 
-    container = discord.ui.Container(color=discord.Color.red().value)
+    container = BadgeContainer(color=discord.Color.red().value)
     container.add_item(discord.ui.TextDisplay(f"# {title}\n{body}"))
 
     container.add_item(discord.ui.Separator())

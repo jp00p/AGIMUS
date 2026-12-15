@@ -1,10 +1,10 @@
 import discord
-from discord import option
-from discord.ext import commands, pages
+from discord.ext import commands
 
 from queries.badge_info import db_get_all_badge_info, db_get_badge_info_by_id
 from queries.badge_instances import db_get_user_badge_instances
 from queries.badge_tags import (
+  MAX_BADGE_TAGS,
   db_clear_last_carousel_badge_info,
   db_create_user_badge_info_tags_associations,
   db_create_user_badge_tag,
@@ -22,10 +22,10 @@ from queries.wishlists import (
   db_add_badge_info_id_to_wishlist,
   db_lock_badge_instances_by_badge_info_id,
 )
-from utils.check_channel_access import access_check
+from utils.badge_cards import report_card
+from utils.badge_hub_views import BadgeRequest, BadgeResultView
 from utils.image_utils import generate_badge_collection_images
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
-from utils.string_utils import strip_bullshit
+from utils.prestige import PRESTIGE_TIERS
 
 # -> cogs.badge_tags
 
@@ -35,33 +35,7 @@ from utils.string_utils import strip_bullshit
 # /    |    \  |  /|  | (  <_> )  \__(  <_> )  Y Y  \  |_> >  |_\  ___/|  | \  ___/
 # \____|__  /____/ |__|  \____/ \___  >____/|__|_|  /   __/|____/\___  >__|  \___  >
 #         \/                        \/            \/|__|             \/          \/
-async def user_badges_autocomplete(ctx:discord.AutocompleteContext):
-  user_badges = [b['badge_name'] for b in await db_get_user_badge_instances(ctx.interaction.user.id)]
-  if len(user_badges) == 0:
-    user_badges = ["You don't have any badges yet!"]
 
-  return [result for result in user_badges if strip_bullshit(ctx.value.lower()) in strip_bullshit(result.lower())]
-
-
-async def badges_autocomplete(ctx:discord.AutocompleteContext):
-  all_badges = await db_get_all_badge_info()
-
-  choices = [
-    discord.OptionChoice(
-      name=b['badge_name'],
-      value=str(b['id'])
-    )
-    for b in all_badges if strip_bullshit(ctx.value.lower()) in strip_bullshit(b['badge_name'].lower())
-  ]
-  return choices
-
-async def tags_autocomplete(ctx:discord.AutocompleteContext):
-  user_tags = [t['tag_name'] for t in await db_get_user_badge_tags(ctx.interaction.user.id)]
-  user_tags.sort()
-  if len(user_tags) == 0:
-    user_tags = ["You don't have any tags yet!"]
-
-  return [t for t in user_tags if strip_bullshit(ctx.value.lower()) in strip_bullshit(t.lower())]
 
 # __________             .___           ___________                    _________
 # \______   \_____     __| _/ ____   ___\__    ___/____     ____  _____\_   ___ \  ____   ____
@@ -72,29 +46,23 @@ async def tags_autocomplete(ctx:discord.AutocompleteContext):
 class BadgeTags(commands.Cog):
   def __init__(self, bot):
     self.bot = bot
-    self.max_tags = 25 # We can only have 25 items in a Discord select component
+    self.max_tags = MAX_BADGE_TAGS # We can only have 25 items in a Discord select component
 
-  tags_group = discord.SlashCommandGroup("badge_tags", "Badge Tags Commands!")
 
-  @tags_group.command(
-    name="create",
-    description="Create a new badge tag. (NOTE: You can have a max of 25 tags)"
-  )
-  @option(
-    'tag',
-    str,
-    description="Name of the tag to create",
-    required=True,
-    min_length=1,
-    max_length=47
-  )
-  async def create(self, ctx:discord.ApplicationContext, tag:str):
-    await ctx.defer(ephemeral=True)
-    user_discord_id = ctx.author.id
+  async def tag_receipt(self, interaction, embed, *, editing=False):
+    controls = BadgeResultView(self.bot.get_cog("Badges"), interaction.user.id, BadgeRequest(section="tagging"))
+    if editing:
+      controls.private_message = await interaction.edit_original_response(embed=embed, view=controls)
+    else:
+      controls.private_message = await interaction.followup.send(embed=embed, view=controls, ephemeral=True, wait=True)
+
+
+  async def create_tag(self, interaction, tag):
+    user_discord_id = interaction.user.id
 
     tag = tag.strip()
     if len(tag) == 0:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="You Must Enter A Tag!",
           description=f"Tag name cannot be empty!",
@@ -104,63 +72,47 @@ class BadgeTags(commands.Cog):
       )
       return
 
-    current_user_tags = await db_get_user_badge_tags(user_discord_id)
-    current_user_tag_names = [t['tag_name'] for t in current_user_tags]
-
-    if tag in current_user_tag_names:
-      await ctx.followup.send(
+    result = await db_create_user_badge_tag(user_discord_id, tag)
+    if result == "exists":
+      await interaction.followup.send(
         embed=discord.Embed(
           title="This Tag Already Exists",
-          description=f"You've already created **{tag}**!" + "\n\n" + "You can associate your badges with this tag via `/badge_tags tag`!",
+          description=f"You've already created **{tag}**!" + "\n\n" + "You can associate your badges with this tag via `Tagging` → `Tag a Badge`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    if len(current_user_tags) >= self.max_tags:
-      await ctx.followup.send(
+    if result == "full":
+      await interaction.followup.send(
         embed=discord.Embed(
           title="Maximum Tags Allowed Reached",
-          description=f"You've reached the maximum number of tags allowed ({self.max_tags})!" + "\n\n" + "You can remove a tag if desired via `/badge_tags delete`!",
+          description=f"You've reached the maximum number of tags allowed ({self.max_tags})!" + "\n\n" + "You can remove a tag if desired via `Tagging` → `Delete Tag`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    # If checks pass, go ahead and create the new tag for the user
-    await db_create_user_badge_tag(user_discord_id, tag)
-    await ctx.followup.send(
+    await self.tag_receipt(interaction,
       embed=discord.Embed(
         title="Tag Created Successfully!",
-        description=f"You've created a new tag: **{tag}**!" + "\n\n" f"You can tag your badges with this tag now via `/badge_tags tag`",
+        description=f"You've created a new tag: **{tag}**!" + "\n\n" f"You can tag your badges with this tag now via `Tagging` → `Tag a Badge`",
         color=discord.Color.green()
-      ),
-      ephemeral=True
+      )
     )
     return
 
-  @tags_group.command(
-    name="delete",
-    description="Delete an existing badge tag"
-  )
-  @option(
-    'tag',
-    str,
-    description="Name of the tag to delete",
-    required=True,
-    autocomplete=tags_autocomplete
-  )
-  async def delete(self, ctx:discord.ApplicationContext, tag:str):
-    await ctx.defer(ephemeral=True)
 
-    user_discord_id = ctx.author.id
+  async def delete_tag(self, interaction, tag):
+
+    user_discord_id = interaction.user.id
 
     # Checks
     tag = tag.strip()
     if len(tag) == 0:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="You Must Enter A Tag!",
           description=f"Tag name cannot be empty!",
@@ -171,72 +123,47 @@ class BadgeTags(commands.Cog):
       return
 
     if tag == "You don't have any tags yet!":
-      await ctx.respond(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Tags Present",
-          description="You'll need to set up some tags first via `/badge_tags create`!",
+          description="You'll need to set up some tags first via `Tagging` → `Create Tag`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    current_user_tags = await db_get_user_badge_tags(user_discord_id)
-    current_user_tag_names = [t['tag_name'] for t in current_user_tags]
-
-    if tag not in current_user_tag_names:
-      await ctx.followup.send(
+    if not await db_delete_user_badge_tag(user_discord_id, tag):
+      await interaction.followup.send(
         embed=discord.Embed(
           title="This Tag Does Not Exist",
-          description=f"**{tag}** is not a tag you have created!" + "\n\n" + "You can create a new tag via `/badge_tags create`!",
+          description=f"**{tag}** is not a tag you have created!" + "\n\n" + "You can create a new tag via `Tagging` → `Create Tag`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    # If checks pass, go ahead and delete the tag for the user
-    await db_delete_user_badge_tag(user_discord_id, tag)
-    await ctx.followup.send(
+    await self.tag_receipt(interaction,
       embed=discord.Embed(
         title="Tag Deleted Successfully!",
         description=f"You've deleted the tag: **{tag}**!" + "\n\n" + f"Note that any badges that were previously tagged **{tag}** have been untagged as well.",
         color=discord.Color.green()
-      ),
-      ephemeral=True
+      )
     )
     return
 
 
-  @tags_group.command(
-    name="rename",
-    description="Rename an existing badge tag"
-  )
-  @option(
-    'tag',
-    str,
-    description="Name of the tag to rename",
-    required=True,
-    autocomplete=tags_autocomplete
-  )
-  @option(
-    'new_name',
-    str,
-    description="New name for the tag",
-    required=True,
-    min_length=1,
-    max_length=47
-  )
-  async def rename(self, ctx:discord.ApplicationContext, tag:str, new_name:str):
-    await ctx.defer(ephemeral=True)
 
-    user_discord_id = ctx.author.id
+  async def rename_tag(self, interaction, tag, new_name):
+
+    user_discord_id = interaction.user.id
 
     # Checks
     tag = tag.strip()
     new_name = new_name.strip()
     if len(tag) == 0 or len(new_name) == 0:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="You Must Enter A Tag!",
           description=f"Tag name cannot be empty!",
@@ -247,7 +174,7 @@ class BadgeTags(commands.Cog):
       return
 
     if len(new_name) > 47:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="Tag Is Too Long!",
           description=f"Tag name cannot exceed 47 characters!",
@@ -258,32 +185,30 @@ class BadgeTags(commands.Cog):
       return
 
     if tag == "You don't have any tags yet!":
-      await ctx.respond(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Tags Present",
-          description="You'll need to set up some tags first via `/badge_tags create`!",
+          description="You'll need to set up some tags first via `Tagging` → `Create Tag`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    current_user_tags = await db_get_user_badge_tags(user_discord_id)
-    current_user_tag_names = [t['tag_name'] for t in current_user_tags]
-
-    if tag not in current_user_tag_names:
-      await ctx.followup.send(
+    result = await db_rename_user_badge_tag(user_discord_id, tag, new_name)
+    if result == "missing":
+      await interaction.followup.send(
         embed=discord.Embed(
           title="This Tag Does Not Exist",
-          description=f"**{tag}** is not a tag you have created!" + "\n\n" + "You can create a new tag via `/badge_tags create`!",
+          description=f"**{tag}** is not a tag you have created!" + "\n\n" + "You can create a new tag via `Tagging` → `Create Tag`!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    if new_name in current_user_tag_names:
-      await ctx.followup.send(
+    if result == "exists":
+      await interaction.followup.send(
         embed=discord.Embed(
           title="This Tag Name Already Exists",
           description=f"You already have a tag named **{new_name}**!",
@@ -293,43 +218,23 @@ class BadgeTags(commands.Cog):
       )
       return
 
-    # If checks pass, go ahead and rename the tag for the user
-    await db_rename_user_badge_tag(user_discord_id, tag, new_name)
-    await ctx.followup.send(
+    await self.tag_receipt(interaction,
       embed=discord.Embed(
         title="Tag Renamed Successfully!",
-        description=f"You've successfully the tag **{tag}** as **{new_name}**!",
+        description=f"You've renamed the tag **{tag}** as **{new_name}**!",
         color=discord.Color.green()
-      ),
-      ephemeral=True
+      )
     )
     return
 
 
-  @tags_group.command(
-    name="tag",
-    description="Tag a Badge!"
-  )
-  @option(
-    'badge',
-    str,
-    description="Name of the Badge to tag",
-    required=True,
-    autocomplete=badges_autocomplete
-  )
-  @option(
-    'auto_lock',
-    bool,
-    description="Also lock this badge across tiers?",
-    required=True
-  )
-  async def tag(self, ctx: discord.ApplicationContext, badge: str, auto_lock: bool):
-    await ctx.defer(ephemeral=True)
-    user_discord_id = ctx.author.id
+
+  async def tag_badge(self, interaction, badge, auto_lock, tier=None):
+    user_discord_id = interaction.user.id
 
     badge_info = await db_get_badge_info_by_id(badge)
     if not badge_info:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="Badge Not Found",
           description="That Badge does not exist!",
@@ -341,10 +246,10 @@ class BadgeTags(commands.Cog):
 
     user_tags = await db_get_user_badge_tags(user_discord_id)
     if not user_tags:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Tags Yet",
-          description="You haven't created any tags yet! Use `/badge_tags create` first.",
+          description="You haven't created any tags yet! Use `Tagging` → `Create Tag` first.",
           color=discord.Color.red()
         ),
         ephemeral=True
@@ -362,6 +267,8 @@ class BadgeTags(commands.Cog):
         default=t['id'] in associated_tag_ids
       ) for t in user_tags
     ]
+
+    send_receipt = self.tag_receipt
 
     class TagSelector(discord.ui.Select):
       def __init__(self):
@@ -382,8 +289,8 @@ class BadgeTags(commands.Cog):
         if selected_tag_ids:
           await db_create_user_badge_info_tags_associations(user_discord_id, badge_info['id'], selected_tag_ids)
           if auto_lock:
-            await db_lock_badge_instances_by_badge_info_id(ctx.author.id, badge_info['id'])
-            await db_add_badge_info_id_to_wishlist(ctx.author.id, badge_info['id'])
+            await db_lock_badge_instances_by_badge_info_id(user_discord_id, badge_info['id'])
+            await db_add_badge_info_id_to_wishlist(user_discord_id, badge_info['id'])
 
         final_tags = await db_get_associated_user_badge_tags_by_info_id(user_discord_id, badge_info['id'])
         tag_names = [t['tag_name'] for t in final_tags]
@@ -418,24 +325,16 @@ class BadgeTags(commands.Cog):
             inline=False
           )
 
-        await interaction.edit_original_response(
-          embed=tag_updated_embed,
-          view=None
-        )
-
-    class TagView(discord.ui.View):
-      def __init__(self):
-        super().__init__()
-        self.add_item(TagSelector())
+        self.view.stop()
+        tag_updated_embed.set_image(url=None)
+        await send_receipt(interaction, tag_updated_embed)
+        await interaction.delete_original_response()
 
     embed = discord.Embed(
       title=badge_info['badge_name'],
       description="Select the tags you want to associate with this Badge",
       color=discord.Color.blurple()
     )
-    badge_file = discord.File(f"./images/badges/{badge_info['badge_filename']}", filename=badge_info['badge_filename'])
-    embed.set_image(url=f"attachment://{badge_info['badge_filename']}")
-
     instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
     owned_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == badge_info['id'] and i['active']}
     locked_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == badge_info['id'] and i['active'] and i['locked']}
@@ -454,180 +353,47 @@ class BadgeTags(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=badge_file, view=TagView(), ephemeral=True)
+    badge_file = await self.bot.get_cog("Badges").preview_art(user_discord_id, badge_info, tier if tier is not None and tier <= current_max_tier else current_max_tier)
+    card = report_card(embed, [badge_file.filename])
+    card.add_row(TagSelector())
+    await interaction.followup.send(file=badge_file, view=discord.ui.DesignerView(card), ephemeral=True)
 
 
-  @tags_group.command(
-    name="collection",
-    description="Display a collection of tagged badges"
-  )
-  @option(
-    'public',
-    str,
-    description="Show to public?",
-    required=True,
-    choices=[
-      discord.OptionChoice(
-        name="No",
-        value="no"
-      ),
-      discord.OptionChoice(
-        name="Yes",
-        value="yes"
-      )
-    ]
-  )
-  @option(
-    'tag',
-    str,
-    description="Name of the tag",
-    required=True,
-    autocomplete=tags_autocomplete
-  )
-  @option(
-    'prestige',
-    str,
-    description="Which Prestige Tier to display?",
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @commands.check(access_check)
-  async def collection(self, ctx:discord.ApplicationContext, public:str, tag:str, prestige:str):
-    public = (public == "yes")
-    await ctx.defer(ephemeral=not public)
 
-    user_discord_id = ctx.author.id
-
-    if not await is_prestige_valid(ctx, prestige):
-      return
-    prestige = int(prestige)
-
-    current_user_tags = await db_get_user_badge_tags(user_discord_id)
-    current_user_tag_names = [t['tag_name'] for t in current_user_tags]
-
-    # Checks
-    if tag == "You don't have any tags yet!":
-      await ctx.respond(
-        embed=discord.Embed(
-          title="No Tags Present",
-          description="You'll need to set up some tags first via `/badge_tags create`!",
-          color=discord.Color.red()
-        ),
-        ephemeral=True
-      )
-      return
-
-    if tag not in current_user_tag_names:
-      await ctx.respond(
-        embed=discord.Embed(
-          title="This Tag Does Not Exist",
-          description=f"**{tag}** is not a tag you have created!" + "\n\n" + "You can create a new tag via `/badge_tags create`!",
-          color=discord.Color.red()
-        ),
-        ephemeral=True
-      )
-      return
-
-    tagged_instances = await db_get_user_tagged_badge_instances_by_prestige(user_discord_id, tag, prestige)
-    if not tagged_instances:
-      await ctx.respond(
-        embed=discord.Embed(
-          title="No Tagged Badges Found",
-          description=f"No {PRESTIGE_TIERS[prestige]} Badges tagged with `{tag}` found!\n\nYou may not have collected any at this Tier yet?",
-          color=discord.Color.red()
-        ),
-        ephemeral=True
-      )
-      return
-
-    # Set up text values for paginated images
-    tagged_badges_cnt = len(tagged_instances)
-    collection_label = f"Tagged - {tag}"
-
-    badge_images = await generate_badge_collection_images(ctx.author, prestige, tagged_instances, 'collection', collection_label)
-
-    embed = discord.Embed(
-      title=f"Tagged {PRESTIGE_TIERS[prestige]} Badges",
-      description=f'{ctx.author.mention} has tagged {tagged_badges_cnt} **{tag}** badges!',
-      color=discord.Color.blurple()
-    )
-
-    # If we're doing a public display, use the images directly
-    # Otherwise private displays can use the paginator
-    if not public:
-      buttons = [
-        pages.PaginatorButton("prev", label="   ⬅   ", style=discord.ButtonStyle.primary, disabled=bool(tagged_badges_cnt <= 30), row=1),
-        pages.PaginatorButton(
-          "page_indicator", style=discord.ButtonStyle.gray, disabled=True, row=1
-        ),
-        pages.PaginatorButton("next", label="   ➡   ", style=discord.ButtonStyle.primary, disabled=bool(tagged_badges_cnt <= 30), row=1),
-      ]
-
-      pages_list = [
-        pages.Page(files=[image], embeds=[embed])
-        for image in badge_images
-      ]
-      paginator = pages.Paginator(
-          pages=pages_list,
-          show_disabled=True,
-          show_indicator=True,
-          use_default_buttons=False,
-          custom_buttons=buttons,
-          loop_pages=True
-      )
-      await paginator.respond(ctx.interaction, ephemeral=True)
-    else:
-      # We can only attach up to 10 files per message, so if it's public send them in chunks
-      file_chunks = [badge_images[i:i + 10] for i in range(0, len(badge_images), 10)]
-      for chunk_index, chunk in enumerate(file_chunks):
-        # Only post the embed on the last chunk
-        if chunk_index + 1 == len(file_chunks):
-          await ctx.followup.send(embed=embed, files=chunk, ephemeral=False)
-        else:
-          await ctx.followup.send(files=chunk, ephemeral=False)
+  async def tagged_report(self, user, request, progress):
+    tag, prestige = request.selection, request.prestige
+    tags = await db_get_user_badge_tags(user.id)
+    if tag not in {row["tag_name"] for row in tags}:
+      return discord.Embed(title="Tag Not Found", description="Choose one of your existing tags.", color=discord.Color.orange()), []
+    instances = await db_get_user_tagged_badge_instances_by_prestige(user.id, tag, prestige)
+    if not instances:
+      return discord.Embed(title="No Tagged Badges Found",
+        description=f"You have no **{tag}** badges at {PRESTIGE_TIERS[prestige]} prestige.", color=discord.Color.orange()), []
+    # Use the same collection artwork as the badge reports.
+    images = await generate_badge_collection_images(user, prestige, instances, "collection", f"Tagged - {tag}", discord_message=progress)
+    return discord.Embed(title=f"Tagged {PRESTIGE_TIERS[prestige]} Badges",
+      description=f"{user.mention} has tagged {len(instances)} **{tag}** badges!", color=discord.Color.blurple()), images
 
 
-  @tags_group.command(
-    name="carousel",
-    description="Cycle through all Badges to apply your tags"
-  )
-  @option(
-    'start',
-    str,
-    description="Start from beginning or resume where you left off?",
-    required=True,
-    choices=[
-      discord.OptionChoice(name="Resume", value="resume"),
-      discord.OptionChoice(name="Beginning", value="beginning")
-    ]
-  )
-  @option(
-    'auto_lock',
-    str,
-    description="Automatically lock and wishlist tagged badges?",
-    required=True
-  )
-  async def carousel(self, ctx: discord.ApplicationContext, start: str, auto_lock: bool):
-    await ctx.defer(ephemeral=True)
-    user_discord_id = ctx.author.id
+  async def open_carousel(self, interaction, start, auto_lock, *, badge_id=None):
+    user_discord_id = interaction.user.id
 
     user_tags = await db_get_user_badge_tags(user_discord_id)
     if not user_tags:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Tags Present",
-          description="You haven't set up any tags yet!\n\nUse `/badge_tags create` to add some first!",
+          description="You haven't set up any tags yet!\n\nUse `Tagging` → `Create Tag` to add some first!",
           color=discord.Color.red()
         ),
         ephemeral=True
       )
       return
 
-    all_badge_info = await db_get_all_badge_info()
-    all_badge_info.sort(key=lambda b: b['badge_filename'].lower())
+    all_badge_info = sorted(await db_get_all_badge_info(), key=lambda b: b['badge_filename'].lower())
 
     if not all_badge_info:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Badges Available",
           description="There are no Badges available to tag.",
@@ -638,26 +404,16 @@ class BadgeTags(commands.Cog):
       return
 
     resume_info = await db_get_last_carousel_badge_info(user_discord_id) if start == "resume" else None
-    if start == "resume" and not resume_info:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="No Resume Available",
-          description="You selected 'Resume' but you hadn't previously begun cycling. Starting from the beginning.",
-          color=discord.Color.orange()
-        ),
-        ephemeral=True
-      )
-      return
-
     if start == "beginning":
       await db_clear_last_carousel_badge_info(user_discord_id)
-      selected = all_badge_info[0]
-    else:
-      selected = resume_info
+    selected = next((b for b in all_badge_info if b["id"] == badge_id), resume_info or all_badge_info[0])
 
     await db_upsert_last_carousel_badge_info(user_discord_id, selected['id'])
 
     # Set up View Classes
+    send_receipt = self.tag_receipt
+    preview = self.bot.get_cog("Badges").preview_art
+
     class CarouselSelector(discord.ui.Select):
       def __init__(self, tags, selected_ids):
         options = [
@@ -680,14 +436,13 @@ class BadgeTags(commands.Cog):
 
     class CarouselButton(discord.ui.Button):
       def __init__(self, user_discord_id, current_info, info_list, auto_lock):
-        self.user_discord_id = user_discord_id
+        self.user_discord_id = interaction.user.id
         self.current_info = current_info
         self.info_list = info_list
         self.auto_lock = auto_lock
         super().__init__(
           label="Tag Badge / Move On",
-          style=discord.ButtonStyle.primary,
-          row=2
+          style=discord.ButtonStyle.primary
         )
 
       async def callback(self, interaction: discord.Interaction):
@@ -712,9 +467,9 @@ class BadgeTags(commands.Cog):
           description = f"**{self.current_info['badge_name']}** is now tagged with:\n- " + "\n- ".join(
             sorted(tag_names, key=str.lower)
           )
-          if auto_lock:
-            await db_lock_badge_instances_by_badge_info_id(ctx.author.id, self.current_info['id'])
-            await db_add_badge_info_id_to_wishlist(ctx.author.id, self.current_info['id'])
+          if self.view.auto_lock:
+            await db_lock_badge_instances_by_badge_info_id(user_discord_id, self.current_info['id'])
+            await db_add_badge_info_id_to_wishlist(user_discord_id, self.current_info['id'])
         else:
           description = f"**{self.current_info['badge_name']}** has no tags associated!"
 
@@ -723,18 +478,12 @@ class BadgeTags(commands.Cog):
           description=description,
           color=discord.Color.green()
         )
-        summary_embed.set_image(url=f"attachment://{self.current_info['badge_filename']}")
-        badge_file = discord.File(
-          fp=f"./images/badges/{self.current_info['badge_filename']}",
-          filename=self.current_info['badge_filename']
-        )
-
         instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
         owned_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == self.current_info['id'] and i['active']}
         locked_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == self.current_info['id'] and i['active'] and i['locked']}
 
         echelon_progress = await db_get_echelon_progress(user_discord_id)
-        current_max_tier = echelon_progress['current_prestige_tier']
+        current_max_tier = echelon_progress['current_prestige_tier'] if echelon_progress else 0
         for tier in range(current_max_tier + 1):
           if tier in owned_tiers:
             symbol = "🔒" if tier in locked_tiers else "🔓"
@@ -753,6 +502,8 @@ class BadgeTags(commands.Cog):
         except discord.NotFound:
           pass
 
+        badge_file = await preview(user_discord_id, self.current_info, current_max_tier)
+        summary_embed.set_image(url=f"attachment://{badge_file.filename}")
         await interaction.followup.send(
           embed=summary_embed,
           file=badge_file,
@@ -765,13 +516,12 @@ class BadgeTags(commands.Cog):
           None
         )
         if current_index is None or current_index + 1 >= len(self.info_list):
-          await interaction.followup.send(
+          await send_receipt(interaction,
             embed=discord.Embed(
               title="You're done!",
               description="You've completed tagging every frikkin Badge in the system! Nice.",
               color=discord.Color.blurple()
-            ),
-            ephemeral=True
+            )
           )
           await db_clear_last_carousel_badge_info(self.user_discord_id)
           return
@@ -791,24 +541,18 @@ class BadgeTags(commands.Cog):
           user_tags,
           self.info_list,
           tag_data,
-          self.auto_lock
+          self.view.auto_lock
         )
 
         next_embed = discord.Embed(
           title=next_info['badge_name'],
           color=discord.Color.dark_purple()
         )
-        next_embed.set_image(url=f"attachment://{next_info['badge_filename']}")
-        next_badge_file = discord.File(
-          fp=f"./images/badges/{next_info['badge_filename']}",
-          filename=next_info['badge_filename']
-        )
-
         instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
         owned_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == next_info['id'] and i['active']}
         locked_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == next_info['id'] and i['active'] and i['locked']}
         echelon_progress = await db_get_echelon_progress(user_discord_id)
-        current_max_tier = echelon_progress['current_prestige_tier']
+        current_max_tier = echelon_progress['current_prestige_tier'] if echelon_progress else 0
         for tier in range(current_max_tier + 1):
           if tier in owned_tiers:
             symbol = "🔒" if tier in locked_tiers else "🔓"
@@ -822,20 +566,62 @@ class BadgeTags(commands.Cog):
             inline=False
           )
 
+        next_badge_file = await preview(user_discord_id, next_info, current_max_tier)
+        new_view.build(next_embed, next_badge_file)
         await interaction.followup.send(
-          embed=next_embed,
           file=next_badge_file,
           view=new_view,
           ephemeral=True
         )
 
-    class CarouselView(discord.ui.View):
+    cog = self
+
+    class CarouselView(discord.ui.DesignerView):
       def __init__(self, user_discord_id, badge_info, user_tags, all_badge_info, tag_data, auto_lock):
         super().__init__(timeout=180)
         self.tag_ids = [t['id'] for t in tag_data]
         self.auto_lock = auto_lock
-        self.add_item(CarouselSelector(user_tags, self.tag_ids))
-        self.add_item(CarouselButton(user_discord_id, badge_info, all_badge_info, auto_lock))
+        self.selector = CarouselSelector(user_tags, self.tag_ids)
+        self.index = next(i for i, row in enumerate(all_badge_info) if row["id"] == badge_info["id"])
+        self.catalog = all_badge_info
+        self.apply_button = CarouselButton(user_discord_id, badge_info, all_badge_info, auto_lock)
+
+      def build(self, embed, art):
+        card = report_card(embed, [art.filename])
+        card.add_row(self.selector)
+        toggle = discord.ui.Button(label=f"Auto-Lock: {'On' if self.auto_lock else 'Off'}")
+        async def change_lock(interaction):
+          self.auto_lock = not self.auto_lock
+          toggle.label = f"Auto-Lock: {'On' if self.auto_lock else 'Off'}"
+          await interaction.response.edit_message(view=self)
+        toggle.callback = change_lock
+        card.add_row(toggle, self.apply_button)
+        for label, offset in (("Previous", -1), ("Next", 1)):
+          target = self.index + offset
+          control = discord.ui.Button(label=label, disabled=not 0 <= target < len(self.catalog))
+          async def move(ix, target=target):
+            await ix.response.defer()
+            await cog.open_carousel(ix, "browse", self.auto_lock, badge_id=self.catalog[target]["id"])
+            await ix.delete_original_response()
+            self.stop()
+          control.callback = move
+          if offset == -1:
+            previous = control
+          else:
+            card.add_row(previous, control)
+        close = discord.ui.Button(label="Close")
+        back = discord.ui.Button(label="⬅️ Back")
+        async def exit_card(ix):
+          await ix.response.defer()
+          await ix.delete_original_response()
+          self.stop()
+        async def return_to_tags(ix):
+          await cog.bot.get_cog("Badges").open_hub(ix, section="tagging")
+          self.stop()
+        close.callback = exit_card
+        back.callback = return_to_tags
+        card.add_row(close, back)
+        self.add_item(card)
 
     # Actually use the View above
     tag_data = await db_get_associated_user_badge_tags_by_info_id(user_discord_id, selected['id'])
@@ -845,15 +631,12 @@ class BadgeTags(commands.Cog):
       description="Tag this Badge below.",
       color=discord.Color.blurple()
     )
-    badge_file = discord.File(fp=f"./images/badges/{selected['badge_filename']}", filename=selected['badge_filename'])
-    embed.set_image(url=f"attachment://{selected['badge_filename']}")
-
     instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
     owned_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == selected['id'] and i['active']}
     locked_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == selected['id'] and i['active'] and i['locked']}
 
     echelon_progress = await db_get_echelon_progress(user_discord_id)
-    current_max_tier = echelon_progress['current_prestige_tier']
+    current_max_tier = echelon_progress['current_prestige_tier'] if echelon_progress else 0
     for tier in range(current_max_tier + 1):
       if tier in owned_tiers:
         symbol = "🔒" if tier in locked_tiers else "🔓"
@@ -867,4 +650,6 @@ class BadgeTags(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=badge_file, view=view, ephemeral=True)
+    badge_file = await preview(user_discord_id, selected, current_max_tier)
+    view.build(embed, badge_file)
+    await interaction.followup.send(file=badge_file, view=view, ephemeral=True)

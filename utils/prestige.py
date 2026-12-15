@@ -87,18 +87,15 @@ PRESTIGE_THEMES = {
 # /    |    \  |  /|  | (  <_> )  \__(  <_> )  Y Y  \  |_> >  |_\  ___/|  | \  ___/
 # \____|__  /____/ |__|  \____/ \___  >____/|__|_|  /   __/|____/\___  >__|  \___  >
 #         \/                        \/            \/|__|             \/          \/
+async def unlocked_prestige_tiers(user_id: int) -> tuple[int, ...]:
+  progress = await db_get_echelon_progress(user_id)
+  current = progress["current_prestige_tier"] if progress else 0
+  return tuple(tier for tier in PRESTIGE_TIERS if tier <= max(0, current))
+
+
 async def autocomplete_prestige_tiers(ctx: discord.AutocompleteContext):
-  user_id = ctx.interaction.user.id
-  echelon_progress = await db_get_echelon_progress(user_id)
-  current_prestige = echelon_progress['current_prestige_tier'] if echelon_progress else 0
-
-  # Show all tiers from Standard up through the user's unlocked level
-  options = [
-    discord.OptionChoice(name=PRESTIGE_TIERS[i], value=str(i))
-    for i in range(current_prestige + 1)
-  ]
-
-  return options
+  tiers = await unlocked_prestige_tiers(ctx.interaction.user.id)
+  return [discord.OptionChoice(name=PRESTIGE_TIERS[tier], value=str(tier)) for tier in tiers]
 
 
 # ____   ____      .__  .__    .___       __  .__
@@ -143,10 +140,7 @@ async def is_prestige_valid(ctx: discord.ApplicationContext, prestige: str) -> b
     )
     return False
 
-  echelon_progress = await db_get_echelon_progress(ctx.author.id)
-  user_prestige = echelon_progress['current_prestige_tier'] if echelon_progress else 0
-
-  if parsed > user_prestige:
+  if parsed not in await unlocked_prestige_tiers(ctx.author.id):
     await ctx.respond(
       embed=discord.Embed(
         title="Nope",

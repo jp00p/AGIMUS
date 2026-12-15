@@ -86,7 +86,7 @@ def hoodiversary_task(bot: discord.Bot):
         embed.description += description
 
       # Only the last embed gets a footer
-      embed.set_footer(text="If not already present, you've also been awarded a Captain Picard Day badge (at all Prestige Tiers you have currently unlocked)!\nUse '/badges showcase' to check it out!")
+      embed.set_footer(text="If not already present, you've also been awarded a Captain Picard Day badge (at all Prestige Tiers you have currently unlocked)!\nOpen Collection in /badges to check it out!")
       
       for channel in channel_list:
         await channel.send(embed=embed)

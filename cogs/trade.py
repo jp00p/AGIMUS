@@ -5,16 +5,13 @@ import random
 import traceback
 from pathlib import Path
 
+from utils.component_layout import BadgeContainer
 import discord
-from discord import option
 from discord.ext import commands
 
 from common.db import get_user
 from common.logs import logger
-from queries.badge_info import db_get_max_badge_count
 from queries.badge_instances import (
-  db_get_badge_instance_by_id,
-  db_get_badge_instances_count_for_user,
   db_get_user_badge_instances,
 )
 from queries.crystal_instances import db_get_attuned_crystals
@@ -23,8 +20,6 @@ from queries.trade_transactions import TradeConflict, trade_transaction
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE, MAX_INCOMING_BADGE_TRADES
 from queries.trade import (
   db_activate_trade,
-  db_add_offered_instance,
-  db_add_requested_instance,
   db_cancel_trade,
   db_complete_trade,
   db_decline_trade,
@@ -34,21 +29,20 @@ from queries.trade import (
   db_get_related_badge_instance_trades,
   db_get_trade_offered_badge_instances,
   db_get_trade_requested_badge_instances,
-  db_initiate_trade,
   db_perform_badge_transfer,
 )
-from queries.wishlists import db_get_wishlist_matches
 from utils.badge_trades import get_offered_and_requested_badge_names
-from utils.check_channel_access import access_check
+from utils.badge_hub_trade import TradeChannelView, TradeDraftView
+from utils.badge_hub_views import BadgeRequest, BadgeResultView, destination_for, fresh_private_message, trading_here
 from utils.image_utils import generate_badge_preview
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
+from utils.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
 
 
 # cogs.trade
 
 with open("./data/rules_of_acquisition.txt", "r") as f:
-  rules_of_acquisition = f.read().split("\n")
+  rules_of_acquisition = [line.strip() for line in f if line.strip()]
 
 
 def _trade_color_ok() -> discord.Color:
@@ -131,200 +125,6 @@ async def trade_has_attuned_crystals(active_trade: dict) -> bool:
       return True
 
   return False
-
-
-async def autocomplete_use_matches(ctx: discord.AutocompleteContext):
-  """
-  Autocomplete for the 'use_matches' option.
-
-  - If a valid wishlist match with addable badges exists for the selected partner at the chosen prestige:
-    return Yes/No
-  - If partner is selected but prestige is not:
-    return [ Select Prestige First ]
-  - Otherwise:
-    return N/A (treated as no-op / standard badge lists)
-
-  Works for both /trade start (uses requestee + prestige) and /trade propose (uses active trade).
-  """
-  requestor_id = ctx.interaction.user.id
-
-  partner_id = None
-  prestige_level = None
-
-  if "requestee" in ctx.options:
-    partner = ctx.options.get("requestee")
-    try:
-      partner_id = int(getattr(partner, "id", partner))
-    except Exception:
-      partner_id = None
-
-  if "prestige" in ctx.options:
-    try:
-      prestige_level = int(ctx.options.get("prestige"))
-    except Exception:
-      prestige_level = None
-
-  if partner_id is None or prestige_level is None:
-    active_trade = await db_get_active_requestor_trade(requestor_id)
-    if active_trade:
-      partner_id = partner_id or int(active_trade.get("requestee_id"))
-      try:
-        prestige_level = prestige_level if prestige_level is not None else int(active_trade.get("prestige_level"))
-      except Exception:
-        prestige_level = None
-
-  if partner_id is not None and prestige_level is None:
-    return [discord.OptionChoice(name="[ Select Prestige First ]", value="na")]
-
-  if partner_id is None or prestige_level is None:
-    return [discord.OptionChoice(name="N/A", value="na")]
-
-  matches = await db_get_wishlist_matches(str(requestor_id), int(prestige_level))
-  match_row = next((m for m in matches if str(m.get("match_discord_id")) == str(partner_id)), None)
-  if not match_row:
-    return [discord.OptionChoice(name="N/A", value="na")]
-
-  try:
-    you_want = set(json.loads(match_row.get("badge_ids_you_want_that_they_have") or "[]"))
-    they_want = set(json.loads(match_row.get("badge_ids_they_want_that_you_have") or "[]"))
-  except Exception:
-    you_want, they_want = set(), set()
-
-  if you_want or they_want:
-    return [
-      discord.OptionChoice(name="Yes", value="yes"),
-      discord.OptionChoice(name="No", value="no"),
-    ]
-
-  return [discord.OptionChoice(name="N/A", value="na")]
-
-
-async def autocomplete_offering_badges(ctx: discord.AutocompleteContext):
-  requestor_user_id = ctx.interaction.user.id
-
-  requestee_user_id = None
-  prestige_level = None
-  offered_instance_ids = set()
-
-  if "requestee" in ctx.options and "prestige" in ctx.options:
-    partner = ctx.options.get("requestee")
-    try:
-      requestee_user_id = int(getattr(partner, "id", partner))
-    except Exception:
-      requestee_user_id = None
-
-    prestige = ctx.options.get("prestige")
-    try:
-      prestige_level = int(prestige)
-    except Exception:
-      return [discord.OptionChoice(name="[ Invalid Prestige ]", value="none")]
-  else:
-    active_trade = await db_get_active_requestor_trade(requestor_user_id)
-    if active_trade:
-      requestee_user_id = int(active_trade["requestee_id"])
-      prestige_level = int(active_trade["prestige_level"])
-      offered_instances = await db_get_trade_offered_badge_instances(active_trade)
-      offered_instance_ids = {b["badge_instance_id"] for b in offered_instances}
-    else:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-  requestor_instances = await db_get_user_badge_instances(requestor_user_id, prestige=prestige_level)
-  requestee_instances = await db_get_user_badge_instances(requestee_user_id, prestige=prestige_level)
-
-  requestee_filenames = {b["badge_filename"] for b in requestee_instances}
-
-  use_matches = str(ctx.options.get("use_matches", "no")).lower() == "yes"
-  matched_badge_info_ids = None
-  if use_matches:
-    matches = await db_get_wishlist_matches(str(requestor_user_id), int(prestige_level))
-    match_row = next((m for m in matches if str(m.get("match_discord_id")) == str(requestee_user_id)), None)
-    if not match_row:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-    matched_badge_info_ids = set(json.loads(match_row.get("badge_ids_they_want_that_you_have") or "[]"))
-    if not matched_badge_info_ids:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-  results = []
-  for b in requestor_instances:
-    if b["special"]:
-      continue
-    if b["badge_filename"] in requestee_filenames:
-      continue
-    if b["badge_instance_id"] in offered_instance_ids:
-      continue
-    if matched_badge_info_ids is not None and b.get("badge_info_id") not in matched_badge_info_ids:
-      continue
-    results.append(discord.OptionChoice(name=b["badge_name"], value=str(b["badge_instance_id"])))
-
-  filtered = [r for r in results if strip_bullshit(ctx.value.lower()) in strip_bullshit(r.name.lower())]
-  if not filtered:
-    return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-  return filtered[:25]
-
-
-async def autocomplete_requesting_badges(ctx: discord.AutocompleteContext):
-  requestor_user_id = ctx.interaction.user.id
-
-  requestee_user_id = None
-  prestige_level = None
-  requested_instance_ids = set()
-
-  if "requestee" in ctx.options and "prestige" in ctx.options:
-    partner = ctx.options.get("requestee")
-    try:
-      requestee_user_id = int(getattr(partner, "id", partner))
-    except Exception:
-      requestee_user_id = None
-
-    prestige = ctx.options.get("prestige")
-    try:
-      prestige_level = int(prestige)
-    except Exception:
-      return [discord.OptionChoice(name="[ Invalid Prestige ]", value="none")]
-  else:
-    active_trade = await db_get_active_requestor_trade(requestor_user_id)
-    if active_trade:
-      requestee_user_id = int(active_trade["requestee_id"])
-      prestige_level = int(active_trade["prestige_level"])
-      requested_instances = await db_get_trade_requested_badge_instances(active_trade)
-      requested_instance_ids = {b["badge_instance_id"] for b in requested_instances}
-    else:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-  requestor_instances = await db_get_user_badge_instances(requestor_user_id, prestige=prestige_level)
-  requestee_instances = await db_get_user_badge_instances(requestee_user_id, prestige=prestige_level)
-
-  requestor_filenames = {b["badge_filename"] for b in requestor_instances}
-
-  matched_badge_info_ids = None
-  use_matches = str(ctx.options.get("use_matches", "no")).lower() == "yes"
-  if use_matches:
-    matches = await db_get_wishlist_matches(str(requestor_user_id), int(prestige_level))
-    match_row = next((m for m in matches if str(m.get("match_discord_id")) == str(requestee_user_id)), None)
-    if not match_row:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-    matched_badge_info_ids = set(json.loads(match_row.get("badge_ids_you_want_that_they_have") or "[]"))
-    if not matched_badge_info_ids:
-      return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-
-  results = []
-  for b in requestee_instances:
-    if b["special"]:
-      continue
-    if b["badge_filename"] in requestor_filenames:
-      continue
-    if b["badge_instance_id"] in requested_instance_ids:
-      continue
-    if matched_badge_info_ids is not None and b.get("badge_info_id") not in matched_badge_info_ids:
-      continue
-    results.append(discord.OptionChoice(name=b["badge_name"], value=str(b["badge_instance_id"])))
-
-  filtered = [r for r in results if strip_bullshit(ctx.value.lower()) in strip_bullshit(r.name.lower())]
-  if not filtered:
-    return [discord.OptionChoice(name="[ No Valid Options ]", value="none")]
-  return filtered[:25]
 
 
 # ___________                  .___       _________ __          __               ____   ____.__
@@ -766,6 +566,15 @@ class TradeStatusView(discord.ui.DesignerView):
       send_btn.callback = _send_cb
       cancel_btn.callback = _cancel_cb
 
+      async def add_badges(interaction):
+        await interaction.response.defer()
+        await TradeDraftView.open_pending(self.cog, interaction, expected_id=self.active_trade["id"])
+        await self._delete_message(interaction)
+        self.stop()
+
+      add_btn = discord.ui.Button(label="Add Badges", disabled=self._ui_locked)
+      add_btn.callback = add_badges
+      actions.add_item(add_btn)
       actions.add_item(cancel_btn)
       actions.add_item(send_btn)
 
@@ -799,7 +608,7 @@ class TradeStatusView(discord.ui.DesignerView):
     return nav, actions
 
   def _build_container_for_page(self, page: dict) -> discord.ui.Container:
-    container = discord.ui.Container(color=_trade_color_ok().value)
+    container = BadgeContainer(color=_trade_color_ok().value)
 
     container.add_item(discord.ui.TextDisplay(f"# {page.get('title') or 'Trade'}"))
     container.add_item(discord.ui.Separator())
@@ -807,6 +616,8 @@ class TradeStatusView(discord.ui.DesignerView):
     key = page.get("key")
 
     if key == "home":
+      banner = "incoming.png" if self.mode == "incoming" else "send.png"
+      container.add_gallery(discord.MediaGalleryItem(url=f"attachment://{banner}"))
       container.add_item(discord.ui.TextDisplay(self._build_body_text(page)))
       container.add_item(discord.ui.Separator())
 
@@ -888,6 +699,8 @@ class TradeStatusView(discord.ui.DesignerView):
     files: list[discord.File] = []
 
     if page.get("key") == "home":
+      banner = "incoming.png" if self.mode == "incoming" else "send.png"
+      files.append(discord.File(Path("images/badge_hub/actions") / banner))
       dfile = self._build_file_from_bytes(page.get("file_bytes"), page.get("filename") or "trade_home.png")
       if dfile:
         files.append(dfile)
@@ -993,9 +806,9 @@ class TradeStatusView(discord.ui.DesignerView):
             if len(files) == 1:
               self.message = await interaction.followup.send(view=self, file=files[0], ephemeral=True)
             else:
-              self.message = await interaction.followup.send(view=self, ephemeral=True)
+              self.message = await interaction.followup.send(view=self, file=discord.File("images/badge_hub/actions/incoming.png"), ephemeral=True)
         else:
-          self.message = await interaction.followup.send(view=self, ephemeral=True)
+          self.message = await interaction.followup.send(view=self, file=discord.File("images/badge_hub/actions/incoming.png"), ephemeral=True)
       except Exception:
         logger.exception("[trade] TradeStatusView:_render:first send failed")
       return
@@ -1013,9 +826,9 @@ class TradeStatusView(discord.ui.DesignerView):
           if len(files) == 1:
             self.message = await interaction.followup.send(view=self, file=files[0], ephemeral=True)
           else:
-            self.message = await interaction.followup.send(view=self, ephemeral=True)
+            self.message = await interaction.followup.send(view=self, file=discord.File("images/badge_hub/actions/incoming.png"), ephemeral=True)
       else:
-        self.message = await interaction.followup.send(view=self, ephemeral=True)
+        self.message = await interaction.followup.send(view=self, file=discord.File("images/badge_hub/actions/incoming.png"), ephemeral=True)
     except Exception:
       logger.exception("[trade] TradeStatusView:_render resend failed")
       return
@@ -1143,9 +956,10 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
     requestor_ids = [int(i) for i in (self.requestor_ids or [])]
     requestor_ids = list(dict.fromkeys(requestor_ids))
 
-    container = discord.ui.Container(color=_trade_color_ok().value)
+    container = BadgeContainer(color=_trade_color_ok().value)
     container.add_item(discord.ui.TextDisplay("# Incoming Trade Requests"))
     container.add_item(discord.ui.Separator())
+    container.add_gallery(discord.MediaGalleryItem(url="attachment://incoming.png"))
     container.add_item(discord.ui.TextDisplay("Choose a crewmate to review their offer."))
 
     row = discord.ui.ActionRow()
@@ -1171,7 +985,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
       logger.exception("[trade] too many incoming requestors: %s", len(requestor_ids))
 
       err_view = discord.ui.DesignerView(timeout=60)
-      container = discord.ui.Container(color=_trade_color_error().value)
+      container = BadgeContainer(color=_trade_color_error().value)
       container.add_item(discord.ui.TextDisplay("# Trade System Error"))
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay(
@@ -1222,9 +1036,10 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
       )
       return
 
-    container = discord.ui.Container(color=_trade_color_ok().value)
+    container = BadgeContainer(color=_trade_color_ok().value)
     container.add_item(discord.ui.TextDisplay("# Incoming Trade Requests"))
     container.add_item(discord.ui.Separator())
+    container.add_gallery(discord.MediaGalleryItem(url="attachment://incoming.png"))
     container.add_item(discord.ui.TextDisplay("Choose a crewmate to review their offer."))
 
     row = discord.ui.ActionRow()
@@ -1267,7 +1082,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
     self.add_item(container)
 
     try:
-      self.message = await interaction.followup.send(view=self, ephemeral=True)
+      self.message = await interaction.followup.send(view=self, file=discord.File("images/badge_hub/actions/incoming.png"), ephemeral=True)
     except Exception:
       logger.exception("[trade] TradeIncomingSelectView:start send failed")
       self.message = None
@@ -1281,19 +1096,31 @@ class Trade(commands.Cog):
     self.max_trades = MAX_INCOMING_BADGE_TRADES
     self.max_badges_per_trade = MAX_BADGES_PER_SIDE
 
-  trade = discord.SlashCommandGroup("trade", "Commands for trading badges")
 
-  @trade.command(
-    name="incoming",
-    description="View and accept/decline incoming trades from other users"
-  )
-  @commands.check(access_check)
-  async def incoming(self, ctx: discord.ApplicationContext):
-    await ctx.defer(ephemeral=True)
-    incoming_trades = await db_get_active_requestee_trades(ctx.user.id)
+  async def launch_from_hub(self, interaction, action):
+    await interaction.response.defer()
+    destination = await destination_for(interaction, f"trade {action}", posting=True)
+    if not trading_here(interaction) or not destination or destination.id != interaction.channel.id:
+      await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat’s Bazaar."))
+      return
+    if action == "start":
+      entry = TradeChannelView(self, interaction.user.id)
+      entry.private_message = await fresh_private_message(interaction, view=entry, file=entry.banner)
+      return
+    if action == "propose":
+      await TradeDraftView.open_pending(self, interaction)
+    elif action == "incoming":
+      await self.show_incoming(interaction)
+    else:
+      await self.show_outgoing(interaction)
+    await interaction.delete_original_response()
+
+
+  async def show_incoming(self, interaction):
+    incoming_trades = await db_get_active_requestee_trades(interaction.user.id)
 
     if not incoming_trades:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="No Incoming Trade Requests",
           description="You have no incoming badge offers.",
@@ -1305,7 +1132,7 @@ class Trade(commands.Cog):
 
     incoming_requestor_ids = [int(t["requestor_id"]) for t in incoming_trades]
     view = TradeIncomingSelectView(cog=self, requestor_ids=incoming_requestor_ids)
-    await view.start(ctx.interaction)
+    await view.start(interaction)
 
   async def _send_pending_trade_interface(self, interaction: discord.Interaction, requestor_id: int):
     requestee_id = interaction.user.id
@@ -1326,115 +1153,14 @@ class Trade(commands.Cog):
     view = TradeStatusView(cog=self, active_trade=active_trade, mode="incoming")
     await view.start(interaction)
 
-  @trade.command(
-    name="start",
-    description="Start a trade with a specified user (only one outgoing trade active at a time)"
-  )
-  @option(
-    "requestee",
-    discord.User,
-    description="The user you wish to start a trade with",
-    required=True
-  )
-  @option(
-    name="prestige",
-    description="Which Prestige Tier to trade?",
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @option(
-    name="use_matches",
-    description="Limit to Wishlist Match Badges? (if available)",
-    required=True,
-    autocomplete=autocomplete_use_matches
-  )
-  @option(
-    "offer",
-    str,
-    description="A badge you are offering",
-    required=True,
-    autocomplete=autocomplete_offering_badges
-  )
-  @option(
-    "request",
-    str,
-    description="A badge you are requesting",
-    required=False,
-    autocomplete=autocomplete_requesting_badges
-  )
-  @commands.check(access_check)
-  async def start(self, ctx: discord.ApplicationContext, requestee: discord.User, prestige: str, use_matches: str, offer: str, request: str):
-    await ctx.defer(ephemeral=True)
 
-    requestor_id = ctx.author.id
-    requestee_id = requestee.id
 
-    if not await is_prestige_valid(ctx, prestige):
-      return
-    prestige_level = int(prestige)
-
-    requestor_echelon_progress = await db_get_echelon_progress(requestor_id)
-    requestee_echelon_progress = await db_get_echelon_progress(requestee_id)
-
-    if requestor_echelon_progress["current_prestige_tier"] < prestige_level:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Invalid Trade",
-          description=f"You are not eligible to trade {PRESTIGE_TIERS[prestige_level]} badges.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return
-
-    if requestee_echelon_progress["current_prestige_tier"] < prestige_level:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Invalid Trade",
-          description=f"{requestee.display_name} is not eligible to trade {PRESTIGE_TIERS[prestige_level]} badges.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return
-
-    if not await self._is_trade_initialization_valid(ctx, requestee):
-      return
-
-    try:
-      offer_instance_id = int(offer)
-      request_instance_id = int(request) if request and request != "none" else None
-    except (TypeError, ValueError):
-      await ctx.followup.send(
-        embed=discord.Embed(title="Invalid Badge Selection", description="Select a valid badge from the dropdown.", color=_trade_color_error()),
-        ephemeral=True
-      )
-      return
-
-    if not await self._do_participants_own_badges(ctx, requestor_id, requestee_id, prestige_level, offer_instance_id, request_instance_id):
-      return
-    # A new draft has no existing lines while its first offer and request are validated.
-    draft = {"id": 0, "requestor_id": requestor_id, "requestee_id": requestee_id, "prestige_level": prestige_level}
-    if await self._is_untradeable(ctx, offer_instance_id, ctx.author, requestee, draft, "offer"):
-      return
-    if request_instance_id and await self._is_untradeable(ctx, request_instance_id, ctx.author, requestee, draft, "request"):
-      return
-    try:
-      await db_initiate_trade(requestor_id, requestee_id, prestige_level, offer_instance_id, request_instance_id)
-    except TradeConflict as exc:
-      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
-      return
-
-    initiated_trade = await self.check_for_active_trade(ctx)
-    view = TradeStatusView(cog=self, active_trade=initiated_trade, mode="outgoing")
-    await view.start(ctx.interaction)
-
-  async def _is_trade_initialization_valid(self, ctx: discord.ApplicationContext, requestee: discord.User):
-    requestor_id = ctx.author.id
+  async def _is_trade_initialization_valid(self, interaction: discord.Interaction, requestee: discord.User):
+    requestor_id = interaction.user.id
     requestee_id = requestee.id
 
     if requestor_id == requestee_id:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="Don't be silly!",
           description="You can't request a trade from yourself!",
@@ -1445,7 +1171,7 @@ class Trade(commands.Cog):
       return False
 
     if requestee_id == self.bot.user.id:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="Nope",
           description="AGIMUS has no badges to trade!",
@@ -1457,7 +1183,7 @@ class Trade(commands.Cog):
 
     requestee_details = await get_user(requestee_id)
     if not requestee_details or not requestee_details["xp_enabled"]:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="This user is not participating.",
           description=f"Sorry, **{requestee.display_name}** has opted out of the XP system and is not available for trading.",
@@ -1470,12 +1196,12 @@ class Trade(commands.Cog):
     active_trade = await db_get_active_requestor_trade(requestor_id)
     if active_trade:
       active_trade_requestee = await self.bot.current_guild.fetch_member(active_trade["requestee_id"])
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="You already have an active trade!",
           description=(
             f"You have an outgoing trade open with **{active_trade_requestee.display_name}**.\n\n"
-            "Use `/trade send` to check the status and cancel the current trade if desired.\n\n"
+            "Use `Badge Trading` → `Outgoing Trade` to check the status and cancel the current trade if desired.\n\n"
             "This must be resolved before you can open another request."
           ),
           color=_trade_color_error()
@@ -1486,7 +1212,7 @@ class Trade(commands.Cog):
 
     requestee_trades = await db_get_active_requestee_trades(requestee_id)
     if len(requestee_trades) >= self.max_trades:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title=f"{requestee.display_name} has too many pending trades!",
           description=(
@@ -1501,351 +1227,30 @@ class Trade(commands.Cog):
 
     return True
 
-  async def _do_participants_own_badges(self, ctx, requestor_id, requestee_id, prestige_level, offer_instance_id, request_instance_id=None):
-    offer_instance = await db_get_badge_instance_by_id(int(offer_instance_id))
-    if (
-      not offer_instance
-      or offer_instance["owner_discord_id"] != str(requestor_id)
-      or offer_instance["prestige_level"] != prestige_level
-    ):
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Invalid Offer",
-          description="You don't own that badge at the specified Prestige Tier.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return False
 
-    if request_instance_id and request_instance_id != "none":
-      request_instance = await db_get_badge_instance_by_id(int(request_instance_id))
-      if (
-        not request_instance
-        or request_instance["owner_discord_id"] != str(requestee_id)
-        or request_instance["prestige_level"] != prestige_level
-      ):
-        requestee = await self.bot.current_guild.fetch_member(requestee_id)
-        await ctx.followup.send(
-          embed=discord.Embed(
-            title="Invalid Request",
-            description=f"{requestee.display_name} does not own that badge at the specified Prestige Tier.",
-            color=_trade_color_error()
-          ),
-          ephemeral=True
-        )
-        return False
 
-    return True
-
-  @trade.command(
-    name="send",
-    description="Check the current status and send your outgoing trade"
-  )
-  @commands.check(access_check)
-  async def send(self, ctx: discord.ApplicationContext):
-    await ctx.defer(ephemeral=True)
-    active_trade = await self.check_for_active_trade(ctx)
+  async def show_outgoing(self, interaction):
+    active_trade = await self.check_for_active_trade(interaction)
     if not active_trade:
       return
 
     mode = self._get_requestor_status_mode(active_trade)
     view = TradeStatusView(cog=self, active_trade=active_trade, mode=mode)
-    await view.start(ctx.interaction)
+    await view.start(interaction)
 
   def _get_requestor_status_mode(self, active_trade: dict) -> str:
     if active_trade['status'] == 'active':
       return 'view_only'
     return 'outgoing'
 
-  @trade.command(
-    name="propose",
-    description="Offer or request badges for your current pending trade"
-  )
-  @option(
-    name="use_matches",
-    description="Limit to Wishlist Match Badges? (if available)",
-    required=True,
-    autocomplete=autocomplete_use_matches
-  )
-  @option(
-    "offer",
-    str,
-    description="A badge you are offering",
-    required=False,
-    autocomplete=autocomplete_offering_badges
-  )
-  @option(
-    "request",
-    str,
-    description="A badge you are requesting",
-    required=False,
-    autocomplete=autocomplete_requesting_badges
-  )
-  @commands.check(access_check)
-  async def propose(self, ctx, use_matches: str, offer: str, request: str):
-    await ctx.defer(ephemeral=True)
-    active_trade = await self.check_for_active_trade(ctx)
+
+  async def check_for_active_trade(self, interaction: discord.Interaction):
+    active_trade = await db_get_active_requestor_trade(interaction.user.id)
     if not active_trade:
-      return
-
-    if active_trade['status'] == 'active':
-      view = TradeStatusView(cog=self, active_trade=active_trade, mode='view_only')
-      await view.start(ctx.interaction)
-      return
-
-    requestor_echelon_progress = await db_get_echelon_progress(active_trade["requestor_id"])
-    requestee_echelon_progress = await db_get_echelon_progress(active_trade["requestee_id"])
-
-    if (
-      requestor_echelon_progress["current_prestige_tier"] < active_trade["prestige_level"]
-      or requestee_echelon_progress["current_prestige_tier"] < active_trade["prestige_level"]
-    ):
-      await db_cancel_trade(active_trade)
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Trade Invalid",
-          description=f"One or both participants are not eligible for {PRESTIGE_TIERS[active_trade['prestige_level']]} badge trading.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return
-
-    if (not offer or offer == "none") and (not request or request == "none"):
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Please select a badge to offer or request",
-          description="If you want to update your trade, you need to choose a badge.",
-          color=discord.Color.dark_red()
-        ),
-        ephemeral=True
-      )
-      return
-
-    requestee = await self.bot.fetch_user(active_trade["requestee_id"])
-
-    if offer and offer != "none":
-      try:
-        offer_id = int(offer)
-      except Exception:
-        await ctx.followup.send(
-          embed=discord.Embed(
-            title="Invalid Badge Selection",
-            description="Please select a valid badge from the dropdown.",
-            color=_trade_color_error()
-          ),
-          ephemeral=True
-        )
-        return
-      if await self._is_untradeable(ctx, offer_id, ctx.author, requestee, active_trade, "offer"):
-        return
-      await self._add_offered_badge_to_trade(ctx, active_trade, offer_id)
-
-    if request and request != "none":
-      try:
-        request_id = int(request)
-      except Exception:
-        await ctx.followup.send(
-          embed=discord.Embed(
-            title="Invalid Badge Selection",
-            description="Please select a valid badge from the dropdown.",
-            color=_trade_color_error()
-          ),
-          ephemeral=True
-        )
-        return
-      if await self._is_untradeable(ctx, request_id, ctx.author, requestee, active_trade, "request"):
-        return
-      await self._add_requested_badge_to_trade(ctx, active_trade, request_id)
-
-  async def _add_offered_badge_to_trade(self, ctx, active_trade, instance_id):
-    trade_id = active_trade["id"]
-    requestee = await self.bot.current_guild.fetch_member(active_trade["requestee_id"])
-    requestor = await self.bot.current_guild.fetch_member(active_trade["requestor_id"])
-    prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
-
-    user_instances = await db_get_user_badge_instances(requestor.id, prestige=active_trade["prestige_level"])
-    instance = next((b for b in user_instances if b["badge_instance_id"] == instance_id), None)
-    if not instance:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Badge Not Found",
-          description=f"You don't own this {prestige_tier} badge!",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return
-
-    try:
-      await db_add_offered_instance(trade_id, instance_id)
-    except TradeConflict as exc:
-      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
-      return
-
-    badge_name = instance["badge_name"]
-    discord_file, attachment_url = await generate_badge_preview(ctx.author.id, instance, disable_overlays=True)
-
-    embed = discord.Embed(
-      title="Badge added to offer.",
-      description=f"**{badge_name}** has been added to your offer to **{requestee.display_name}**.",
-      color=_trade_color_ok()
-    )
-    embed.set_image(url=attachment_url)
-    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
-
-  async def _add_requested_badge_to_trade(self, ctx, active_trade, instance_id):
-    trade_id = active_trade["id"]
-    requestee = await self.bot.current_guild.fetch_member(active_trade["requestee_id"])
-    prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
-
-    user_instances = await db_get_user_badge_instances(requestee.id, prestige=active_trade["prestige_level"])
-    instance = next((b for b in user_instances if b["badge_instance_id"] == instance_id), None)
-    if not instance:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Badge Not Found",
-          description=f"**{requestee.display_name}** doesn't own that {prestige_tier} badge!",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return
-
-    try:
-      await db_add_requested_instance(trade_id, instance_id)
-    except TradeConflict as exc:
-      await ctx.followup.send(embed=discord.Embed(title="Badge Trade", description=str(exc), color=_trade_color_error()), ephemeral=True)
-      return
-
-    badge_name = instance["badge_name"]
-    discord_file, attachment_url = await generate_badge_preview(ctx.author.id, instance, disable_overlays=True)
-
-    embed = discord.Embed(
-      title="Badge added to request.",
-      description=f"**{badge_name}** has been added to your request from **{requestee.display_name}**.",
-      color=_trade_color_ok()
-    )
-    embed.set_image(url=attachment_url)
-    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
-
-  async def _is_untradeable(self, ctx, badge_instance_id, requestor, requestee, active_trade, direction):
-    if direction == "offer":
-      from_user = requestor
-      to_user = requestee
-      side_fetcher = db_get_trade_offered_badge_instances
-    else:
-      from_user = requestee
-      to_user = requestor
-      side_fetcher = db_get_trade_requested_badge_instances
-
-    instance = await db_get_badge_instance_by_id(badge_instance_id)
-    if not instance:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Badge not found",
-          description="This badge no longer exists or was already traded.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    if instance["prestige_level"] != active_trade["prestige_level"]:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Invalid Prestige",
-          description="You selected a badge at the incorrect Prestige Tier.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    if str(instance["owner_discord_id"]) != str(from_user.id):
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="Badge not available",
-          description=f"{from_user.display_name} no longer has this badge.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    if instance["special"]:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title="That badge is untradeable!",
-          description=f"Sorry, you can't {direction} **{instance['badge_name']}** - it's a special one!",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    to_user_instances = await db_get_user_badge_instances(to_user.id, prestige=active_trade["prestige_level"])
-    to_user_badge_filenames = {b["badge_filename"] for b in to_user_instances}
-    if instance["badge_filename"] in to_user_badge_filenames:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"{to_user.display_name} already has {instance['badge_name']} at this Prestige Tier!",
-          description="No need to trade this one.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    trade_badges = await side_fetcher(active_trade)
-    trade_badge_ids = {b["badge_instance_id"] for b in trade_badges}
-    if instance["badge_instance_id"] in trade_badge_ids:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"{instance['badge_name']} already exists in the {direction} list.",
-          description="No action taken.",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    if len(trade_badges) >= self.max_badges_per_trade:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"Unable to add {instance['badge_name']}",
-          description=f"You're at the max number of badges allowed per side ({self.max_badges_per_trade}).",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    max_badge_count = await db_get_max_badge_count()
-    to_user_count = await db_get_badge_instances_count_for_user(to_user.id, prestige=active_trade["prestige_level"])
-    incoming = await side_fetcher(active_trade)
-
-    if to_user_count + len(incoming) + 1 > max_badge_count:
-      await ctx.followup.send(
-        embed=discord.Embed(
-          title=f"{to_user.display_name}'s inventory is full!",
-          description=f"Adding **{instance['badge_name']}** would exceed the total number of badges possible at this Prestige Tier ({max_badge_count}).",
-          color=_trade_color_error()
-        ),
-        ephemeral=True
-      )
-      return True
-
-    return False
-
-  async def check_for_active_trade(self, ctx: discord.ApplicationContext):
-    active_trade = await db_get_active_requestor_trade(ctx.author.id)
-    if not active_trade:
-      await ctx.followup.send(
+      await interaction.followup.send(
         embed=discord.Embed(
           title="You don't have a pending or active trade open!",
-          description="You can start a new trade with `/trade start`.",
+          description="You can start a new trade with `Badge Trading` → `Start a Trade`.",
           color=_trade_color_error()
         ),
         ephemeral=True
@@ -1902,6 +1307,7 @@ class Trade(commands.Cog):
   async def _send_trade_callback(self, interaction, active_trade):
     if str(interaction.user.id) != str(active_trade["requestor_id"]):
       raise TradeConflict("Only the sender can publish this offer.")
+    first_message = None
     try:
       # Activation locks the draft and rejects an already-sent offer, including stale button clicks.
       await db_activate_trade(active_trade)
@@ -1923,12 +1329,13 @@ class Trade(commands.Cog):
           await db.execute("SELECT status, announcement_step, announcement_channel_id FROM badge_instance_trades WHERE id = %s FOR UPDATE", (active_trade["id"],))
           row = await db.fetchone()
           if not row or row["status"] != "active" or row["announcement_step"] != step:
-            raise TradeConflict("The trade changed or another send is in progress. Reopen `/trade send` for its current status.")
+            raise TradeConflict("The trade changed or another send is in progress. Reopen `Badge Trading` → `Outgoing Trade` for its current status.")
           if row["announcement_channel_id"] and row["announcement_channel_id"] != channel.id:
             raise TradeConflict("This trade is already being announced in another channel.")
           message = await channel.send(**payload, nonce=f"badge-{active_trade['id']}-{step}", enforce_nonce=True)
           if step == 0:
             home_id = message.id
+            first_message = message
           await db.execute("""UPDATE badge_instance_trades SET announcement_step = %s,
             announcement_channel_id = %s, announcement_home_id = %s WHERE id = %s""",
             (step + 1, channel.id, home_id, active_trade["id"]))
@@ -1937,8 +1344,11 @@ class Trade(commands.Cog):
       return
     except Exception:
       logger.exception("Badge trade announcement failed for trade %s", active_trade["id"])
+      detail = "Use `Badge Trading` → `Outgoing Trade` to check the trade’s status."
+      if first_message:
+        detail += f"\n[View the public offer]({first_message.jump_url})"
       await interaction.followup.send(embed=discord.Embed(title="Trade announcement interrupted",
-        description="The public announcement could not be completed. Use `/trade send` to check the trade’s status.", color=_trade_color_error()), ephemeral=True)
+        description=detail, color=_trade_color_error()), ephemeral=True)
       return
 
     prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
@@ -1954,7 +1364,7 @@ class Trade(commands.Cog):
 
         description = (
           f"Hey there - **{requestor.display_name}** has offered you a {prestige_tier} trade on The USS Hood.\n\n"
-          "Use `/trade incoming` to review and either accept or decline.\n\n"
+          "Use `Badge Trading` → `Incoming Trades` to review and either accept or decline.\n\n"
           f"You can jump to their offer here: {jump_url}"
         )
 
@@ -2050,6 +1460,8 @@ class Trade(commands.Cog):
     success_embed.set_image(url="attachment://trade_successful.jpg")
 
     message = await interaction.channel.send(embed=success_embed, file=success_image)
+    await interaction.followup.send(embed=discord.Embed(title="Trade Complete",
+      description=f"[View the trade receipt]({message.jump_url}) in {message.channel.mention}.", color=_trade_color_ok()), ephemeral=True)
 
     requestor_user = await get_user(requestor.id)
     if requestor_user and requestor_user.get("receive_notifications"):
@@ -2453,7 +1865,7 @@ class Trade(commands.Cog):
 
     view = discord.ui.DesignerView(timeout=None, store=False)
 
-    container = discord.ui.Container(color=_trade_color_ok().value)
+    container = BadgeContainer(color=_trade_color_ok().value)
     container.add_item(discord.ui.TextDisplay(f"# {title}"))
     container.add_item(discord.ui.TextDisplay(subtitle))
     container.add_item(discord.ui.Separator())

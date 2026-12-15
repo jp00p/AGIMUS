@@ -30,7 +30,7 @@ async def access_check(ctx: commands.Context|discord.ApplicationContext) -> bool
         command_config = config["commands"][ctx.command.parent.name]
       else:
         raise KeyError(f"{ctx.command}")
-    has_channel_access = await perform_channel_check(ctx, command_config)
+    has_channel_access = await perform_channel_check(ctx, command_config, str(ctx.command))
     if not has_channel_access:
       allowed_channels_list = command_config["channels"]
       if len(allowed_channels_list):
@@ -81,7 +81,7 @@ async def access_check(ctx: commands.Context|discord.ApplicationContext) -> bool
     return False
 
 
-async def perform_channel_check(ctx: commands.Context|discord.ApplicationContext, command_config:dict) -> bool:
+async def perform_channel_check(ctx: commands.Context|discord.ApplicationContext, command_config:dict, command_name: str) -> bool:
   """
   Check the current channel (or its parent) against the allowed channels and that there aren't blocked channels.
   """
@@ -108,5 +108,7 @@ async def perform_channel_check(ctx: commands.Context|discord.ApplicationContext
     return not is_blocked
 
   else:
-    logger.info(f"{Fore.GREEN}Command authorized{Fore.RESET}")
+    if command_name.startswith(("badges ", "badge_tags ", "wishlist ", "trade ")):
+      command_name = f"badges ({command_name.split(' ', 1)[1]})"
+    logger.info(f"{Fore.GREEN}Command authorized: /{command_name}{Fore.RESET}")
     return True

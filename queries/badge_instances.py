@@ -60,7 +60,7 @@ async def db_get_user_badge_instances(
     elif sortby == 'locked_first':
       sort_sql = "ORDER BY b.locked DESC, b_i.badge_name ASC"
     elif sortby == 'special_first':
-      sort_sql = "ORDER BY b_i.special ASC, b_i.badge_name ASC"
+      sort_sql = "ORDER BY b_i.special DESC, b_i.badge_name ASC"
 
   async with AgimusDB(dictionary=True) as query:
     await query.execute(

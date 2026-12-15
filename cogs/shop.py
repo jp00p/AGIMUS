@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+from utils.component_layout import BadgeContainer
 import discord
 from colorama import Style, Fore
 from discord.ext import commands
@@ -104,7 +105,7 @@ class ShopView(discord.ui.DesignerView):
   def _build_container(self) -> discord.ui.Container:
     item = self._current_item()
 
-    container = discord.ui.Container(color=_shop_color().value)
+    container = BadgeContainer(color=_shop_color().value)
     container.add_item(discord.ui.TextDisplay(f"# {self._title_for_category()}"))
     container.add_item(discord.ui.Separator())
 
@@ -297,7 +298,7 @@ class ShopView(discord.ui.DesignerView):
 
   async def _render_thanks(self, interaction: discord.Interaction):
     thanks = discord.ui.DesignerView(timeout=60)
-    container = discord.ui.Container(color=_shop_color().value)
+    container = BadgeContainer(color=_shop_color().value)
     container.add_item(discord.ui.TextDisplay("## Thank you for visiting The Shop!"))
     thanks.add_item(container)
     thanks.disable_all_items()

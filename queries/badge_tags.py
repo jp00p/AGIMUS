@@ -1,5 +1,7 @@
+from contextlib import asynccontextmanager
+
 from queries.common import BADGE_INSTANCE_COLUMNS
-from utils.database import AgimusDB
+from utils.database import AgimusDB, AgimusTransactionDB
 
 
 # ________                      .__
@@ -21,32 +23,51 @@ async def db_get_user_badge_tags(user_discord_id) -> list:
     results = await query.fetchall()
   return results
 
-async def db_create_user_badge_tag(user_discord_id, tag) -> None:
-  """
-  creates a new badge tag for the user in question
-  """
-  async with AgimusDB() as query:
-    sql = "INSERT INTO badge_tags (user_discord_id, tag_name) VALUES (%s, %s)"
-    vals = (user_discord_id, tag)
-    await query.execute(sql, vals)
+MAX_BADGE_TAGS = 25
 
-async def db_delete_user_badge_tag(user_discord_id, tag) -> None:
-  """
-  delete a badge tag for the user in question
-  """
-  async with AgimusDB() as query:
-    sql = "DELETE FROM badge_tags WHERE user_discord_id = %s AND tag_name = %s"
-    vals = (user_discord_id, tag)
-    await query.execute(sql, vals)
 
-async def db_rename_user_badge_tag(user_discord_id, tag, new_name) -> None:
-  """
-  renames a tag for the user in question
-  """
-  async with AgimusDB() as query:
-    sql = "UPDATE badge_tags SET tag_name = %s WHERE user_discord_id = %s AND tag_name = %s"
-    vals = (new_name, user_discord_id, tag)
-    await query.execute(sql, vals)
+@asynccontextmanager
+async def locked_user_tags(user_id):
+  # The account lock serializes tag creation, renaming, and deletion across open menus.
+  async with AgimusTransactionDB(dictionary=True) as db:
+    await db.begin()
+    await db.execute("SELECT discord_id FROM users WHERE discord_id = %s FOR UPDATE", (user_id,))
+    await db.fetchone()
+    yield db
+    await db.commit()
+
+
+async def db_create_user_badge_tag(user_discord_id, tag):
+  """Create a tag if its name and a select-menu slot are still available."""
+  async with locked_user_tags(user_discord_id) as db:
+    await db.execute("SELECT tag_name FROM badge_tags WHERE user_discord_id = %s", (user_discord_id,))
+    tags = await db.fetchall()
+    if any(row["tag_name"].casefold() == tag.casefold() for row in tags):
+      return "exists"
+    if len(tags) >= MAX_BADGE_TAGS:
+      return "full"
+    await db.execute("INSERT INTO badge_tags (user_discord_id, tag_name) VALUES (%s, %s)", (user_discord_id, tag))
+
+
+async def db_delete_user_badge_tag(user_discord_id, tag):
+  """Delete the user's tag and its cascading badge associations."""
+  async with locked_user_tags(user_discord_id) as db:
+    await db.execute("DELETE FROM badge_tags WHERE user_discord_id = %s AND tag_name = %s", (user_discord_id, tag))
+    return db.cursor.rowcount > 0
+
+
+async def db_rename_user_badge_tag(user_discord_id, tag, new_name):
+  """Rename the selected tag while keeping its badge associations."""
+  async with locked_user_tags(user_discord_id) as db:
+    await db.execute("SELECT id, tag_name FROM badge_tags WHERE user_discord_id = %s", (user_discord_id,))
+    tags = await db.fetchall()
+    current = next((row for row in tags if row["tag_name"] == tag), None)
+    if not current:
+      return "missing"
+    if new_name == tag or any(row["id"] != current["id"] and row["tag_name"].casefold() == new_name.casefold() for row in tags):
+      return "exists"
+    await db.execute("UPDATE badge_tags SET tag_name = %s WHERE id = %s", (new_name, current["id"]))
+
 
 # Tags to `badge_info` Associations
 async def db_get_associated_user_badge_tags_by_info_id(user_discord_id, badge_info_id) -> list:

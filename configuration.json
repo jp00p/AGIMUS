@@ -888,7 +888,8 @@
         "badgeys-badges",
         "bahrats-bazaar",
         "gelrak-v",
-        "zeks-table"
+        "zeks-table",
+        "megalomaniacal-computer-storage"
       ],
       "enabled": true,
       "parameters": []
@@ -898,7 +899,8 @@
         "badgeys-badges",
         "bahrats-bazaar",
         "gelrak-v",
-        "zeks-table"
+        "zeks-table",
+        "megalomaniacal-computer-storage"
       ],
       "enabled": true,
       "parameters": []
@@ -1228,7 +1230,7 @@
       "enabled": true,
       "parameters": []
     },
-    "zed_ops grant_random_badge": {
+    "zed_ops grant_random_badges": {
       "allowed_user_ids": [735658100958298154],
       "enabled": true,
       "parameters": []

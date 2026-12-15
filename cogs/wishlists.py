@@ -3,9 +3,9 @@ import asyncio
 import json
 import math
 
+from utils.component_layout import BadgeContainer
 import discord
 from colorama import Style
-from discord import option
 from discord.ext import commands, pages
 
 from common.channel_utils import get_channel_id
@@ -49,10 +49,8 @@ from queries.wishlists import (
   db_unlock_badge_instances_by_badge_info_id,
   db_unlock_badge_instances_by_badge_info_ids,
 )
-from utils.badge_utils import autocomplete_selections
-from utils.check_channel_access import access_check
-from utils.image_utils import generate_unowned_badge_preview
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
+from utils.prestige import unlocked_prestige_tiers
+from utils.prestige import PRESTIGE_TIERS, is_prestige_valid
 from utils.string_utils import strip_bullshit
 
 
@@ -70,8 +68,8 @@ paginator_buttons = [
 # /    |    \  |  /|  | (  <_> )  \__(  <_> )  Y Y  \  |_> >  |_\  ___/|  | \  ___/
 # \____|__  /____/ |__|  \____/ \___  >____/|__|_|  /   __/|____/\___  >__|  \___  >
 #         \/                        \/            \/|__|             \/          \/
-async def add_autocomplete(ctx:discord.AutocompleteContext):
-  user_id = ctx.interaction.user.id
+
+async def add_choices(user_id, search):
   wishlist_badge_names = [b['badge_name'] for b in await db_get_simple_wishlist_badges(user_id)]
   special_badge_names = [b['badge_name'] for b in await db_get_special_badge_info()]
   excluded_names = set(special_badge_names + wishlist_badge_names)
@@ -84,12 +82,12 @@ async def add_autocomplete(ctx:discord.AutocompleteContext):
       name=b['badge_name'],
       value=str(b['id'])
     )
-    for b in filtered_badges if strip_bullshit(ctx.value.lower()) in strip_bullshit(b['badge_name'].lower())
+    for b in filtered_badges if strip_bullshit(search.lower()) in strip_bullshit(b['badge_name'].lower())
   ]
   return choices
 
-async def remove_autocomplete(ctx:discord.AutocompleteContext):
-  user_id = ctx.interaction.user.id
+
+async def remove_choices(user_id, search):
   special_badge_names = [b['badge_name'] for b in await db_get_special_badge_info()]
   wishlisted_badges = await db_get_simple_wishlist_badges(user_id)
 
@@ -100,12 +98,12 @@ async def remove_autocomplete(ctx:discord.AutocompleteContext):
       name=b['badge_name'],
       value=str(b['badge_info_id'])
     )
-    for b in filtered_badges if strip_bullshit(ctx.value.lower()) in strip_bullshit(b['badge_name'].lower())
+    for b in filtered_badges if strip_bullshit(search.lower()) in strip_bullshit(b['badge_name'].lower())
   ]
   return choices
 
-async def lock_autocomplete(ctx: discord.AutocompleteContext):
-  user_id = ctx.interaction.user.id
+
+async def lock_choices(user_id, search):
   instances = await db_get_user_badge_instances(user_id, prestige=None)
 
   # Use badge_filename to dedupe multiple prestige instances
@@ -125,12 +123,12 @@ async def lock_autocomplete(ctx: discord.AutocompleteContext):
       value=str(bid)
     )
     for bid in badge_ids
-    if bid in info_map and strip_bullshit(ctx.value.lower()) in strip_bullshit(info_map[bid]['badge_name'].lower())
+    if bid in info_map and strip_bullshit(search.lower()) in strip_bullshit(info_map[bid]['badge_name'].lower())
   ]
   return choices
 
-async def unlock_autocomplete(ctx: discord.AutocompleteContext):
-  user_id = ctx.interaction.user.id
+
+async def unlock_choices(user_id, search):
   instances = await db_get_user_badge_instances(user_id, locked=True, prestige=None)
 
   seen_filenames = set()
@@ -149,7 +147,7 @@ async def unlock_autocomplete(ctx: discord.AutocompleteContext):
       value=str(bid)
     )
     for bid in badge_ids
-    if bid in info_map and strip_bullshit(ctx.value.lower()) in strip_bullshit(info_map[bid]['badge_name'].lower())
+    if bid in info_map and strip_bullshit(search.lower()) in strip_bullshit(info_map[bid]['badge_name'].lower())
   ]
   return choices
 
@@ -489,11 +487,41 @@ async def _wishlist_build_dismissals_partner_dataset(
 #  \        /|  |\___ \|   Y  \  |_|  |\___ \  |  |   \     \___(  <_> ) /_/  >
 #   \__/\  / |__/____  >___|  /____/__/____  > |__|    \______  /\____/\___  /
 #        \/          \/     \/             \/                 \/      /_____/
+class WishlistPages(discord.ui.DesignerView):
+  def __init__(self, owner, pages, badges, tier):
+    super().__init__(timeout=600)
+    self.owner = owner
+    self.pages = pages
+    self.badges = badges
+    self.tier = tier
+    self.index = 0
+    self.render()
+
+  def render(self):
+    from utils.badge_cards import report_card
+    from utils.badge_hub_views import button
+    from functools import partial
+    self.clear_items()
+    card = report_card(self.pages[self.index], [])
+    if len(self.pages) > 1:
+      card.add_row(button("Previous", partial(self.turn, -1)), button("Next", partial(self.turn, 1)))
+    card.add_row(button("⬅️ Back", self.back))
+    self.add_item(card)
+
+  async def back(self, interaction):
+    await self.badges.open_hub(interaction, self.tier, section="wishlist")
+    self.stop()
+
+  async def turn(self, delta, interaction):
+    self.index = (self.index + delta) % len(self.pages)
+    self.render()
+    await interaction.response.edit_message(view=self)
+
+
 class Wishlist(commands.Cog):
   def __init__(self, bot):
     self.bot = bot
 
-  wishlist_group = discord.SlashCommandGroup("wishlist", "Badges Wishlist Commands!")
 
   @commands.Cog.listener()
   async def on_raw_reaction_add(self, payload):
@@ -704,19 +732,8 @@ class Wishlist(commands.Cog):
   #  |    `   \  |\___ \ |  |_> >  |__/ __ \\___  |
   # /_______  /__/____  >|   __/|____(____  / ____|
   #         \/        \/ |__|             \/\/
-  @wishlist_group.command(
-    name="display",
-    description="List all of the badges on your current unfulfilled wishlist for a given Prestige Tier."
-  )
-  @option(
-    name="prestige",
-    description="Which Prestige Tier Wishlist to Display",
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @commands.check(access_check)
-  async def display(self, ctx: discord.ApplicationContext, prestige: str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_display(self, ctx, prestige: str):
     user_id = ctx.author.id
 
     # Validate the selected prestige tier
@@ -742,31 +759,33 @@ class Wishlist(commands.Cog):
       return
 
     # Paginate the active wants
-    max_per_page = 30
-    pages_data = [
-      wishes[i : i + max_per_page]
-      for i in range(0, len(wishes), max_per_page)
-    ]
+    pages_data = []
+    page = []
+    size = 0
+    for badge in wishes:
+      line = f"[{badge['badge_name']}]({badge['badge_url']})"
+      length = len(line.encode("utf-16-le")) // 2 + 1
+      if page and (len(page) == 30 or size + length > 3600):
+        pages_data.append(page)
+        page = []
+        size = 0
+      page.append(line)
+      size += length
+    pages_data.append(page)
 
     pages_list = []
     for idx, page in enumerate(pages_data, start=1):
       embed = discord.Embed(
         title=f"{ctx.author.display_name}'s Wishlist [{PRESTIGE_TIERS[prestige_level]}] Tier",
-        description="\n".join(
-          f"[{b['badge_name']}]({b['badge_url']})" for b in page
-        ),
+        description="\n".join(page),
         color=discord.Color.blurple()
       )
       embed.set_footer(text=f"Page {idx} of {len(pages_data)} ({len(wishes)} Badges Total)")
       pages_list.append(embed)
 
-    paginator = pages.Paginator(
-      author_check=False,
-      pages=pages_list,
-      loop_pages=True,
-      disable_on_timeout=True
-    )
-    await paginator.respond(ctx.interaction, ephemeral=True)
+    view = WishlistPages(user_id, pages_list, self.bot.get_cog("Badges"), prestige_level)
+    await ctx.followup.send(view=view, ephemeral=True)
+
 
 
   #    _____          __         .__
@@ -775,19 +794,32 @@ class Wishlist(commands.Cog):
   # /    Y    \/ __ \|  | \  \___|   Y  \  ___/ \___ \
   # \____|__  (____  /__|  \___  >___|  /\___  >____  >
   #         \/     \/          \/     \/     \/     \/
-  @wishlist_group.command(
-    name='matches',
-    description='Find matches from other users who have what you want, and want what you have!'
-  )
-  @option(
-    name='prestige',
-    description='Which Prestige Tier to check',
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @commands.check(access_check)
-  async def matches(self, ctx: discord.ApplicationContext, prestige: str):
-    await ctx.defer(ephemeral=True)
+
+  async def hub_match_availability(self, user_id, tiers):
+    user_id = str(user_id)
+    matches = []
+    for tier in tiers:
+      await self._purge_invalid_wishlist_dismissals(user_id, tier)
+      if not await db_has_user_opted_out_of_prestige_matches(user_id, tier) and await self.match_partners(user_id, tier):
+        matches.append(tier)
+    records = await db_get_all_wishlist_dismissals(user_id)
+    dismissed = {int(row["prestige_level"]) for row in records or []}
+    return matches, [tier for tier in tiers if tier in dismissed]
+
+  async def match_partners(self, user_id, prestige_level):
+    raw_matches = await db_get_wishlist_matches(user_id, prestige_level)
+
+    opted_out_partners = set(await db_get_all_prestige_match_opted_out_user_ids(prestige_level))
+    raw_matches = [m for m in (raw_matches or []) if str(m.get('match_discord_id')) not in opted_out_partners]
+
+    return await _wishlist_build_matches_partner_dataset(
+      bot=self.bot,
+      user_id=user_id,
+      prestige_level=prestige_level,
+      matches=raw_matches or []
+    )
+
+  async def run_matches(self, ctx, prestige: str):
     user_id = str(ctx.author.id)
 
     if not await is_prestige_valid(ctx, prestige):
@@ -814,7 +846,7 @@ class Wishlist(commands.Cog):
           title='Matchmaking Disabled',
           description=(
             f"You have opted out of Wishlist matchmaking at the {PRESTIGE_TIERS[prestige_level]} tier.\n\n"
-            "You may re-enable it via `/wishlist opt_out`."
+            "You may re-enable it via `Wishlist` → `Match Preferences`."
           ),
           color=discord.Color.orange()
         ),
@@ -822,17 +854,7 @@ class Wishlist(commands.Cog):
       )
       return
 
-    raw_matches = await db_get_wishlist_matches(user_id, prestige_level)
-
-    opted_out_partners = set(await db_get_all_prestige_match_opted_out_user_ids(prestige_level))
-    raw_matches = [m for m in (raw_matches or []) if str(m.get('match_discord_id')) not in opted_out_partners]
-
-    partners = await _wishlist_build_matches_partner_dataset(
-      bot=self.bot,
-      user_id=user_id,
-      prestige_level=prestige_level,
-      matches=raw_matches or []
-    )
+    partners = await self.match_partners(user_id, prestige_level)
 
     if not partners:
       await ctx.followup.send(
@@ -861,19 +883,8 @@ class Wishlist(commands.Cog):
   #  |    `   \  |\___ \|  Y Y  \  |\___ \ \___ \  / __ \|  |__\___ \
   # /_______  /__/____  >__|_|  /__/____  >____  >(____  /____/____  >
   #         \/        \/      \/        \/     \/      \/          \/
-  @wishlist_group.command(
-    name='dismissals',
-    description='Review any wishlist matches which have been dismissed'
-  )
-  @option(
-    name='prestige',
-    description='Which Prestige Tier to check',
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @commands.check(access_check)
-  async def dismissals(self, ctx: discord.ApplicationContext, prestige: str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_dismissals(self, ctx, prestige: str):
     user_id = str(ctx.author.id)
 
     if not await is_prestige_valid(ctx, prestige):
@@ -937,18 +948,8 @@ class Wishlist(commands.Cog):
   # /    |    \/ /_/ / /_/ |
   # \____|__  /\____ \____ |
   #         \/      \/    \/
-  @wishlist_group.command(
-    name="add",
-    description="Add badges to your Wishlist."
-  )
-  @option(
-    name="badge",
-    description="Badge to add to your Wishlist",
-    required=True,
-    autocomplete=add_autocomplete
-  )
-  async def add(self, ctx:discord.ApplicationContext, badge:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_add(self, ctx, badge:str):
     user_discord_id = ctx.author.id
     try:
       badge_info_id = int(badge)
@@ -969,7 +970,7 @@ class Wishlist(commands.Cog):
           description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     special_badge_ids = {b['id'] for b in await db_get_special_badge_info()}
@@ -994,7 +995,7 @@ class Wishlist(commands.Cog):
           description=f"Unable to complete your request, **{badge_name}** is a ✨ *special badge* ✨ and cannot be acquired via trading!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     # We're good to actually retrieve the user's wishlist now
@@ -1007,15 +1008,16 @@ class Wishlist(commands.Cog):
           title="Badge Already Added!",
           description=f"Unable to complete your request, **{badge_name}** is already present in your Wishlist!",
           color=discord.Color.red()
-        ).set_footer(text="Maybe you meant to use `/wishlist remove`?")
-      )
+        ).set_footer(text="Maybe you meant to use `Wishlist` → `Remove Badge`?")
+      , ephemeral=True)
       return
 
     # Otherwise, good to go and add the badge
     await db_add_badge_info_id_to_wishlist(user_discord_id, badge_info_id)
     # Then lock it down across all tiers the user may currently possess it at
     await db_lock_badge_instances_by_badge_info_id(user_discord_id, badge_info_id)
-    discord_file, attachment_url = await generate_unowned_badge_preview(user_discord_id, badge_info)
+    discord_file = await ctx.bot.get_cog("Badges").preview_art(user_discord_id, badge_info, (await unlocked_prestige_tiers(user_discord_id))[-1])
+    attachment_url = f"attachment://{discord_file.filename}"
 
     instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
     owned_tiers = {i['prestige_level'] for i in instances if i['badge_info_id'] == badge_info_id and i['active']}
@@ -1037,7 +1039,7 @@ class Wishlist(commands.Cog):
       description=embed_description,
       color=discord.Color.green()
     )
-    embed.set_footer(text="Check `/wishlist matches` periodically to see if you can find some traders!")
+    embed.set_footer(text="Check `Wishlist` → `Wishlist Matches` periodically to see if you can find some traders!")
 
     for tier in range(current_max_tier + 1):
       if tier in owned_tiers:
@@ -1053,7 +1055,7 @@ class Wishlist(commands.Cog):
       )
 
     embed.set_image(url=attachment_url)
-    await ctx.followup.send(embed=embed, file=discord_file)
+    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
 
 
   #    _____       .___  .____________       __
@@ -1062,41 +1064,8 @@ class Wishlist(commands.Cog):
   # /    |    \/ /_/ / /_/ |/        \  ___/|  |
   # \____|__  /\____ \____ /_______  /\___  >__|
   #         \/      \/    \/       \/     \/
-  @wishlist_group.command(
-    name="add_set",
-    description="Add a full set of badges to your Wishlist."
-  )
-  @option(
-    name="category",
-    description="Which category of set?",
-    required=True,
-    choices=[
-      discord.OptionChoice(
-        name="Affiliation",
-        value="affiliation"
-      ),
-      discord.OptionChoice(
-        name="Franchise",
-        value="franchise"
-      ),
-      discord.OptionChoice(
-        name="Time Period",
-        value="time_period"
-      ),
-      discord.OptionChoice(
-        name="Type",
-        value="type"
-      )
-    ]
-  )
-  @option(
-    name="selection",
-    description="Which one?",
-    required=True,
-    autocomplete=autocomplete_selections
-  )
-  async def add_set(self, ctx:discord.ApplicationContext, category:str, selection:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_add_set(self, ctx, category:str, selection:str):
     user_discord_id = ctx.author.id
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}add a set{Style.RESET_ALL}, {Style.BRIGHT}{category} - {selection}{Style.RESET_ALL}, to their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1116,7 +1085,7 @@ class Wishlist(commands.Cog):
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     category_title = category.replace("_", " ").title()
@@ -1127,7 +1096,7 @@ class Wishlist(commands.Cog):
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     wishlist_badges = await db_get_simple_wishlist_badges(user_discord_id)
@@ -1155,7 +1124,7 @@ class Wishlist(commands.Cog):
                    "Any Badges you may already possess from this set have been Locked across all Prestige Tiers.",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
 
   # __________
@@ -1164,18 +1133,8 @@ class Wishlist(commands.Cog):
   #  |    |   \  ___/|  Y Y  (  <_> )   /\  ___/
   #  |____|_  /\___  >__|_|  /\____/ \_/  \___  >
   #         \/     \/      \/                 \/
-  @wishlist_group.command(
-    name="remove",
-    description="Remove a badge from your wishlist."
-  )
-  @option(
-    name="badge",
-    description="Badge to remove",
-    required=True,
-    autocomplete=remove_autocomplete
-  )
-  async def remove(self, ctx:discord.ApplicationContext, badge:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_remove(self, ctx, badge:str):
     user_discord_id = ctx.author.id
     try:
       badge_info_id = int(badge)
@@ -1198,7 +1157,7 @@ class Wishlist(commands.Cog):
         title="Badge Not Present in Wishlist!",
         description=f"Unable to complete your request, `{badge_name}` is not present in your Wishlist",
         color=discord.Color.red()
-      ))
+      ), ephemeral=True)
       return
 
     # If they are go ahead and remove the badges
@@ -1229,7 +1188,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
 
   # __________                                    _________       __
@@ -1238,29 +1197,8 @@ class Wishlist(commands.Cog):
   #  |    |   \  ___/|  Y Y  (  <_> )   /\  ___/ /        \  ___/|  |
   #  |____|_  /\___  >__|_|  /\____/ \_/  \___  >_______  /\___  >__|
   #         \/     \/      \/                 \/        \/     \/
-  @wishlist_group.command(
-    name="remove_set",
-    description="Remove a full set of badges from your Wishlist."
-  )
-  @option(
-    name="category",
-    description="Which category of set?",
-    required=True,
-    choices=[
-      discord.OptionChoice(name="Affiliation", value="affiliation"),
-      discord.OptionChoice(name="Franchise", value="franchise"),
-      discord.OptionChoice(name="Time Period", value="time_period"),
-      discord.OptionChoice(name="Type", value="type")
-    ]
-  )
-  @option(
-    name="selection",
-    description="Which one?",
-    required=True,
-    autocomplete=autocomplete_selections
-  )
-  async def remove_set(self, ctx:discord.ApplicationContext, category:str, selection:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_remove_set(self, ctx, category:str, selection:str):
     user_discord_id = ctx.author.id
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}remove a set{Style.RESET_ALL}, {Style.BRIGHT}{category} - {selection}{Style.RESET_ALL}, from their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1280,7 +1218,7 @@ class Wishlist(commands.Cog):
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     category_title = category.replace("_", " ").title()
@@ -1291,7 +1229,7 @@ class Wishlist(commands.Cog):
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     wishlist_badges = await db_get_simple_wishlist_badges(user_discord_id)
@@ -1312,30 +1250,11 @@ class Wishlist(commands.Cog):
                    "They will no longer used for matching at your current Prestige Tier, as well as future Tiers as you continue to progress.",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
 
-  @wishlist_group.command(
-    name="clear",
-    description="Remove all badges from your Wishlist."
-  )
-  @option(
-    name="confirm",
-    description="Confirm you wish to clear your Wishlist",
-    required=True,
-    choices=[
-      discord.OptionChoice(
-        name="No, don't clear.",
-        value="no"
-      ),
-      discord.OptionChoice(
-        name="Yes, clear my Wishlist.",
-        value="yes"
-      )
-    ]
-  )
-  async def clear(self, ctx:discord.ApplicationContext, confirm:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_clear(self, ctx, confirm:str):
     confirmed = bool(confirm == "yes")
 
     user_discord_id = ctx.author.id
@@ -1351,14 +1270,14 @@ class Wishlist(commands.Cog):
         description=f"You've successfully removed all badges from your Wishlist.",
         color=discord.Color.green()
       )
-      await ctx.followup.send(embed=embed)
+      await ctx.followup.send(embed=embed, ephemeral=True)
     else:
       embed = discord.Embed(
         title="No Action Taken",
         description=f"Confirmation was not verified. If you intend to clear your wishlist, please select Yes as your confirmation choice.",
         color=discord.Color.red()
       )
-      await ctx.followup.send(embed=embed)
+      await ctx.followup.send(embed=embed, ephemeral=True)
 
 
   # .____                  __
@@ -1367,18 +1286,8 @@ class Wishlist(commands.Cog):
   # |    |__(  <_> )  \___|    <
   # |_______ \____/ \___  >__|_ \
   #         \/          \/     \/
-  @wishlist_group.command(
-    name="lock",
-    description="Lock a badge from being listed in Wishlist matches."
-  )
-  @option(
-    name="badge",
-    description="Badge to Lock",
-    required=True,
-    autocomplete=lock_autocomplete
-  )
-  async def lock(self, ctx: discord.ApplicationContext, badge: str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_lock(self, ctx, badge: str):
     user_discord_id = ctx.author.id
 
     try:
@@ -1400,14 +1309,15 @@ class Wishlist(commands.Cog):
         title="That Badge Doesn't Exist (Yet?)",
         description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
         color=discord.Color.red()
-      ))
+      ), ephemeral=True)
       return
 
     badge_name = badge_info['badge_name']
 
     # Perform the lock
     await db_lock_badge_instances_by_badge_info_id(user_discord_id, badge_info_id)
-    discord_file, attachment_url = await generate_unowned_badge_preview(user_discord_id, badge_info)
+    discord_file = await ctx.bot.get_cog("Badges").preview_art(user_discord_id, badge_info, (await unlocked_prestige_tiers(user_discord_id))[-1])
+    attachment_url = f"attachment://{discord_file.filename}"
 
     embed = discord.Embed(
       title="Badge Locked Successfully",
@@ -1435,7 +1345,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=discord_file)
+    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
 
 
 
@@ -1445,41 +1355,8 @@ class Wishlist(commands.Cog):
   # |    |__(  <_> )  \___|    <  /        \  ___/|  |
   # |_______ \____/ \___  >__|_ \/_______  /\___  >__|
   #         \/          \/     \/        \/     \/
-  @wishlist_group.command(
-    name="lock_set",
-    description="Lock your current items in a set from being listed in Wishlist matches."
-  )
-  @option(
-    name="category",
-    description="Which category of set?",
-    required=True,
-    choices=[
-      discord.OptionChoice(
-        name="Affiliation",
-        value="affiliation"
-      ),
-      discord.OptionChoice(
-        name="Franchise",
-        value="franchise"
-      ),
-      discord.OptionChoice(
-        name="Time Period",
-        value="time_period"
-      ),
-      discord.OptionChoice(
-        name="Type",
-        value="type"
-      )
-    ]
-  )
-  @option(
-    name="selection",
-    description="Which one?",
-    required=True,
-    autocomplete=autocomplete_selections
-  )
-  async def lock_set(self, ctx:discord.ApplicationContext, category:str, selection:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_lock_set(self, ctx, category:str, selection:str):
     user_discord_id = ctx.author.id
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}lock a set{Style.RESET_ALL}, {Style.BRIGHT}{category} - {selection}{Style.RESET_ALL}, from being listed in their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1499,7 +1376,7 @@ class Wishlist(commands.Cog):
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     category_title = category.replace("_", " ").title()
@@ -1510,7 +1387,7 @@ class Wishlist(commands.Cog):
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     all_set_badge_ids = [b['id'] for b in all_set_badges]
@@ -1521,7 +1398,7 @@ class Wishlist(commands.Cog):
       description=f"You've successfully locked all of the `{selection}` badges in your inventory from being listed in Wishlist matches (in the Prestige Tiers at which you possess it)!",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
   #  ____ ___      .__                 __
   # |    |   \____ |  |   ____   ____ |  | __
@@ -1529,18 +1406,8 @@ class Wishlist(commands.Cog):
   # |    |  /   |  \  |_(  <_> )  \___|    <
   # |______/|___|  /____/\____/ \___  >__|_ \
   #              \/                 \/     \/
-  @wishlist_group.command(
-    name="unlock",
-    description="Unlock a badge so that it is listed again in Wishlist matches."
-  )
-  @option(
-    name="badge",
-    description="Badge to unlock",
-    required=True,
-    autocomplete=unlock_autocomplete
-  )
-  async def unlock(self, ctx: discord.ApplicationContext, badge: str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_unlock(self, ctx, badge: str):
     user_discord_id = ctx.author.id
 
     try:
@@ -1562,14 +1429,15 @@ class Wishlist(commands.Cog):
         title="That Badge Doesn't Exist (Yet?)",
         description=f"We don't have that one in our databanks! If you think this is an error please let us know in {channel.mention}!",
         color=discord.Color.red()
-      ))
+      ), ephemeral=True)
       return
 
     badge_name = badge_info['badge_name']
 
     # Perform the unlock
     await db_unlock_badge_instances_by_badge_info_id(user_discord_id, badge_info_id)
-    discord_file, attachment_url = await generate_unowned_badge_preview(user_discord_id, badge_info)
+    discord_file = await ctx.bot.get_cog("Badges").preview_art(user_discord_id, badge_info, (await unlocked_prestige_tiers(user_discord_id))[-1])
+    attachment_url = f"attachment://{discord_file.filename}"
 
     embed = discord.Embed(
       title="Badge Unlocked Successfully",
@@ -1597,7 +1465,7 @@ class Wishlist(commands.Cog):
         inline=False
       )
 
-    await ctx.followup.send(embed=embed, file=discord_file)
+    await ctx.followup.send(embed=embed, file=discord_file, ephemeral=True)
 
 
   #  ____ ___                     __      _________       __
@@ -1606,41 +1474,8 @@ class Wishlist(commands.Cog):
   # |    |  /   |  (  <_> )  \___|    <  /        \  ___/|  |
   # |______/|___|  /\____/ \___  >__|_ \/_______  /\___  >__|
   #              \/            \/     \/        \/     \/
-  @wishlist_group.command(
-    name="unlock_set",
-    description="Unlock your current items in a set so they are listed in Wishlist matches."
-  )
-  @option(
-    name="category",
-    description="Which category of set?",
-    required=True,
-    choices=[
-      discord.OptionChoice(
-        name="Affiliation",
-        value="affiliation"
-      ),
-      discord.OptionChoice(
-        name="Franchise",
-        value="franchise"
-      ),
-      discord.OptionChoice(
-        name="Time Period",
-        value="time_period"
-      ),
-      discord.OptionChoice(
-        name="Type",
-        value="type"
-      )
-    ]
-  )
-  @option(
-    name="selection",
-    description="Which one?",
-    required=True,
-    autocomplete=autocomplete_selections
-  )
-  async def unlock_set(self, ctx:discord.ApplicationContext, category:str, selection:str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_unlock_set(self, ctx, category:str, selection:str):
     user_discord_id = ctx.author.id
 
     logger.info(f"{ctx.author.display_name} is attempting to {Style.BRIGHT}unlock a set{Style.RESET_ALL}, {Style.BRIGHT}{category} - {selection}{Style.RESET_ALL}, from being listed in their {Style.BRIGHT}wishlist{Style.RESET_ALL}")
@@ -1660,7 +1495,7 @@ class Wishlist(commands.Cog):
           description=f"The category `{category}` does not match our databanks, please select a valid category from the list!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     category_title = category.replace("_", " ").title()
@@ -1671,7 +1506,7 @@ class Wishlist(commands.Cog):
           title=f"Your entry was not in the list of {category_title}s!",
           color=discord.Color.red()
         )
-      )
+      , ephemeral=True)
       return
 
     all_set_badge_ids = [b['id'] for b in all_set_badges]
@@ -1682,30 +1517,10 @@ class Wishlist(commands.Cog):
       description=f"You've successfully unlocked all of the `{selection}` badges in your inventory from being listed in Wishlist matches (in the Prestige Tiers at which you possess it)!",
       color=discord.Color.green()
     )
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
-  @wishlist_group.command(
-    name="opt_out",
-    description="Opt in or out of Wishlist matching at a specific Prestige Tier"
-  )
-  @option(
-    name="prestige",
-    description="Which Prestige Tier?",
-    required=True,
-    autocomplete=autocomplete_prestige_tiers
-  )
-  @option(
-    name="opt_out",
-    description="Do you want to opt out of matching at this tier?",
-    required=True,
-    choices=[
-      discord.OptionChoice(name="Yes, opt me out", value="yes"),
-      discord.OptionChoice(name="No, opt me back in", value="no")
-    ]
-  )
-  @commands.check(access_check)
-  async def opt_out(self, ctx: discord.ApplicationContext, prestige: str, opt_out: str):
-    await ctx.defer(ephemeral=True)
+
+  async def run_opt_out(self, ctx, prestige: str, opt_out: str):
     user_id = ctx.author.id
 
     if not await is_prestige_valid(ctx, prestige):
@@ -1759,7 +1574,7 @@ class Wishlist(commands.Cog):
     else:
       embed.set_footer(text="You are currently opted-in to all Prestige Tiers.")
 
-    await ctx.followup.send(embed=embed)
+    await ctx.followup.send(embed=embed, ephemeral=True)
 
 #  __      __.__       .__    .__  .__          __ __________                __                     ____   ____.__
 # /  \    /  \__| _____|  |__ |  | |__| _______/  |\______   \_____ ________/  |_  ____   __________\   \ /   /|__| ______  _  __
@@ -1818,7 +1633,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
     return len(self.partners or [])
 
   def _build_fatal_error_container(self, *, title: str, text: str) -> discord.ui.Container:
-    container = discord.ui.Container(color=discord.Color.red().value)
+    container = BadgeContainer(color=discord.Color.red().value)
     container.add_item(discord.ui.TextDisplay(f"# {title}"))
     container.add_item(discord.ui.Separator())
     container.add_item(discord.ui.TextDisplay(text))
@@ -1933,9 +1748,9 @@ class WishlistPartnerView(discord.ui.DesignerView):
     if self.mode == "matches":
       return (
         "-# Press \"Dismiss Match\" below to hide this badge matchup.\n"
-        "-# You may review your Dismissals with `/wishlist dismissals` to revoke the dismissal."
+        "-# You may review your Dismissals with `Wishlist` → `Dismissed Matches` to revoke the dismissal."
       )
-    return "-# Use `Revoke Dismissal` to restore this Partner and matchup to `/wishlist matches`."
+    return "-# Use `Revoke Dismissal` to restore this Partner and matchup to `Wishlist` → `Wishlist Matches`."
 
   def _add_gif_gallery(self, container: discord.ui.Container, url: str):
     container.add_gallery(
@@ -1953,7 +1768,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
   def _build_container(self) -> discord.ui.Container:
     self._wrap_state()
 
-    container = discord.ui.Container(color=discord.Color.blurple().value)
+    container = BadgeContainer(color=discord.Color.blurple().value)
     container.add_item(discord.ui.TextDisplay(self._title_block()))
 
     if self._status:
@@ -2102,6 +1917,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
     action_row.add_item(action_btn)
 
     container.add_item(discord.ui.Separator())
+    container.add_disabled_help()
     container.add_item(action_row)
 
     return container
@@ -2136,7 +1952,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
           result = discord.Embed(
             title=f"Badge Draft {'Started' if created else 'Updated'}",
             description=(f"{verb} in your trade with <@{partner_id}>:\n\n" + "\n".join(f"• {name}" for name in names)
-                         + "\n\nKeep picking from either screen, or review the draft with `/trade send`."),
+                         + "\n\nKeep picking from either screen, or review the draft with `Badge Trading` → `Outgoing Trade`."),
             color=discord.Color.teal()
           )
         await self._edit_in_place(interaction)
@@ -2288,7 +2104,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
       except Exception:
         pass
 
-      container = discord.ui.Container(color=discord.Color.blurple().value)
+      container = BadgeContainer(color=discord.Color.blurple().value)
       container.add_item(discord.ui.TextDisplay(f"# {title}"))
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay(text))

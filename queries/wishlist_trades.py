@@ -36,7 +36,7 @@ async def _eligible(db, actor, partner, tier, side, visible, draft):
     if draft["status"] != "pending":
       raise TradeConflict("Your badge offer has already been sent. Resolve it before drafting another trade.")
     if draft["requestee_id"] != partner or draft["prestige_level"] != tier:
-      raise TradeConflict("Your open badge draft is for a different partner or Prestige Tier. Review it with `/trade send`.")
+      raise TradeConflict("Your open badge draft is for a different partner or Prestige Tier. Review it with `Badge Trading` → `Outgoing Trade`.")
   else:
     await check_badge_inbox(db, partner)
   await db.execute("""
