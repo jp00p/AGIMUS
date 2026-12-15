@@ -8,7 +8,7 @@ from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_ba
 from queries.trade_transactions import TradeConflict
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE
 from utils.badge_cards import BadgeContainer
-from utils.badge_hub_views import BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for
+from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for
 from utils.badge_trades import trade_badge_choices
 from utils.prestige import PRESTIGE_TIERS, unlocked_prestige_tiers
 from utils.string_utils import strip_bullshit
@@ -112,10 +112,11 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
 
   async def render(self, tiers):
     choice = self.choices
-    self.card.add_text("## Add Badges to a Trade" if self.draft else "## Start a Trade")
+    action = "propose" if self.draft else "start"
+    self.card.add_text(f"## {ACTION_NAMES[action]}")
     self.card.add_separator()
-    self.banner = discord.File(BANNERS / "actions" / ("propose.png" if self.draft else "start.png"))
-    self.card.add_gallery(discord.MediaGalleryItem(url=f"attachment://{self.banner.filename}"))
+    self.banner = discord.File(BANNERS / "actions" / f"{action}.png")
+    self.card.add_gallery(discord.MediaGalleryItem(url=f"attachment://{self.banner.filename}", description=ACTION_NAMES[action]))
     self.card.add_text(f"**Trading Partner:** {self.partner.mention}")
     current = {"offer": [], "request": []}
     if self.draft:

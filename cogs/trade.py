@@ -33,7 +33,7 @@ from queries.trade import (
 )
 from utils.badge_trades import get_offered_and_requested_badge_names
 from utils.badge_hub_trade import TradeChannelView, TradeDraftView
-from utils.badge_hub_views import BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, trading_here
+from utils.badge_hub_views import ACTION_NAMES, BadgeRequest, BadgeResultView, close_button, destination_for, fresh_private_message, trading_here
 from utils.image_utils import generate_badge_preview
 from utils.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
@@ -572,7 +572,7 @@ class TradeStatusView(discord.ui.DesignerView):
         await self._delete_message(interaction)
         self.stop()
 
-      add_btn = discord.ui.Button(label="Add Badges", disabled=self._ui_locked)
+      add_btn = discord.ui.Button(label=ACTION_NAMES["propose"], disabled=self._ui_locked)
       add_btn.callback = add_badges
       actions.add_item(add_btn)
       actions.add_item(cancel_btn)

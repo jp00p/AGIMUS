@@ -112,8 +112,8 @@ class Badges(commands.Cog):
     command = "badge_tags collection" if request.action == "tagged" else f"badges {request.action}"
     destination = await destination_for(interaction, command, posting=public)
     notice = "" if destination else "You need access to a channel where this badge action is available."
-    if public and request.destination_id and destination and destination.id != request.destination_id:
-      notice = "The displayed channel is no longer available. Reopen the hub to choose where to post."
+    if public and (not destination or destination.id != request.destination_id):
+      notice = "`Post to Channel` is restricted in this channel."
     if request.action != "lookup" and request.prestige not in tiers:
       notice = "Choose one of your available prestige tiers."
     if notice:
