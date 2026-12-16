@@ -5,8 +5,9 @@ import random
 import traceback
 from pathlib import Path
 
-from utils.component_layout import BadgeContainer
+from utils.component_layout import BADGE_ACCENT, BadgeContainer
 from utils.badge_hub_views import send_badge_confirmation
+from utils.public_badge_views import OpenBadgeHub, badge_launcher
 import discord
 from discord.ext import commands
 
@@ -159,6 +160,7 @@ class TradeStatusView(discord.ui.DesignerView):
     self.message = None
 
   async def start(self, interaction: discord.Interaction):
+    self.owner = interaction.user.id
     await self._build_pages()
     await self._render(interaction, first=True)
 
@@ -609,7 +611,7 @@ class TradeStatusView(discord.ui.DesignerView):
     return nav, actions
 
   def _build_container_for_page(self, page: dict) -> discord.ui.Container:
-    container = BadgeContainer(color=_trade_color_ok().value)
+    container = BadgeContainer(color=BADGE_ACCENT)
 
     container.add_item(discord.ui.TextDisplay(f"# {page.get('title') or 'Trade'}"))
     container.add_item(discord.ui.Separator())
@@ -634,13 +636,12 @@ class TradeStatusView(discord.ui.DesignerView):
           pass
 
       if page.get("has_any_crystals"):
-        container.add_item(discord.ui.TextDisplay(
-          "This trade contains badges which have crystals attached `(indicated by ⚠️)`"
-        ))
+        container.add_notices("Badges marked ⚠️ have Crystals attached.")
 
       container.add_item(discord.ui.Separator())
       nav_row, action_row = self._build_controls()
       container.add_item(nav_row)
+      container.add_hub_links(self, self.owner, prestige=self.active_trade["prestige_level"], disabled=self._ui_locked)
       container.add_item(action_row)
       return container
 
@@ -654,25 +655,15 @@ class TradeStatusView(discord.ui.DesignerView):
       thumb_name = b.get("thumb_filename")
       has_thumb = bool(thumb_name and b.get("thumb_bytes"))
 
+      count = f"\nAttuned Crystals: {crystal_count}" if crystal_count else ""
+      detail = discord.ui.TextDisplay(f"### {title}{count}")
       if not has_thumb:
-        container.add_item(discord.ui.TextDisplay(f"### {title}"))
-        if crystal_count > 0:
-          container.add_item(discord.ui.TextDisplay(
-            f"Attuned crystals: {crystal_count}"
-          ))
+        container.add_item(detail)
         container.add_item(discord.ui.Separator())
         rendered_any = True
         continue
 
-      section = discord.ui.Section(
-        discord.ui.TextDisplay(f"### {title}")
-      )
-
-      if crystal_count > 0:
-        section.add_item(discord.ui.TextDisplay(
-          f"Attuned crystals: {crystal_count}"
-        ))
-
+      section = discord.ui.Section(detail)
       section.set_thumbnail(
         url=f"attachment://{thumb_name}",
         description="Badge"
@@ -687,6 +678,7 @@ class TradeStatusView(discord.ui.DesignerView):
     container.add_item(discord.ui.Separator())
     nav_row, action_row = self._build_controls()
     container.add_item(nav_row)
+    container.add_hub_links(self, self.owner, prestige=self.active_trade["prestige_level"], disabled=self._ui_locked)
     container.add_item(action_row)
     return container
 
@@ -957,7 +949,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
     requestor_ids = [int(i) for i in (self.requestor_ids or [])]
     requestor_ids = list(dict.fromkeys(requestor_ids))
 
-    container = BadgeContainer(color=_trade_color_ok().value)
+    container = BadgeContainer(color=BADGE_ACCENT)
     container.add_item(discord.ui.TextDisplay("# Incoming Trade Requests"))
     container.add_item(discord.ui.Separator())
     container.add_gallery(discord.MediaGalleryItem(url="attachment://incoming.png"))
@@ -1034,7 +1026,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
         ))
       return
 
-    container = BadgeContainer(color=_trade_color_ok().value)
+    container = BadgeContainer(color=BADGE_ACCENT)
     container.add_item(discord.ui.TextDisplay("# Incoming Trade Requests"))
     container.add_item(discord.ui.Separator())
     container.add_gallery(discord.MediaGalleryItem(url="attachment://incoming.png"))
@@ -1075,6 +1067,7 @@ class TradeIncomingSelectView(discord.ui.DesignerView):
     select.callback = _select_cb
     row.add_item(select)
     container.add_item(row)
+    container.add_hub_links(self, interaction.user.id)
     container.add_row(close_button(self))
 
     self.clear_items()
@@ -1266,7 +1259,7 @@ class Trade(commands.Cog):
               name=f"{prestige_tier} badges requested from {requestee.display_name}",
               value=requested_badge_names
             )
-            notification.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+            notification.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
             await requestee.send(embed=notification)
           except discord.Forbidden:
             pass
@@ -1289,7 +1282,7 @@ class Trade(commands.Cog):
       for step in range(3):
         if step == 0:
           embed, image = await self._generate_home_embed_and_image(active_trade)
-          payload = {"embed": embed}
+          payload = {"embed": embed, "view": badge_launcher()}
           if image is not None:
             payload["file"] = image
         else:
@@ -1353,7 +1346,7 @@ class Trade(commands.Cog):
           name=f"{prestige_tier} badges requested from {requestee.display_name}",
           value=requested_badge_names
         )
-        requestee_embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+        requestee_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
         await requestee.send(embed=requestee_embed)
       except discord.Forbidden:
         pass
@@ -1425,7 +1418,7 @@ class Trade(commands.Cog):
     success_image = discord.File(fp="./images/trades/assets/trade_successful.jpg", filename="trade_successful.jpg")
     success_embed.set_image(url="attachment://trade_successful.jpg")
 
-    message = await interaction.channel.send(embed=success_embed, file=success_image)
+    message = await interaction.channel.send(embed=success_embed, file=success_image, view=badge_launcher())
     await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Complete",
       description=f"[View the trade receipt]({message.jump_url}) in {message.channel.mention}.", color=_trade_color_ok()))
 
@@ -1434,7 +1427,7 @@ class Trade(commands.Cog):
       try:
         dm_embed = success_embed.copy()
         dm_embed.add_field(name="View Confirmation", value=message.jump_url, inline=False)
-        dm_embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+        dm_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
         await requestor.send(embed=dm_embed)
       except discord.Forbidden:
         pass
@@ -1495,7 +1488,7 @@ class Trade(commands.Cog):
           )
           embed.add_field(name=f"Offered by {requestor.display_name}", value=offered_badge_names)
           embed.add_field(name=f"Requested from {requestee.display_name}", value=requested_badge_names)
-          embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+          embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
           await requestee.send(embed=embed)
         except discord.Forbidden:
           pass
@@ -1513,7 +1506,7 @@ class Trade(commands.Cog):
           )
           embed.add_field(name=f"Offered by {requestor.display_name}", value=offered_badge_names)
           embed.add_field(name=f"Requested from {requestee.display_name}", value=requested_badge_names)
-          embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+          embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
           await requestor.send(embed=embed)
         except discord.Forbidden:
           pass
@@ -1536,7 +1529,7 @@ class Trade(commands.Cog):
       )
       embed.add_field(name=f"{prestige_tier} badges offered by {requestor.display_name}", value=offered_badge_names)
       embed.add_field(name=f"{prestige_tier} badges requested from {requestee.display_name}", value=requested_badge_names)
-      embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+      embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
       await requestor.send(embed=embed)
     except discord.Forbidden:
       pass
@@ -1840,7 +1833,7 @@ class Trade(commands.Cog):
       if not has_thumb:
         container.add_item(discord.ui.TextDisplay(f"### {badge_name}"))
         if crystal_count:
-          container.add_item(discord.ui.TextDisplay(f"Attuned crystals: {crystal_count}"))
+          container.add_item(discord.ui.TextDisplay(f"Attuned Crystals: {crystal_count}"))
         rendered_any = True
         continue
 
@@ -1850,7 +1843,7 @@ class Trade(commands.Cog):
 
       if crystal_count > 0:
         section.add_item(discord.ui.TextDisplay(
-          f"Attuned crystals: {crystal_count}"
+          f"Attuned Crystals: {crystal_count}"
         ))
 
       if has_thumb:
@@ -1865,5 +1858,6 @@ class Trade(commands.Cog):
     if not rendered_any:
       container.add_item(discord.ui.TextDisplay("`(none)`"))
 
+    container.add_row(OpenBadgeHub())
     view.add_item(container)
     return view, files

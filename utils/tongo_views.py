@@ -5,6 +5,8 @@ from functools import partial
 from io import BytesIO
 
 from utils.component_layout import BadgeContainer
+from utils.crystal_ui import OpenCrystalHub
+from utils.public_badge_views import OpenBadgeHub
 import discord
 
 from utils.prestige import PRESTIGE_TIERS
@@ -122,11 +124,15 @@ class TongoCard:
         current.sections.append((name, "\n".join(lines)))
     return [*pages, current]
 
-  def view(self, *, play=False):
+  def view(self, *, play=False, crystal_hub=False, badge_hub=False):
     container = self.container()
-    if play:
-      container.add_separator()
-      container.add_row(PlayTongo())
+    if play or crystal_hub or badge_hub:
+      actions = [PlayTongo()] if play else []
+      if crystal_hub:
+        actions.append(OpenCrystalHub())
+      if badge_hub:
+        actions.append(OpenBadgeHub())
+      container.add_row(*actions)
     # A single persistent handler serves Play buttons on all static messages.
     return discord.ui.DesignerView(container, store=False)
 
@@ -200,7 +206,7 @@ class TongoPaginator(discord.ui.DesignerView):
       self.counter.label = f"{self.page + 1} / {len(self.cards)}"
       controls.extend([self.previous, self.counter, self.following])
     if self.public:
-      controls.append(PlayTongo())
+      controls.extend([PlayTongo(), OpenBadgeHub()])
     if controls:
       container.add_separator()
       container.add_row(*controls)
@@ -226,8 +232,8 @@ class TongoPaginator(discord.ui.DesignerView):
       await interaction.edit_original_response(view=self, attachments=[], files=files, allowed_mentions=discord.AllowedMentions.none())
 
   async def on_timeout(self):
-    # Restore the first page and leave its persistent Play button available.
+    # Restore the first page and retain persistent public controls.
     async with self.lock:
       if self.message:
         card = self.cards[0 if self.public else self.page]
-        await self.message.edit(view=card.view(play=self.public), attachments=[], allowed_mentions=discord.AllowedMentions.none())
+        await self.message.edit(view=card.view(play=self.public, badge_hub=self.public), attachments=[], allowed_mentions=discord.AllowedMentions.none())

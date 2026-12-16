@@ -854,7 +854,7 @@ def _get_canvas_row_dimensions() -> CanvasRowDimensions:
 # \     \____|  | \/\___  |\___ \  |  |  / __ \|  |__ /    Y    \/ __ \|   |  \  ||  | \  ___/ \___ \  |  |
 #  \______  /|__|   / ____/____  > |__| (____  /____/ \____|__  (____  /___|  /__||__|  \___  >____  > |__|
 #         \/        \/         \/            \/               \/     \/     \/              \/     \/
-async def generate_crystal_manifest_images(user: discord.User, crystal_data: list[dict], rarity: str, emoji: str, return_buffers: bool = False, preview_badge: dict = None, discord_message=None) -> list[tuple[io.BytesIO, str]]:
+async def generate_crystal_manifest_images(user: discord.User, crystal_data: list[dict], rarity: str, emoji: str, return_buffers: bool = False, preview_badge: dict = None, discord_message=None, *, page_number_only=None) -> list[tuple[io.BytesIO, str]]:
   """
   Generates paginated inventory-style crystal manifest images for a user's unattuned crystals.
 
@@ -867,9 +867,6 @@ async def generate_crystal_manifest_images(user: discord.User, crystal_data: lis
   Returns:
     List of (BytesIO, filename) tuples.
   """
-  # Smole delay for "hold music" message :3
-  await asyncio.sleep(1)
-
   dims = _get_canvas_row_dimensions()
   rows_per_page = 7
 
@@ -888,6 +885,8 @@ async def generate_crystal_manifest_images(user: discord.User, crystal_data: lis
   results = []
 
   for page_rows, page_number in pages:
+    if page_number_only is not None and page_number != page_number_only:
+      continue
     if discord_message:
       try:
         await discord_message.edit(

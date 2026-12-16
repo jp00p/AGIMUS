@@ -3,7 +3,7 @@ import asyncio
 import json
 import math
 
-from utils.component_layout import BadgeContainer
+from utils.component_layout import BADGE_ACCENT, BadgeContainer
 from utils.badge_hub_views import BadgeConfirmationView, send_badge_confirmation
 import discord
 from colorama import Style
@@ -506,6 +506,7 @@ class WishlistPages(discord.ui.DesignerView):
     card = report_card(self.pages[self.index], [])
     if len(self.pages) > 1:
       card.add_row(button("Previous", partial(self.turn, -1)), button("Next", partial(self.turn, 1)))
+    card.add_hub_links(self, self.owner, prestige=self.tier)
     card.add_row(button("⬅️ Back", self.back), close_button(self))
     self.add_item(card)
 
@@ -547,11 +548,11 @@ class Wishlist(commands.Cog):
     channel = self.bot.get_channel(payload.channel_id)
 
     message = await channel.fetch_message(payload.message_id)
-    if not message.embeds:
+    if message.author.id != self.bot.user.id or not message.embeds:
       return
 
     embed = message.embeds[0]
-    if not embed.fields:
+    if embed.title not in ("Badge Correction!", "Badge Grant!") or not embed.fields:
       return
 
     badge_name = embed.fields[0].name.strip()
@@ -588,7 +589,7 @@ class Wishlist(commands.Cog):
             description=f"**{badge_name}** has been Added to your Wishlist and Locked (at owned Tiers) via your ✅ react!",
             color=discord.Color.green()
           )
-          embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+          embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
 
           for tier in range(current_max_tier + 1):
             if tier in owned_tiers:
@@ -624,8 +625,8 @@ class Wishlist(commands.Cog):
               description=f"**{badge_name}** has been removed from your Wishlist via your removal of the ✅ react!",
               color=discord.Color.green()
             )
-            embed.set_footer(
-              text="Note: You can use /settings to enable or disable these messages."
+            embed.add_field(name="\u200b", inline=False, 
+              value="Note: You can use `/settings` to enable or disable these messages."
             )
             for tier in range(current_max_tier + 1):
               if tier in owned_tiers:
@@ -1729,7 +1730,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
   def _build_container(self) -> discord.ui.Container:
     self._wrap_state()
 
-    container = BadgeContainer(color=discord.Color.blurple().value)
+    container = BadgeContainer(color=BADGE_ACCENT)
     container.add_item(discord.ui.TextDisplay(self._title_block()))
 
     if self._status:
@@ -1820,7 +1821,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
         if self._pick_limit:
           container.add_item(self._random_pick_row(partner))
         elif self._pick_notice:
-          container.add_item(discord.ui.TextDisplay(self._pick_notice))
+          container.add_notices(self._pick_notice)
 
 
       if total_pages > 1:
@@ -1879,6 +1880,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
     container.add_item(discord.ui.Separator())
     container.add_disabled_help()
+    container.add_hub_links(self, self.author_id, prestige=self.prestige_level, disabled=self._busy)
     container.add_item(action_row)
 
     return container

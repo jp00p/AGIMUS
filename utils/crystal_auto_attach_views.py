@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import TYPE_CHECKING
 
 from utils.component_layout import BadgeContainer
 import discord
@@ -9,11 +10,11 @@ from queries.trade_transactions import TradeConflict
 from utils.crystal_trade_views import ICON_DIR, add_button
 from utils.database import AgimusDB
 from utils.image_utils import generate_badge_collection_images, _get_collection_grid_layout
-from utils.prestige import PRESTIGE_TIERS
+from utils.prestige import PRESTIGE_TIERS, unlocked_prestige_tiers
+from utils.crystal_ui import PRIMARY, PrivateView, banner, permitted, directions, rarity_label
 
-
-PRIMARY = discord.ButtonStyle.primary
-GREEN = discord.ButtonStyle.success
+if TYPE_CHECKING:
+  from utils.crystal_hub_views import Screen as HubScreen
 
 
 def scope_label(scope):
@@ -23,6 +24,8 @@ def scope_label(scope):
 @dataclass(frozen=True)
 class Screen:
   name: str = "grid"
+  origin: "HubScreen | None" = None
+  previous: "Screen | None" = None
   scope: auto.BadgeSet | None = None
   type_id: int | None = None
   rank: int | None = None
@@ -36,76 +39,61 @@ class Screen:
   rule_id: int | None = None
 
 
-class AutoAttachView(discord.ui.DesignerView):
+class AutoAttachView(PrivateView):
   def __init__(self, user, screen, note=""):
-    super().__init__(timeout=600)
+    super().__init__(user.id)
     self.user = user
     self.screen = screen
+    self.prestige = screen.scope.prestige if screen.scope else (screen.origin.prestige if screen.origin else None)
     self.panel = BadgeContainer(color=discord.Color.teal().value)
     self.add_item(self.panel)
-    self.files = []
     self.plan = None
     self.note = note
-    self.transition_id = None
 
   async def interaction_check(self, interaction):
-    if interaction.user.id != self.user.id:
+    if not await super().interaction_check(interaction):
       return False
-    if self.transition_id is not None:
-      await interaction.response.defer()
+    await interaction.response.defer()
+    command = "crystals auto_attach_rules" if self.screen.name == "rules" else "crystals auto_attach"
+    if not await permitted(interaction, command):
+      await self.home(interaction, notice=directions(command))
       return False
-    self.transition_id = interaction.id
-    self.disable_all_items()
-    await interaction.response.edit_message(view=self)
     return True
 
-  async def on_error(self, error, item, interaction):
-    await super().on_error(error, item, interaction)
-    if interaction.id != self.transition_id:
-      return
-    recovery = AutoAttachView(self.user, self.screen)
-    recovery.heading("Refresh Needed")
-    recovery.text("Refresh to check the latest inventory and rule status.")
-    destination = "grid" if self.screen.scope else "rules"
-    recovery.button(recovery.close_row(), "Refresh", PRIMARY, name=destination, preview=False, page=0)
-    if not interaction.response.is_done():
-      await interaction.response.defer()
-    recovery.message = await interaction.edit_original_response(view=recovery, attachments=[])
-    self.stop()
+  async def home(self, interaction, *, notice=""):
+    await self.return_to(interaction, "auto", prestige=self.prestige, notice=notice)
 
-  async def on_timeout(self):
-    if self.transition_id is None and self.message is not None:
-      self.disable_all_items()
-      self.text("Session expired. Reopen `/crystals auto_attach` or `/crystals auto_attach_rules` to continue.")
-      try:
-        await self.message.edit(view=self)
-      except discord.NotFound:
-        pass
+  async def back(self, interaction):
+    s = self.screen
+    if s.previous:
+      await self.show(interaction, s.previous)
+    elif s.origin:
+      from utils.crystal_hub_views import CrystalHubView
+      await self.swap(interaction, await CrystalHubView.build(interaction, s.origin))
+    else:
+      await self.return_to(interaction, "auto")
 
   def heading(self, title):
-    self.text("# Auto Attach Crystals")
-    self.panel.add_item(discord.ui.Separator())
     self.text(f"## {title}")
+    if self.screen.name in ("rules", "pick", "stop"):
+      key = "rules" if self.screen.name != "pick" else "choose"
+      banner(self.panel, self.files, key, title)
     if self.note:
-      self.text(self.note)
+      self.panel.add_notices(self.note)
 
   def text(self, message):
     self.panel.add_item(discord.ui.TextDisplay(message))
 
   def row(self):
-    self.panel.add_item(discord.ui.Separator())
     row = discord.ui.ActionRow()
     self.panel.add_item(row)
     return row
 
-  async def close(self, interaction):
-    await interaction.delete_original_response()
-    self.stop()
-
-  def close_row(self):
-    row = self.row()
-    add_button(row, "Close", self.close, discord.ButtonStyle.danger)
-    return row
+  def navigation(self, *, receipt=False):
+    if receipt:
+      self.nav(self.panel, self.home, "Back to Auto Attach")
+    else:
+      self.nav(self.panel, self.back)
 
   def button(self, row, label, style=discord.ButtonStyle.secondary, **changes):
     add_button(row, label, partial(self.go, **changes), style)
@@ -122,7 +110,7 @@ class AutoAttachView(discord.ui.DesignerView):
   def pages(self, page, last, field, *, detail=""):
     if last or detail:
       label = f"Page {page + 1} of {last + 1}"
-      self.text(f"-# {detail} · {label}" if detail else f"-# {label}")
+      self.panel.add_notices(f"-# {detail} · {label}" if detail else f"-# {label}")
     if last:
       row = self.row()
       for label, delta in (("Previous", -1), ("Next", 1)):
@@ -130,12 +118,13 @@ class AutoAttachView(discord.ui.DesignerView):
         add_button(row, label, partial(self.go, **{field: target}), disabled=not 0 <= target <= last)
 
   async def go(self, interaction, **changes):
+    if changes.get("name") and changes["name"] != self.screen.name:
+      changes["previous"] = self.screen
     await self.show(interaction, replace(self.screen, **changes))
 
   async def show(self, interaction, screen, note=""):
     view = await build(self.user, screen, note)
-    view.message = await interaction.edit_original_response(view=view, attachments=[], files=view.files)
-    self.stop()
+    await self.swap(interaction, view)
 
   def options(self):
     s = self.screen
@@ -145,7 +134,7 @@ class AutoAttachView(discord.ui.DesignerView):
   async def rules(self, rules):
     self.heading("My Rules")
     if not rules:
-      self.text("You have no saved rules. Use `/crystals auto_attach` and choose a prestige tier, category, and set to get started.")
+      self.text("You have no saved rules. Use `Choose a Set` in Auto Attach to get started.")
       return
     last = (len(rules) - 1) // 25
     page = min(self.screen.page, last)
@@ -155,7 +144,7 @@ class AutoAttachView(discord.ui.DesignerView):
       mode = "Attach + Harmonize" if r["harmonize"] else "Attach only"
       options.append(discord.SelectOption(label=f"{r['name']} · {state}"[:100], value=str(r["id"]),
                                           description=f"{scope_label(auto.BadgeSet.from_rule(r))} · {mode}"[:100]))
-    self.text("Choose a rule to view its set, edit its Harmonization setting, or stop it. To change its destination, open the new set with `/crystals auto_attach`.")
+    self.text("Choose a rule to view its set, edit its Harmonization setting, or stop it. To change its destination, use `Choose a Set` in Auto Attach.")
     self.select("Choose a rule…", options, "rule_id", name="open_rule", page=0)
     self.pages(page, last, "page")
 
@@ -198,13 +187,13 @@ class AutoAttachView(discord.ui.DesignerView):
       self.files.extend(grid_files)
       self.panel.add_gallery(discord.MediaGalleryItem(url=f"attachment://{grid_files[0].filename}", description=title))
       if finished:
-        self.text(f"-# {ownership} · Page {page + 1} of {last + 1}")
+        self.panel.add_notices(f"-# {ownership} · Page {page + 1} of {last + 1}")
       else:
         self.pages(page, last, "grid_page", detail=ownership)
     else:
       self.text(f"You don’t own any badges in this set yet.\n-# {ownership}")
     if finished:
-      self.button(self.close_row(), "My Rules", PRIMARY, name="rules", page=0, rule_id=None)
+      self.navigation(receipt=True)
       return
     controls = self.row()
     if crystal and owned:
@@ -216,9 +205,14 @@ class AutoAttachView(discord.ui.DesignerView):
       self.button(actions, "Harmonize Existing", name="review", action="existing", save=False, existing=False, page=0)
       self.button(actions, "Auto Attach Incoming", PRIMARY, name="review", action="rule", save=True,
                   harmonize=bool(matching["harmonize"]) if matching else s.harmonize, existing=False, page=0)
-    if matching:
-      self.button(self.row(), "Stop Rule", name="stop", rule_id=matching["id"])
-    self.button(self.close_row(), "My Rules", PRIMARY, name="rules", page=0, rule_id=None)
+    show_rules = not s.previous or s.previous.name != "rules"
+    if matching or show_rules:
+      rules = self.row()
+      if matching:
+        self.button(rules, "Stop Rule", discord.ButtonStyle.danger, name="stop", rule_id=matching["id"])
+      if show_rules:
+        self.button(rules, "My Rules", name="rules", page=0, rule_id=None)
+    self.navigation()
 
   def picker(self, catalog):
     s = self.screen
@@ -229,17 +223,17 @@ class AutoAttachView(discord.ui.DesignerView):
       self.text("You have no Crystals available to attach.")
     ranks = {c["rank_value"]: c["rarity"] for c in catalog}
     if ranks:
-      self.select("Choose a rarity…", [discord.SelectOption(label=n, value=str(i), default=i == s.rank)
-                  for i, n in ranks.items()], "rank", page=0)
+      self.select("Choose a rarity…", [discord.SelectOption(label=rarity_label(n), value=str(i), default=i == s.rank)
+                  for i, n in sorted(ranks.items())], "rank", page=0)
     items = [c for c in catalog if c["rank_value"] == s.rank]
     if items:
       last = (len(items) - 1) // 25
       page = min(s.page, last)
-      self.select("Choose a Crystal…", [discord.SelectOption(label=c["name"], value=str(c["id"]),
+      self.select("Choose a Crystal…", [discord.SelectOption(label=c["name"][:100], value=str(c["id"]),
         description=f"{c['copies']} available") for c in items[page * 25:page * 25 + 25]], "type_id",
         name="grid", preview=False, page=0, rule_id=None)
       self.pages(page, last, "page")
-    self.button(self.close_row(), "Back to Set", name="grid", page=0)
+    self.navigation()
 
   def review(self, crystal):
     s, p = self.screen, self.plan
@@ -248,8 +242,10 @@ class AutoAttachView(discord.ui.DesignerView):
     self.heading(f"Review · {crystal['name']}")
     self.text(f"**{scope_label(s.scope)}**")
     if bulk:
-      self.text(f"**{len(p.pairs)} permanent attachments** · {p.available} copies available · {p.targets} eligible badges. "
-                f"{p.reserved} copies set aside for trades or Rematerialization.")
+      self.panel.add_notices(f"⚠️ **Attaching a copy is permanent.** This will attach {len(p.pairs)} "
+                             f"{'copy' if len(p.pairs) == 1 else 'copies'}. ⚠️")
+      self.text(f"{p.available} available · {p.targets} eligible badges · "
+                f"{p.reserved} set aside for trades or Rematerialization.")
       if s.harmonize:
         self.text(f"New attachments will display immediately. {sum(old is not None for _, _, old in p.pairs)} will replace a displayed effect.")
     if existing or (bulk and s.existing):
@@ -271,11 +267,11 @@ class AutoAttachView(discord.ui.DesignerView):
       self.pages(page, last, "page")
     if not existing:
       opts = self.row()
-      self.button(opts, f"Harmonize new: {'On' if s.harmonize else 'Off'}", harmonize=not s.harmonize, page=0)
+      self.button(opts, f"Harmonize New · {'On' if s.harmonize else 'Off'}", harmonize=not s.harmonize, page=0)
       if s.action == "bulk":
-        self.button(opts, f"Harmonize existing: {'On' if s.existing else 'Off'}", existing=not s.existing, page=0)
-        self.button(opts, f"Save incoming rule: {'On' if s.save else 'Off'}", save=not s.save, page=0)
-    actions = self.close_row()
+        self.button(opts, f"Harmonize Existing · {'On' if s.existing else 'Off'}", existing=not s.existing, page=0)
+        self.button(opts, f"Save Incoming Rule · {'On' if s.save else 'Off'}", save=not s.save, page=0)
+    actions = self.row()
     replace_rule = saving and p.prior and auto.BadgeSet.from_rule(p.prior) != s.scope
     if replace_rule:
       label = "Confirm & Replace Rule"
@@ -286,19 +282,25 @@ class AutoAttachView(discord.ui.DesignerView):
     elif p.switches:
       label = f"Harmonize {len(p.switches)}"
     else:
-      label = "Save Rule" if saving else "No eligible badges"
-    self.button(actions, "Back to Set", name="grid", page=0)
-    add_button(actions, label, self.confirm, GREEN, disabled=not (p.pairs or p.switches or saving))
+      label = "Save Rule" if saving else "No Eligible Badges"
+    enabled = bool(p.pairs or p.switches or saving)
+    add_button(actions, label, self.confirm, PRIMARY, disabled=not enabled)
+    if not enabled:
+      self.panel.add_notices("No badges can be updated with these settings. Choose another Crystal or change the options.")
+    self.navigation()
 
   async def confirm(self, interaction):
     s = self.screen
+    if s.scope.prestige not in await unlocked_prestige_tiers(self.user.id):
+      await self.home(interaction, notice="Choose an available prestige tier.")
+      return
     try:
       plan = await auto.apply_review(str(self.user.id), s.scope, s.type_id, self.plan, save=s.save, **self.options())
     except TradeConflict as exc:
       await self.show(interaction, replace(s, page=0), str(exc))
       return
     activated = len(plan.switches) + (len(plan.pairs) if s.harmonize else 0)
-    detail = f"Attached **{len(plan.pairs)}** · Harmonized **{activated}**."
+    detail = f"**{self.selected_name}** · Attached **{len(plan.pairs)}** · Harmonized **{activated}**."
     if s.save:
       detail += " Incoming rule saved."
     changed = {badge for _, badge, _ in plan.pairs} | {badge for badge, _, _ in plan.switches}
@@ -309,7 +311,11 @@ class AutoAttachView(discord.ui.DesignerView):
 
   async def remove(self, interaction):
     stopped = await auto.stop_rule(str(self.user.id), self.screen.rule_id)
-    await self.show(interaction, Screen(name="rules"), "Rule stopped." if stopped else "That rule was already changed.")
+    view = AutoAttachView(self.user, self.screen)
+    view.heading("Rule Stopped" if stopped else "Rule Changed")
+    view.text(f"**{self.selected_name}** · {scope_label(self.screen.scope)}")
+    view.navigation(receipt=True)
+    await self.swap(interaction, view)
 
 
 async def build(user, screen, note=""):
@@ -318,21 +324,23 @@ async def build(user, screen, note=""):
     rules = await auto.rules_for(db, owner)
   rule = next((r for r in rules if r["id"] == screen.rule_id), None)
   if screen.name in ("open_rule", "stop") and not rule:
-    screen, note = Screen(name="rules"), "That rule has changed. Choose a current rule."
+    screen, note = Screen(name="rules", origin=screen.origin), "That rule has changed. Choose a current rule."
   if screen.name == "open_rule":
-    screen = Screen(scope=auto.BadgeSet.from_rule(rule), type_id=rule["crystal_type_id"], harmonize=bool(rule["harmonize"]))
+    screen = Screen(origin=screen.origin, previous=screen.previous, scope=auto.BadgeSet.from_rule(rule), type_id=rule["crystal_type_id"], harmonize=bool(rule["harmonize"]))
+  if screen.scope and screen.scope.prestige not in await unlocked_prestige_tiers(user.id):
+    screen, note = Screen(name="rules", origin=screen.origin), "That tier is no longer available."
   view = AutoAttachView(user, screen, note)
   if screen.name == "rules":
     await view.rules(rules)
-    view.close_row()
+    view.navigation()
     return view
   if screen.name == "stop":
     view.heading("Stop Auto Attach?")
     view.text(f"**{rule['name']}** · {scope_label(auto.BadgeSet.from_rule(rule))}\nExisting attachments and displayed effects stay in place.")
     row = view.row()
     add_button(row, "Stop Rule", view.remove, discord.ButtonStyle.danger)
-    view.button(row, "Back", name="open_rule")
-    view.close_row()
+    view.selected_name = rule["name"]
+    view.navigation()
     return view
   catalog = await auto.catalog(owner)
   if screen.name == "pick":
@@ -342,6 +350,7 @@ async def build(user, screen, note=""):
   if screen.name == "review":
     async with AgimusDB(dictionary=True) as db:
       view.plan = await auto.read_plan(db, owner, screen.scope, screen.type_id, **view.options())
+    view.selected_name = crystal["name"]
     view.review(crystal)
     return view
   async with AgimusDB(dictionary=True) as db:

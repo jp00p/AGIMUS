@@ -110,7 +110,7 @@ async def db_complete_rematerialization(session_id, owner_id, expected_ids, requ
     await db.execute("SELECT crystal_instance_id FROM crystal_rematerialization_items WHERE rematerialization_id = %s ORDER BY crystal_instance_id FOR UPDATE", (session_id,))
     ids = tuple(row["crystal_instance_id"] for row in await db.fetchall())
     if len(ids) != required_count or ids != tuple(sorted(expected_ids)):
-      raise TradeConflict("The selected crystals changed. Start a new rematerialization session.")
+      raise TradeConflict("The selected Crystals changed. Start a new rematerialization session.")
     await db.execute(f"""
       SELECT ci.id FROM crystal_instances ci
       WHERE ci.id IN ({placeholders(ids)}) AND ci.owner_discord_id = %s
@@ -118,10 +118,10 @@ async def db_complete_rematerialization(session_id, owner_id, expected_ids, requ
         AND {LOOSE} ORDER BY ci.id FOR UPDATE
     """, (*ids, owner, session["source_rank_id"]))
     if len(await db.fetchall()) != len(ids):
-      raise TradeConflict("A selected crystal is no longer available in your inventory. Start a new rematerialization session.")
+      raise TradeConflict("A selected Crystal is no longer available in your inventory. Start a new rematerialization session.")
     reward = await db_select_random_crystal_type_by_rarity_rank(session["target_rank_id"], cursor=db)
     if not reward:
-      raise TradeConflict("No crystal types exist for the target rarity.")
+      raise TradeConflict("No Crystal types exist for the target rarity.")
     await db.execute(f"UPDATE crystal_instances SET status = 'dematerialized' WHERE id IN ({placeholders(ids)})", ids)
     await db.executemany("INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id) VALUES (%s, 'dematerialized', %s)",
                          [(instance_id, owner) for instance_id in ids])

@@ -118,7 +118,7 @@ async def xpinfo_channels(ctx:discord.ApplicationContext, public:str):
     inline=False
   )
   embed.set_image(url=f"attachment://{discord_image.filename}")
-  embed.set_footer(text=f"{sum(values)} total messages analyzed over the past 90 days.\nUse /xpinfo to generate your own!")
+  embed.add_field(name="\u200b", inline=False, value=f"{sum(values)} total messages analyzed over the past 90 days.\nUse `/xpinfo` to generate your own!")
   if public:
     await ctx.followup.send(embed=discord.Embed(title="Info Sent To Channel!", color=discord.Color.blurple()))
     await ctx.channel.send(embed=embed, file=discord_image)
@@ -303,11 +303,11 @@ async def xpinfo_activity(ctx:discord.ApplicationContext, public:str):
     inline=False
   )
   embed.set_image(url=f"attachment://{discord_image.filename}")
-  embed.set_footer(
-    text=f"{total_actions} total actions analyzed over the past 30 days.\n"
+  embed.add_field(name="\u200b", inline=False, 
+    value=f"{total_actions} total actions analyzed over the past 30 days.\n"
           "Includes all XP actions i.e. Posts, Reacts, Bot Games, etc.\n"
           "Dates given are in `US/Pacific` time.\n"
-          "Use /xpinfo to generate your own!"
+          "Use `/xpinfo` to generate your own!"
   )
   if public:
     await ctx.followup.send(embed=discord.Embed(title="Info Sent To Channel!", color=discord.Color.blurple()))

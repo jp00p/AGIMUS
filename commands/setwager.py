@@ -9,7 +9,7 @@ wager_choices = [1, 5, 10, 25, 50, 100]
 
 @bot.slash_command(
   name="setwager",
-  description="Set your default wager for /poker and /slots"
+  description="Set your default wager for `/poker` and `/slots`"
 )
 @option(
   name="wager",

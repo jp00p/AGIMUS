@@ -17,6 +17,9 @@ from utils.echelon_rewards import get_user_prestige_level, award_initial_welcome
   award_possible_crystal_pattern_buffer, award_special_badge_prestige_echoes
 from utils.prestige import PRESTIGE_TIERS, PRESTIGE_THEMES
 from utils.image_utils import generate_badge_preview
+from utils.component_layout import BadgeContainer
+from utils.crystal_ui import OpenCrystalHub
+from utils.public_badge_views import AddToWishlist, OpenBadgeHub, badge_launcher
 
 # Load level up messages
 with open("./data/level_up_messages.json") as f:
@@ -32,7 +35,7 @@ async def _resolve_badge_ping_target(member: discord.abc.User) -> str:
   user_details = await get_user(member.id)
   if user_details.get("ping_on_badge", True):
     return member.mention
-  return member.display_name
+  return discord.utils.escape_markdown(discord.utils.escape_mentions(member.display_name))
 
 
 # ____  _____________     _____                           .___.__
@@ -130,136 +133,98 @@ async def handle_user_level_up(member: discord.User, level: int, source = None):
   if awarded_buffer_pattern:
     await post_buffer_pattern_acquired_embed(member, level, awarded_buffer_pattern)
 
-async def post_level_up_embed(member: discord.User, level: int, badge_data: dict, source_details = None):
-  """
-  Build and send a level-up notification embed to the XP notification channel.
-  """
-  mention = await _resolve_badge_ping_target(member)
+def _award_mentions(member, mention):
+  return discord.AllowedMentions(everyone=False, roles=False, users=[member] if mention == member.mention else False)
 
-  badge_prestige = badge_data['prestige_level']
-  level_up_msg = f"**{random.choice(random_level_up_messages['messages']).format(user=mention, level=level, prev_level=(level-1))}**"
 
-  discord_file, attachment_url = await generate_badge_preview(member.id, badge_data, theme='teal')
-
-  embed_description = f"{mention} has reached **Echelon {level}** and earned a Badge [{PRESTIGE_TIERS[badge_prestige]} Tier])!"
-  if badge_data.get('was_on_wishlist', False):
-    embed_description += f"\n\nIt was also on their ✨ **wishlist** ✨! {get_emoji('picard_yes_happy_celebrate')}"
-
-  embed_color = discord.Color.teal()
-  if badge_prestige > 0:
-    prestige_color = PRESTIGE_THEMES[badge_prestige]['primary']
-    embed_color = discord.Color.from_rgb(prestige_color[0], prestige_color[1], prestige_color[2])
-
-  embed=discord.Embed(
-    title="Echelon Level Up!",
-    description=embed_description,
-    color=embed_color
+async def _send_level_card(member, mention, title, flavor, badge_data, source_details, *, color, details="", footer=""):
+  card = BadgeContainer(color=color)
+  card.add_text(f"# {title}")
+  card.add_separator()
+  card.add_section(
+    discord.ui.TextDisplay(f"## {flavor}"),
+    accessory=discord.ui.Thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
   )
-  embed.set_image(url=attachment_url)
-  embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
-  embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  if source_details:
-    embed.add_field(name="Echelon Level Source", value=source_details)
-  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
+  if details:
+    card.add_text(details)
 
-  notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
-  message = await notification_channel.send(content=f"## {level_up_msg}", file=discord_file, embed=embed)
-  # Add + emoji so that users can add it as well to add the badge to their wishlist
-  await message.add_reaction("✅")
-
-
-async def post_prestige_advancement_embed(member: discord.Member, level: int, new_prestige: int, badge_data: dict, source_details = None):
-  """
-  Builds and sends a celebratory embed to mark the user's advancement to a new prestige tier.
-  This replaces the regular level-up embed when a prestige tier is reached for the first time.
-
-  Args:
-    member (discord.Member): The user who advanced.
-    new_prestige (int): The prestige tier the user just reached.
-  """
-  mention = await _resolve_badge_ping_target(member)
-
-  prestige_name = PRESTIGE_TIERS.get(new_prestige, f"Prestige {new_prestige}")
-  old_prestige_name = PRESTIGE_TIERS.get(new_prestige - 1, "Standard")
-
-  prestige_msg = f"## STRANGE ENERGIES AFOOT! {mention} is entering boundary-space upon reaching **Echelon {level}**!!!"
-
-  discord_file, attachment_url = await generate_badge_preview(member.id, badge_data, theme='teal')
-
-  title = f"Echelon {level} and {prestige_name} Tier Unlocked!"
-  description = (
-    f"{mention} has ascended to the **{prestige_name} Prestige Tier!**"
-    f"\n\nThey have reached **Echelon {level}** and have received their first **{prestige_name}** Badge!"
-    f"\n\nThis also means they're within the *Prestige Quantum Improbability Field*..."
-    f"\n\nAs they continue to advance into {prestige_name} the pull grows ever larger as the odds warp and skew! "
-    f"Their chances of receiving *{old_prestige_name}* badges lessen while chances of receiving *{prestige_name}* badges strengthen!"
-  )
-
-  prestige_color = PRESTIGE_THEMES[new_prestige]['primary']
-  embed = discord.Embed(
-    title=title,
-    description=description,
-    color=discord.Color.from_rgb(prestige_color[0], prestige_color[1], prestige_color[2])
-  )
-  embed.set_image(url=attachment_url)
-  embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"])) # TODO: Randomized special image here
-  embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  if source_details:
-    embed.add_field(name="Echelon Level Source", value=source_details)
-  embed.set_footer(text="Echoes of their past have carried forward — Any special badges they've acquired have ascended alongside them!")
-
-  notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
-  await notification_channel.send(content=prestige_msg, file=discord_file, embed=embed)
-
-
-async def post_first_level_welcome_embed(member, badge_data, source_details = None):
-  """
-  Builds and sends a celebratory embed to mark the user's initialization to the Echelon System.
-
-  Args:
-    member (discord.Member): The user who advanced.
-    badge_data: The badge_data for the standard FOD Welcome badge, or None if they've migrated from the old Legacy system
-  """
-  mention = await _resolve_badge_ping_target(member)
-
-  notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
-  agimus_announcement_channel = bot.get_channel(get_channel_id(config["agimus_announcement_channel"]))
-
+  files = []
+  controls = []
   if badge_data:
-    prestige_msg = f"## TRANSPORTER SIGNAL INBOUND! {mention}, welcome to Echelon 1!!!"
-    discord_file, attachment_url = await generate_badge_preview(member.id, badge_data, theme='teal')
-    embed = discord.Embed(
-      title="Echelon 1!",
-      description=f"Enter, Friend! Welcome aboard {mention}! You've materialized onto The Hood's Transporter Pad and been inducted into **Echelon 1**!"
-                  "\n\nYour activity on The Hood earns you optional XP and Badges you can collect and trade to other crew members (for funzies)!",
-      color=discord.Color.green()
-    )
-    embed.set_image(url=attachment_url)
-    embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"])) # TODO: Randomized special image here
-    embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-    if source_details:
-      embed.add_field(name="Echelon Level Source", value=source_details)
-    embed.set_footer(text="You can opt-out of the Echelon System by using `/settings` at any time if so desired.")
-    await notification_channel.send(content=prestige_msg, file=discord_file, embed=embed)
+    preview, url = await generate_badge_preview(member.id, badge_data, theme="teal")
+    files.append(preview)
+    tier = PRESTIGE_TIERS[badge_data["prestige_level"]]
+    name = discord.utils.escape_markdown(badge_data["badge_name"])
+    link = f"[{name}]({badge_data['badge_url']})" if badge_data.get("badge_url") else name
+    card.add_separator()
+    card.add_text("# Badge Details")
+    card.add_text(f"**Badge:** {link}\n**Tier:** {tier}")
+    if badge_data.get("was_on_wishlist"):
+      card.add_text(f"It was on their ✨ **wishlist** ✨! {get_emoji('picard_yes_happy_celebrate')}")
+    card.add_gallery(discord.MediaGalleryItem(url=url, description=badge_data["badge_name"]))
+    if not badge_data["special"]:
+      controls.append(AddToWishlist(badge_data["badge_info_id"]))
   else:
-    prestige_msg = f"## TRANSPORTER SIGNAL CONVERSION COMPLETE! {mention}, welcome to Echelon 1!!!"
-    embed = discord.Embed(
-      title="Echelon 1!",
-      description=f"Re-sequencing {mention}'s pattern finalized! You've been converted from the Legacy XP System and initialized at **Echelon 1**!"
-                  "\n\nVery exciting. Your Legacy XP has been retained for bragging rights (viewable through `/profile`), and worry not, all of your existing badges are intact at the Standard Prestige Tier."
-                  f"\n\nBe sure to check out the details of the new system over at {agimus_announcement_channel.mention}",
-      color=discord.Color.green()
+    card.add_gallery(discord.MediaGalleryItem(url="https://i.imgur.com/3ALMc8V.png"))
+
+  if source_details:
+    card.add_text(f"**Echelon Level Source:** {source_details}")
+  card.add_notices(footer, "-# Manage XP and notifications with `/settings`.")
+  card.add_row(*controls, OpenBadgeHub())
+  channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
+  await channel.send(
+    view=discord.ui.DesignerView(card, timeout=None, store=False),
+    files=files, allowed_mentions=_award_mentions(member, mention)
+  )
+
+
+async def post_level_up_embed(member: discord.User, level: int, badge_data: dict, source_details=None):
+  mention = await _resolve_badge_ping_target(member)
+  flavor = random.choice(random_level_up_messages["messages"]).format(
+    user=mention, level=level, prev_level=level - 1
+  )
+  tier = badge_data["prestige_level"]
+  color = discord.Color.from_rgb(*PRESTIGE_THEMES[tier]["primary"][:3]) if tier else discord.Color.teal()
+  await _send_level_card(member, mention, "Echelon Level Up!", flavor, badge_data, source_details, color=color)
+
+
+async def post_prestige_advancement_embed(member: discord.Member, level: int, new_prestige: int, badge_data: dict, source_details=None):
+  mention = await _resolve_badge_ping_target(member)
+  tier = PRESTIGE_TIERS[new_prestige]
+  previous = PRESTIGE_TIERS[new_prestige - 1]
+  await _send_level_card(
+    member, mention, f"Echelon {level} and {tier} Tier Unlocked!",
+    f"**STRANGE ENERGIES AFOOT!** {mention} has entered boundary-space and earned their first **{tier}** Badge!",
+    badge_data, source_details, color=discord.Color.from_rgb(*PRESTIGE_THEMES[new_prestige]["primary"][:3]),
+    details=(
+      f"Inside the *Prestige Quantum Improbability Field*, every level makes **{tier}** badges more likely "
+      f"and **{previous}** badges less likely."
+    ),
+    footer="-# Echoes of their past have carried forward. Their special badges have ascended alongside them!"
+  )
+
+
+async def post_first_level_welcome_embed(member, badge_data, source_details=None):
+  mention = await _resolve_badge_ping_target(member)
+  if badge_data:
+    flavor = f"**TRANSPORTER SIGNAL INBOUND!** Welcome aboard The Hood, {mention}!"
+    details = "Your activity aboard The Hood earns you XP and Badges you can collect and trade with other crew members."
+  else:
+    channel = bot.get_channel(get_channel_id(config["agimus_announcement_channel"]))
+    flavor = f"**TRANSPORTER SIGNAL CONVERSION COMPLETE!** Welcome to the Echelon System, {mention}!"
+    details = (
+      "Your Legacy XP is still available in `/profile` for bragging rights. Your existing badges remain at the "
+      f"Standard Prestige Tier. Read about the new system in {channel.mention}."
     )
-    embed.set_image(url="https://i.imgur.com/3ALMc8V.png")
-    embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"])) # TODO: Randomized special image here
-    if source_details:
-      embed.add_field(name="Echelon Level Source", value=source_details)
-    embed.set_footer(text="You can opt-out of the Echelon System by using `/settings` at any time if so desired.")
-    await notification_channel.send(content=prestige_msg, embed=embed)
+  await _send_level_card(
+    member, mention, "Echelon 1!", flavor, badge_data, source_details, color=discord.Color.green(),
+    details=details, footer="-# Participation in the Echelon System is optional."
+  )
+
 
 async def post_buffer_pattern_acquired_embed(member: discord.Member, level: int, number_of_patterns: int = 1):
   """
-  Sends a special embed to the XP notification channel announcing that the user
+  Sends a public card to the XP notification channel announcing that the user
   has acquired a Crystal Pattern Buffer.
 
   If they received more than one (only currently occurs when they first hit Echelon 1),
@@ -269,30 +234,30 @@ async def post_buffer_pattern_acquired_embed(member: discord.Member, level: int,
 
   gelrak_v = await bot.fetch_channel(get_channel_id("gelrak-v"))
 
-  embed = None
+  card = BadgeContainer(color=discord.Color.teal())
   if level > 1:
-    embed = discord.Embed(
-      title="Crystal Pattern Buffer Acquired!",
-      description=f"{mention} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Crystal Pattern Buffer** when they reached Echelon {level}!\n\nThey can now use it to replicate a Crystal from scratch over in {gelrak_v.mention}!",
-      color=discord.Color.teal()
-    )
+    card.add_text("## Crystal Pattern Buffer Acquired!")
+    card.add_separator()
+    card.add_text(f"{mention} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Crystal Pattern Buffer** "
+                  f"when they reached Echelon {level}!\n\nThey can now use it to replicate a Crystal from scratch over in {gelrak_v.mention}!")
   else:
-    embed = discord.Embed(
-      title="Crystal Pattern Buffers Acquired!",
-      description=f"{mention} materialized onto the transporter pad with **{number_of_patterns} Crystal Pattern Buffers** in their hands when they reached Echelon {level}!\n\n"
-                  f"They can now use them to replicate **{number_of_patterns}** Crystals from scratch over in {gelrak_v.mention}!",
-      color=discord.Color.teal()
-    )
-  embed.set_image(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS))
-  embed.set_footer(text="Use  `/crystals replicate` to materialize a freshly minted Crystal!")
+    card.add_text("## Crystal Pattern Buffers Acquired!")
+    card.add_separator()
+    card.add_text(f"{mention} materialized onto the transporter pad with **{number_of_patterns} Crystal Pattern Buffers** "
+                  f"in their hands when they reached Echelon {level}!\n\n"
+                  f"They can now use them to replicate **{number_of_patterns}** Crystals from scratch over in {gelrak_v.mention}!")
+  card.add_gallery(discord.MediaGalleryItem(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS)))
+  card.add_notices("-# Use `/crystals` → **Replicator** to materialize a freshly minted Crystal!")
+  card.add_row(OpenCrystalHub())
   notification_channel = bot.get_channel(get_channel_id(config['handlers']['xp']['notification_channel']))
-  await notification_channel.send(embed=embed)
+  mentions = _award_mentions(member, mention)
+  await notification_channel.send(view=discord.ui.DesignerView(card, timeout=None, store=False), allowed_mentions=mentions)
   buffer_awardee = await get_user(member.id)
   if (buffer_awardee['pattern_buffer']):
     try:
       dm_embed = discord.Embed(
         title = "Crystal Pattern Buffer Acquired!",
-        description = f"You have acquired a Crystal Pattern Buffer! Go to {gelrak_v.mention} and use `/crystals replicate` to materialize it.",
+        description = f"You have acquired a Crystal Pattern Buffer!\n-# Go to {gelrak_v.mention} and use `/crystals` → **Replicator** to materialize it.",
         color = discord.Color.teal()
       )
       dm_embed.set_image(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS))
@@ -361,10 +326,10 @@ async def post_badge_repair_embed(member: discord.User, badge_data: dict, reason
   embed.set_image(url=attachment_url)
   embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
   embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
+  embed.add_field(name="\u200b", inline=False, value="Browse your badges with `/badges` · Manage notifications with `/settings`")
 
   notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
-  message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Correction", file=discord_file, embed=embed)
+  message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Correction", file=discord_file, embed=embed, view=badge_launcher())
   # Add + emoji so that users can add it as well to add the badge to their wishlist
   await message.add_reaction("✅")
 
@@ -397,10 +362,10 @@ async def post_badge_grant_embed(member: discord.User, badge_data: dict, reason:
   embed.set_image(url=attachment_url)
   embed.set_thumbnail(url=random.choice(config["handlers"]["xp"]["celebration_images"]))
   embed.add_field(name=badge_data['badge_name'], value=badge_data['badge_url'], inline=False)
-  embed.set_footer(text="Browse your badges with /badges · Manage notifications with /settings")
+  embed.add_field(name="\u200b", inline=False, value="Browse your badges with `/badges` · Manage notifications with `/settings`")
 
   notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
-  message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Grant!", file=discord_file, embed=embed)
+  message = await notification_channel.send(content=f"## {mention}: You've Received A Badge Grant!", file=discord_file, embed=embed, view=badge_launcher())
   # Add + emoji so that users can add it as well to add the badge to their wishlist
   await message.add_reaction("✅")
 

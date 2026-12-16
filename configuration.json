@@ -387,28 +387,78 @@
       "enabled": true,
       "parameters": []
     },
+    "badges lookup": {
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
+      ],
+      "enabled": true,
+      "parameters": []
+    },
+    "badges collection": {
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
+      ],
+      "enabled": true,
+      "parameters": []
+    },
     "badges completion": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
       ],
       "enabled": true,
       "parameters": []
     },
     "badges sets": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
       ],
       "enabled": true,
       "parameters": []
     },
     "badges spotlight": {
-      "channels": [],
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
+      ],
       "enabled": true,
       "parameters": []
     },
@@ -433,11 +483,16 @@
       "parameters": []
     },
     "badges unowned": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
+      "blocked_channels": [
+        "neelixs-morale-office",
+        "plasma-vent",
+        "counselor-trois-waiting-room",
+        "peoples-resistance-front-of-bajor",
+        "heuristic-associative-pathways",
+        "behind-the-visor",
+        "garaks-tailor-shop",
+        "the-next-next-generation",
+        "sicks-bay"
       ],
       "enabled": true,
       "parameters": []
@@ -1104,45 +1159,25 @@
       "parameters": []
     },
     "wishlist display": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
-      ],
+      "channels": [],
       "enabled": true,
       "data": null,
       "parameters": []
     },
     "wishlist dismissals": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
-      ],
+      "channels": [],
       "enabled": true,
       "data": null,
       "parameters": []
     },
     "wishlist matches": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
-      ],
+      "channels": [],
       "enabled": true,
       "data": null,
       "parameters": []
     },
     "wishlist opt_out": {
-      "channels": [
-        "badgeys-badges",
-        "bahrats-bazaar",
-        "gelrak-v",
-        "zeks-table"
-      ],
+      "channels": [],
       "enabled": true,
       "data": null,
       "parameters": []

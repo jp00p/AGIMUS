@@ -331,7 +331,7 @@ class Shop(commands.Cog):
     with open(config["commands"]["shop"]["data"], "r") as f:
       self.shop_data = json.load(f)
 
-  shop = discord.SlashCommandGroup("shop", "Commands for purchasing /profile items")
+  shop = discord.SlashCommandGroup("shop", "Commands for purchasing `/profile` items")
 
   def _get_items_for_category(self, category: str) -> list[dict]:
     raw = self.shop_data[category]

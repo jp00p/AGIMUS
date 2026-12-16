@@ -249,6 +249,37 @@ async def db_get_user_attuned_and_harmonized_crystals(user_discord_id: str) -> l
     await db.execute(sql, (user_discord_id,))
     return await db.fetchall()
 
+async def db_get_lab_crystals(user_id: int, prestige: int) -> list[dict]:
+  """Available copies are global. Attached effects follow the current owner and tier of a badge."""
+  sql = """
+    SELECT ct.id AS crystal_type_id, ct.name AS crystal_name, ct.effect, ct.description,
+           ct.icon, ct.rarity_rank, cr.name AS rarity_name, cr.emoji, totals.available, totals.attached
+    FROM (
+      SELECT crystal_type_id, SUM(available) AS available, SUM(attached) AS attached
+      FROM (
+        SELECT crystal_type_id, COUNT(*) AS available, 0 AS attached
+        FROM crystal_instances
+        WHERE owner_discord_id = %s AND status = 'available'
+        GROUP BY crystal_type_id
+        UNION ALL
+        SELECT ci.crystal_type_id, 0, COUNT(DISTINCT b.id)
+        FROM badge_instances b
+        JOIN badge_crystals bc ON bc.badge_instance_id = b.id
+        JOIN crystal_instances ci ON ci.id = bc.crystal_instance_id
+        WHERE b.owner_discord_id = %s AND b.active AND b.prestige_level = %s
+        GROUP BY ci.crystal_type_id
+      ) AS copies
+      GROUP BY crystal_type_id
+    ) AS totals
+    JOIN crystal_types ct ON ct.id = totals.crystal_type_id
+    JOIN crystal_ranks cr ON cr.rarity_rank = ct.rarity_rank
+    ORDER BY ct.name
+  """
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute(sql, (user_id, user_id, prestige))
+    return await db.fetchall()
+
+
 async def db_get_user_unattuned_crystals(user_discord_id: str) -> list[dict]:
   sql = """
     SELECT
@@ -342,6 +373,7 @@ async def db_get_unattuned_crystals_by_type(user_discord_id: str, crystal_type_i
       ct.id AS crystal_type_id,
       ct.name AS crystal_name,
       ct.description,
+      ct.icon,
       ct.effect,
       ct.rarity_rank,
 
@@ -354,7 +386,7 @@ async def db_get_unattuned_crystals_by_type(user_discord_id: str, crystal_type_i
     WHERE ci.owner_discord_id = %s
       AND ci.status = 'available'
       AND ct.id = %s
-    ORDER BY ci.created_at ASC
+    ORDER BY ci.created_at ASC, ci.id ASC
     LIMIT 1
   """
   async with AgimusDB(dictionary=True) as db:
@@ -501,7 +533,7 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
   """Spend buffers and mint the entire batch atomically; None means insufficient buffers."""
   quantity = len(crystal_type_ids)
   if not 1 <= quantity <= MAX_REPLICATION_QUANTITY:
-    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
+    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} Crystals.")
 
   async with AgimusTransactionDB(dictionary=True) as db:
     await db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")

@@ -92,7 +92,7 @@ class Debug(commands.Cog):
 
   debug_group = discord.SlashCommandGroup("debug", "Admin Commands for Debugging.")
 
-  @debug_group.command(name="crystallize", description="Attach a crystal to a user's badge")
+  @debug_group.command(name="crystallize", description="Attach a Crystal to a user's badge")
   @option(
     "user",
     discord.User,
@@ -145,7 +145,7 @@ class Debug(commands.Cog):
     # Step 3: Create and attach the crystal
     crystal = await create_new_crystal_instance(user.id, crystal_type_id)
     if not crystal:
-      embed = discord.Embed(title="Unable to Create Crystal Instance", description="⚠️ Something went wrong when trying to create the crystal instance.", color=discord.Color.red())
+      embed = discord.Embed(title="Unable to Create Crystal Instance", description="⚠️ Something went wrong when trying to create the Crystal instance.", color=discord.Color.red())
       return await ctx.respond(embed=embed, ephemeral=True)
 
     canceled_trades = await attune_crystal_to_badge(crystal["crystal_instance_id"], instance["badge_instance_id"], user.id)
@@ -200,10 +200,10 @@ class Debug(commands.Cog):
     await ctx.respond(embed=embed, ephemeral=True)
 
   @debug_group.command(name="grant_unattached_crystals", description="(DEBUG) Grant unattuned Crystal(s) to a user.")
-  @option("user", discord.User, description="User to receive crystal(s)", required=True)
+  @option("user", discord.User, description="User to receive Crystal(s)", required=True)
   @option("rarity", str, description="Rarity of the Crystal", required=True, autocomplete=autocomplete_crystal_rarities)
   @option("crystal", int, description="Crystal Type to grant", required=True, autocomplete=autocomplete_crystals_by_rarity)
-  @option("amount", int, description="Number of crystals to grant", required=True, min_value=1, max_value=50)
+  @option("amount", int, description="Number of Crystals to grant", required=True, min_value=1, max_value=50)
   async def grant_unattached_crystals(self, ctx, user: discord.User, rarity: str, crystal: int, amount: int):
     await ctx.defer(ephemeral=True)
 
@@ -212,7 +212,7 @@ class Debug(commands.Cog):
       return await ctx.respond(
         embed=discord.Embed(
           title="❌ Invalid Crystal Type",
-          description="Could not locate that crystal type.",
+          description="Could not locate that Crystal type.",
           color=discord.Color.red()
         ),
         ephemeral=True
@@ -224,7 +224,7 @@ class Debug(commands.Cog):
     embed = discord.Embed(
       title="✅ Crystals Granted",
       description=(
-        f"Granted **{amount}**x unattuned {crystal_type['emoji']} **{crystal_type['name']}** crystal(s)\n"
+        f"Granted **{amount}**x unattuned {crystal_type['emoji']} **{crystal_type['name']}** Crystal(s)\n"
         f"to {user.mention} (Rarity: *{crystal_type['rarity_name']}*)"
       ),
       color=discord.Color.green()
@@ -316,7 +316,7 @@ class Debug(commands.Cog):
     )
     await ctx.respond(embed=embed, ephemeral=True)
 
-  @debug_group.command(name="echelon_force_buffer_roll", description="Force a crystal buffer roll.")
+  @debug_group.command(name="echelon_force_buffer_roll", description="Force a Crystal buffer roll.")
   @option("user", discord.User, description="The user.", required=True)
   async def echelon_force_buffer_roll(self, ctx, user: discord.User):
     await ctx.defer(ephemeral=True)

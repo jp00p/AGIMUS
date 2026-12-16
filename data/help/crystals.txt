@@ -1,23 +1,27 @@
-## Crystals!
-Everybody loves crystals!
+## Crystals Hub
+Use `/crystals` to open your private hub. Crystals add visual effects to badges. You can attach several types to one badge and choose which one to display.
 
-Crystals add effects to badges.  Depending on the rarity, the changes can be subtle or dramatic.  Make your favorite badges even better with the power of crystals!
+**Crystal Lab**
+Open **Crystal Lab** and select **Badge First** to start with a badge you own, or **Crystal First** to start with a crystal from your inventory or one already attached in the selected tier.
 
-Follow these simple steps for a crystal enriched life:
-1. When you earn a Pattern Buffer from leveling up or Tongo dividends, you can make a new, random crystal with `/crystals replicate`.
-2. See your crystals (and how they look on your favorite badge) with `/crystals manifest`.
-3. Then add them to a badge with `/crystals attach`.
-4. Turn on the effect with `/crystals activate`.
+**Badge Preview** shows how effects look on a badge. **Harmonize Crystal** switches the displayed effect or lets you deactivate it without losing any attachments. **Attach Crystal** uses a copy from your inventory.
 
-Now it’s time to show off your improved badge with **Collection → Spotlight a Badge** or `/profile set_badge`!
+⚠️ **Attaching a copy is permanent.** Any open trades using that copy will be canceled. ⚠️
 
-**Send a Crystal Offer**
-In Bahrat’s Bazaar, run `/crystals trade outgoing` and choose a Crewmember. Open **Offer** or **Request**, then choose a tier, crystal, and quantity. Each side can include up to 5 types and 10 copies per type. For a gift, leave one side empty. Review the draft and select **Send**.
+Change Auto-Harmonize in `/settings`. Show off the result with **Open Badge Hub** → **Collection** → **Spotlight a Badge**.
 
-**Review a Crystal Offer**
-Run `/crystals trade incoming` to review, accept, or decline. If the controls expire after five minutes, reopen incoming Crystal Offers with the same command. To resume your outgoing Crystal Trade, use `/crystals trade outgoing` without a partner.
+**Manifest**
+Browse your crystal inventory by rarity. Use the dropdown below the image to switch rarities, or **Filter** to find a crystal by name.
 
-**Crystals Auto Attach**
-Run `/crystals auto_attach` and choose a prestige tier, category, and set. Choose a Crystal to preview the fully Harmonized set, attach available copies in badge-name order, or Harmonize existing attachments for free. Review permanent attachments before confirming. Copies involved in open Crystal Trades or active Rematerialization sessions are set aside.
+**Replicator**
+Earn Pattern Buffers by leveling up or spending Tongo dividends. In Gelrak V or one of its threads, redeem up to nine at once. Each buffer produces one random crystal. The results appear in Gelrak V.
 
-Save an incoming rule to attach future copies from any source. When all your owned targets are filled, the rule waits for more badges and AGIMUS sends a DM if notifications are enabled. Newly acquired badges can use available Crystals from your inventory. Manage or stop rules with `/crystals auto_attach_rules`.
+**Auto Attach**
+Use **Choose a Set** to select a category and set. Pick a crystal to preview the fully harmonized set, bulk attach in badge-name order, or harmonize existing attachments for free. Copies in open trades or active Rematerialization sessions are set aside.
+
+**Auto Attach Incoming** can attach future copies automatically. When all owned targets are filled, the rule waits for more badges. AGIMUS sends a DM if notifications are enabled. Use **My Rules** to edit or stop a rule.
+
+**Crystal Trading**
+In Bahrat’s Bazaar or one of its threads, use **Start a Trade** and choose a crewmate. Pick **Offer** or **Request**, then a rarity, crystal, and quantity. Each side holds up to five types and ten copies per type. Leave one side empty for a gift. Check both sides before **Send Trade**.
+
+Use **Outgoing Trade** to resume a draft or withdraw an offer. **Incoming Trades** appears when you have an offer to review. Trade controls expire after five minutes. Reopen `/crystals` to continue.

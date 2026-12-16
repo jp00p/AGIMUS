@@ -268,9 +268,9 @@ class Admin(commands.Cog):
 
   @admin_group.command(
     name='grant_random_crystals',
-    description='(ADMIN RESTRICTED) Grant X random crystals to a user at a specific rarity.'
+    description='(ADMIN RESTRICTED) Grant X random Crystals to a user at a specific rarity.'
   )
-  @option('user', discord.User, description='The user to receive crystals.', required=True)
+  @option('user', discord.User, description='The user to receive Crystals.', required=True)
   @option(
     'rarity_rank',
     int,
@@ -299,7 +299,7 @@ class Admin(commands.Cog):
       if not crystal_type:
         embed = discord.Embed(
           title='No Crystal Types Found',
-          description=f"No crystal types exist for rarity rank `{rarity_rank}`.",
+          description=f"No Crystal types exist for rarity rank `{rarity_rank}`.",
           color=discord.Color.red()
         )
         return await ctx.respond(embed=embed, ephemeral=True)
@@ -320,7 +320,7 @@ class Admin(commands.Cog):
 
     embed = discord.Embed(
       title='Crystals Granted',
-      description=f'Granted **{amount}** {rarity_name} crystal(s) to {user.mention}.',
+      description=f'Granted **{amount}** {rarity_name} Crystal(s) to {user.mention}.',
       color=discord.Color.green()
     )
 
@@ -392,7 +392,7 @@ class Admin(commands.Cog):
         color=discord.Color.orange()
       ), ephemeral=True)
 
-  @admin_group.command(name='grant_crystal_buffer_patterns', description='(ADMIN RESTRICTED) Grant crystal pattern buffers to a user.')
+  @admin_group.command(name='grant_crystal_buffer_patterns', description='(ADMIN RESTRICTED) Grant Crystal pattern buffers to a user.')
   @option('user', discord.User, description='The user to receive buffers.', required=True)
   @option('amount', int, description='How many to grant.', required=True, min_value=1, max_value=50)
   @commands.check(user_check)
@@ -719,13 +719,13 @@ class Admin(commands.Cog):
     )
     await ctx.interaction.edit_original_response(view=card.view())
 
-  @admin_group.command(name='clear_crystal_effects_cache', description='(ADMIN RESTRICTED) Clear the crystal effects disk cache')
+  @admin_group.command(name='clear_crystal_effects_cache', description='(ADMIN RESTRICTED) Clear the Crystal effects disk cache')
   @commands.check(user_check)
   async def clear_crystal_images_cache(self, ctx):
     delete_crystal_effects_cache()
     embed = discord.Embed(
       title='Crystal Image Caches Cleared',
-      description='All cached crystal effect images, and replicator animations, have been deleted.',
+      description='All cached Crystal effect images, and replicator animations, have been deleted.',
       color=discord.Color.orange()
     )
     await ctx.respond(embed=embed, ephemeral=True)

@@ -61,6 +61,7 @@ from utils.image_utils import (
 )
 from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, parse_prestige_tier
 from utils.string_utils import escape_discord_formatting as edf
+from utils.public_badge_views import OpenBadgeHub
 from utils.tongo_views import QUARK_THUMBNAIL, ZEK_THUMBNAIL, PlayTongo, TongoCard, TongoPaginator, WagerPicker
 from utils.thread_utils import threaded_image_open
 
@@ -137,7 +138,7 @@ class TongoDividendsView(discord.ui.DesignerView):
       description=(
         f"An advantageous transaction has been arranged with Grand Nagus Zek!\n\n"
         f"**{edf(member.display_name)}** has redeemed **{DIVIDEND_REWARDS['buffer']['cost']}** Dividends and received a **{DIVIDEND_REWARDS['buffer']['label']}!**\n\n"
-        "They can now use `/crystals replicate` to materialize a freshly minted Crystal!"
+        "-# They can now use `/crystals` → **Replicator** to materialize a freshly minted Crystal!"
       ),
       color=discord.Color.gold()
     )
@@ -146,7 +147,7 @@ class TongoDividendsView(discord.ui.DesignerView):
     card.icon = ZEK_THUMBNAIL
 
     zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
-    return await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=card.view(play=True))
+    return await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=card.view(play=True, crystal_hub=True))
 
   async def _announce_wishlist(self, user_id, instance_id):
     reward_instance = await db_get_badge_instance_by_id(instance_id)
@@ -170,7 +171,7 @@ class TongoDividendsView(discord.ui.DesignerView):
     zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
     return await zeks_table.send(
       allowed_mentions=discord.AllowedMentions.none(),
-      view=card.view(play=True),
+      view=card.view(play=True, badge_hub=True),
       file=discord_file
     )
 
@@ -191,7 +192,7 @@ class TongoDividendsView(discord.ui.DesignerView):
         "Rule No. 45: 'Expand or die.' You've just expanded your holdings *dramatically*, {user}!"
       ],
       'mythic': [
-        "*My lobes are tingling!* A ***MYTHIC*** crystal for {user}!? Unthinkable... " + f"{get_emoji('quark_ooh_excited')}",
+        "*My lobes are tingling!* A ***MYTHIC*** Crystal for {user}!? Unthinkable... " + f"{get_emoji('quark_ooh_excited')}",
         "**MYTHIC!?!** Even Brunt, FCA, is impressed by (and suspicious of...) {user}'s new acquisition! " + f"{get_emoji('quark_cool')}",
         "Mythic? **MYTHIC!?** By the ears of Zek, {user}, you've just tipped the economic axis of the quadrant! " + f"{get_emoji('quark_profit_zoom')}"
       ],
@@ -219,7 +220,7 @@ class TongoDividendsView(discord.ui.DesignerView):
     zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
     return await zeks_table.send(
       allowed_mentions=discord.AllowedMentions.none(),
-      view=channel_card.view(play=True),
+      view=channel_card.view(play=True, crystal_hub=True),
       files=[discord_file]
     )
 
@@ -317,7 +318,7 @@ class Tongo(commands.Cog):
         title="No Wagerable Prestige Tiers",
         description=(
           "You need **3 eligible badges in one unlocked Prestige tier**. Badges must be active, unlocked, "
-          "non-special, free of crystals and outside pending or active trades. A badge already in the "
+          "non-special, free of Crystals and outside pending or active trades. A badge already in the "
           "Continuum at the same tier is ineligible."
         )
       ).view())
@@ -476,7 +477,7 @@ class Tongo(commands.Cog):
           )
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
-          card.footer = "Note: You can use /settings to enable or disable these messages."
+          card.footer = "Note: You can use `/settings` to enable or disable these messages."
           await requestee.send(view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestee.display_name}, they have their DMs closed.")
@@ -492,7 +493,7 @@ class Tongo(commands.Cog):
           )
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
-          card.footer = "Note: You can use /settings to enable or disable these messages."
+          card.footer = "Note: You can use `/settings` to enable or disable these messages."
           await requestor.send(view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestor.display_name}, they have their DMs closed.")
@@ -584,7 +585,7 @@ class Tongo(commands.Cog):
     zeks_table = await self.bot.fetch_channel(get_channel_id("zeks-table"))
     investment = investment_card.container()
     investment.add_separator()
-    investment.add_row(PlayTongo())
+    investment.add_row(PlayTongo(), OpenBadgeHub())
     view = discord.ui.DesignerView(consortium_card.container(), investment, store=False)
     await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=view, file=discord_file)
 
@@ -731,7 +732,7 @@ class Tongo(commands.Cog):
               "enough players. Your game has been automatically canceled.",
         color=discord.Color.red()
       )
-      canceled_card.footer = "Note: You can use /settings to enable or disable these messages."
+      canceled_card.footer = "Note: You can use `/settings` to enable or disable these messages."
       await active_chair.send(view=canceled_card.view())
     except discord.Forbidden:
       logger.info(f"Unable to Tongo auto-cancel message to {active_chair.display_name}, they have their DMs closed.")
@@ -761,7 +762,7 @@ class Tongo(commands.Cog):
 
         player_card = build_confront_player_card(member, badges_received, wishlist_filenames_received, dividends_rewarded)
         player_card.image = received_image_url
-        await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=player_card.view(), file=received_image)
+        await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=player_card.view(badge_hub=True), file=received_image)
 
         dm_card = build_confront_dm_card(member, badges_received, wishlist_filenames_received, channel_message.jump_url, dividends_rewarded)
         try:
@@ -786,11 +787,11 @@ class Tongo(commands.Cog):
       removed = liquidation_result['tongo_badges_to_remove']
 
       # Main card
-      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=build_liquidation_card(member, reward, removed).view())
+      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=build_liquidation_card(member, reward, removed).view(badge_hub=True))
 
       # Liquidated image
       removal_image, removal_image_url = await generate_badge_trade_images(removed, "Badges Liquidated", f"{len(removed)} Badges Liquidated")
-      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=build_liquidation_removal_card(removed, removal_image_url).view(), file=removal_image)
+      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=build_liquidation_removal_card(removed, removal_image_url).view(badge_hub=True), file=removal_image)
 
       # Endowment image
       main_color_tuple = discord.Color.gold().to_rgb()
@@ -810,7 +811,7 @@ class Tongo(commands.Cog):
         color=discord.Color.gold()
       )
       endowment_card.image = f"attachment://{endowment_file.filename}"
-      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=endowment_card.view(), file=endowment_file)
+      await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=endowment_card.view(badge_hub=True), file=endowment_file)
 
       # DM
       try:
@@ -968,7 +969,7 @@ class Tongo(commands.Cog):
 async def send_continuum_images_to_channel(trade_channel, continuum_images):
   for page, image in enumerate(continuum_images, start=1):
     card = TongoCard(title="The Great Material Continuum", color=discord.Color.dark_gold(), image=f"attachment://{image.filename}")
-    await trade_channel.send(view=card.view(play=page == len(continuum_images)), file=image)
+    await trade_channel.send(view=card.view(play=page == len(continuum_images), badge_hub=True), file=image)
 
 
 def badge_line(badge):
@@ -1072,7 +1073,7 @@ def build_confront_dm_card(member: discord.Member, badge_infos: list[dict], wish
   else:
     card.image = "https://i.imgur.com/qZNBAvE.gif"
 
-  footer_text = "Note you can use /settings to enable or disable these messages."
+  footer_text = "Note you can use `/settings` to enable or disable these messages."
   if wishlist_badge_filenames:
     footer_text += "\n✨ - Indicates a wishlist badge!"
   card.footer = footer_text
