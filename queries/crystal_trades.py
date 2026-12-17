@@ -13,7 +13,7 @@ MAX_COPIES_PER_TYPE = 10
 INCOMING_LIMIT = 10
 LOOSE = """
   ci.status = 'available' AND ci.attached_to_instance_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM badge_crystals bc WHERE bc.crystal_instance_id = ci.id)
+  AND NOT EXISTS (SELECT 1 FROM badge_crystals bc WHERE bc.live_copy = ci.id)
 """
 HEADER = """
   SELECT t.*, ct.name AS unavailable_name FROM crystal_instance_trades t
@@ -225,7 +225,7 @@ async def _update_quantity(trade_id, actor, side, type_id, quantity, *, reviewed
 
 async def move_crystal(db, instance_id, previous_owner, new_owner, event_type):
   """Move one copy and record its provenance on the caller's transaction."""
-  conditions = f" AND {LOOSE}" if event_type == "trade" else ""
+  conditions = f" AND {LOOSE}"
   await db.execute(f"""
     UPDATE crystal_instances ci SET owner_discord_id = %s
     WHERE ci.id = %s AND ci.owner_discord_id <=> %s{conditions}

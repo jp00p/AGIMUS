@@ -13,23 +13,23 @@ from utils.show_utils import get_show_embed
 
 
 phrases_for_splitting_vote = [
-    "They’re about the same",
+    "They're about the same",
     "Six of one, half dozen of the other",
-    "I can’t choose between them",
-    "I can’t decide",
-    "They’re both certainly episodes of Star Trek",
-    "Can’t they just be friends?",
-    "I’m voting for both",
+    "I can't choose between them",
+    "I can't decide",
+    "They're both certainly episodes of Star Trek",
+    "Can't they just be friends?",
+    "I'm voting for both",
     "Split my vote between them",
 ]
 
 phrases_for_no_vote = [
-    "I haven’t seen both episodes",
-    "I don’t recognize one of the episodes",
+    "I haven't seen both episodes",
+    "I don't recognize one of the episodes",
     "I just want to feel included",
     "We get XP for voting, right?",
     "Are these both real episodes?",
-    "I can’t ... remember ... these episodes",
+    "I can't ... remember ... these episodes",
 ]
 
 medium_improvement_phrases = [
@@ -115,8 +115,8 @@ def arena_task(bot: discord.Bot):
                 except (discord.NotFound, discord.Forbidden):
                     continue
             if discord_poll is None:
-                # If we still don’t have it after manually loading, then it doesn’t exist (deleted?)
-                logger.error(f"We’ve lost the message attached to the poll with message_id {open_poll['message_id']}!")
+                # If we still don't have it after manually loading, then it doesn't exist (deleted?)
+                logger.error(f"We've lost the message attached to the poll with message_id {open_poll['message_id']}!")
                 await db.close_poll(open_poll['message_id'], -1., -1)
                 continue
             if not discord_poll.has_ended():

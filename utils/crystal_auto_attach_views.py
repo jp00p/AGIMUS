@@ -74,7 +74,7 @@ class AutoAttachView(PrivateView):
       await self.return_to(interaction, "auto")
 
   def heading(self, title):
-    self.text(f"## {title}")
+    self.text(f"# {title}")
     if self.screen.name in ("rules", "pick", "stop"):
       key = "rules" if self.screen.name != "pick" else "choose"
       banner(self.panel, self.files, key, title)
@@ -108,14 +108,15 @@ class AutoAttachView(PrivateView):
     self.row().add_item(select)
 
   def pages(self, page, last, field, *, detail=""):
-    if last or detail:
-      label = f"Page {page + 1} of {last + 1}"
-      self.panel.add_notices(f"-# {detail} · {label}" if detail else f"-# {label}")
+    if detail:
+      self.panel.add_notices(f"-# {detail}")
     if last:
       row = self.row()
       for label, delta in (("Previous", -1), ("Next", 1)):
         target = page + delta
         add_button(row, label, partial(self.go, **{field: target}), disabled=not 0 <= target <= last)
+    if last or detail:
+      self.panel.add_page_count(page, last + 1)
 
   async def go(self, interaction, **changes):
     if changes.get("name") and changes["name"] != self.screen.name:
@@ -144,8 +145,8 @@ class AutoAttachView(PrivateView):
       mode = "Attach + Harmonize" if r["harmonize"] else "Attach only"
       options.append(discord.SelectOption(label=f"{r['name']} · {state}"[:100], value=str(r["id"]),
                                           description=f"{scope_label(auto.BadgeSet.from_rule(r))} · {mode}"[:100]))
-    self.text("Choose a rule to view its set, edit its Harmonization setting, or stop it. To change its destination, use `Choose a Set` in Auto Attach.")
-    self.select("Choose a rule…", options, "rule_id", name="open_rule", page=0)
+    self.text("Choose a Rule to view its set, edit its Harmonization setting, or stop it. To change its destination, use `Choose a Set` in Auto Attach.")
+    self.select("Choose a Rule…", options, "rule_id", name="open_rule", page=0)
     self.pages(page, last, "page")
 
   async def grid(self, rows, crystal, matching):
@@ -180,18 +181,19 @@ class AutoAttachView(PrivateView):
       page = min(s.grid_page, last)
       label = s.scope.selection
       if s.preview:
-        rows = [dict(r, crystal_effect=crystal["effect"]) for r in rows]
+        rows = [r if r.get("active_crystalix_id") or r.get("attached") == 0
+                else dict(r, crystal_effect=crystal["effect"]) for r in rows]
         label = f"PREVIEW · {label} · {crystal['name']}"
       grid_files = await generate_badge_collection_images(self.user, s.scope.prestige, rows, "sets",
         label, page_number_only=page + 1, owned_only=True)
       self.files.extend(grid_files)
-      self.panel.add_gallery(discord.MediaGalleryItem(url=f"attachment://{grid_files[0].filename}", description=title))
+      self.panel.add_badge_preview(discord.MediaGalleryItem(url=f"attachment://{grid_files[0].filename}", description=title))
       if finished:
-        self.panel.add_notices(f"-# {ownership} · Page {page + 1} of {last + 1}")
+        self.panel.add_notices(f"-# {ownership} · `Page {page + 1} of {last + 1}`")
       else:
         self.pages(page, last, "grid_page", detail=ownership)
     else:
-      self.text(f"You don’t own any badges in this set yet.\n-# {ownership}")
+      self.text(f"You don't own any badges in this set yet.\n-# {ownership}")
     if finished:
       self.navigation(receipt=True)
       return
@@ -223,7 +225,7 @@ class AutoAttachView(PrivateView):
       self.text("You have no Crystals available to attach.")
     ranks = {c["rank_value"]: c["rarity"] for c in catalog}
     if ranks:
-      self.select("Choose a rarity…", [discord.SelectOption(label=rarity_label(n), value=str(i), default=i == s.rank)
+      self.select("Choose a Rarity…", [discord.SelectOption(label=rarity_label(n), value=str(i), default=i == s.rank)
                   for i, n in sorted(ranks.items())], "rank", page=0)
     items = [c for c in catalog if c["rank_value"] == s.rank]
     if items:
@@ -247,7 +249,7 @@ class AutoAttachView(PrivateView):
       self.text(f"{p.available} available · {p.targets} eligible badges · "
                 f"{p.reserved} set aside for trades or Rematerialization.")
       if s.harmonize:
-        self.text(f"New attachments will display immediately. {sum(old is not None for _, _, old in p.pairs)} will replace a displayed effect.")
+        self.text(f"New attachments will display unless a Crystalix is active. {sum(old is not None for _, _, old in p.pairs)} will replace a displayed effect.")
     if existing or (bulk and s.existing):
       self.text(f"**{len(p.switches)} existing attachments** will become the displayed Crystal. This costs zero copies.")
     if saving:
@@ -255,7 +257,7 @@ class AutoAttachView(PrivateView):
       self.text(f"**{remaining}** owned badges will still need this Crystal after confirmation." if remaining
                 else "This rule will be **Waiting for more badges** after confirmation.")
       mode = "Attach + Harmonize" if s.harmonize else "Attach only"
-      self.text(f"**Incoming rule · {mode}**\nApplies to future Crystals from every source. New badges can use available copies from your inventory. AGIMUS will DM when the rule starts waiting for more badges, subject to your notification setting.")
+      self.text(f"**Incoming rule · {mode}**\nReturned components stay in inventory when you Unvix. New badges can use available copies from your inventory. AGIMUS will DM when the rule starts waiting for more badges, subject to your notification setting.")
       if p.prior and auto.BadgeSet.from_rule(p.prior) != s.scope:
         self.text(f"**Replaces your current destination** · {scope_label(auto.BadgeSet.from_rule(p.prior))}")
     ids = {b for _, b, _ in p.pairs} | {b for b, _, _ in p.switches}
@@ -299,7 +301,8 @@ class AutoAttachView(PrivateView):
     except TradeConflict as exc:
       await self.show(interaction, replace(s, page=0), str(exc))
       return
-    activated = len(plan.switches) + (len(plan.pairs) if s.harmonize else 0)
+    protected = {r["badge_instance_id"] for r in plan.rows if r.get("active_crystalix_id")}
+    activated = len(plan.switches) + sum(s.harmonize and bid not in protected for _, bid, _ in plan.pairs)
     detail = f"**{self.selected_name}** · Attached **{len(plan.pairs)}** · Harmonized **{activated}**."
     if s.save:
       detail += " Incoming rule saved."

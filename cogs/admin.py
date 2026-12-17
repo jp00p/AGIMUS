@@ -7,6 +7,7 @@ import discord
 from discord import option
 from discord.ext import commands
 
+from common.config_utils import config
 from common.logs import logger
 from handlers.echelon_xp import post_badge_grant_embed
 from queries.badge_info import db_get_all_badge_info, db_get_badge_info_by_id
@@ -21,6 +22,7 @@ from queries.crystal_instances import (
   db_select_random_crystal_type_by_rarity_rank,
 )
 from queries.echelon_xp import db_get_echelon_progress
+from queries.orchids import MAX_ORCHID_BALANCE, db_grant_tuvix_orchids
 from queries.server_settings import db_set_bonus_xp, db_toggle_bonus_xp
 from queries.tongo import (
   grant_tongo_badge,
@@ -49,6 +51,16 @@ from utils.tongo_views import TongoCard, TongoPaginator
 from wrapped.presentation import notice_embed
 from wrapped.scan import start_scan
 from wrapped.sources import FIRST_YEAR, PACIFIC
+
+
+async def can_grant_orchids(ctx):
+  """Inherit Pattern Buffer grant permissions unless an Orchid policy is configured."""
+  policies = config["commands"]
+  policy = policies.get("zed_ops grant_tuvix_orchids", policies.get("zed_ops grant_crystal_buffer_patterns", {}))
+  if policy.get("enabled", True) and ctx.author.id in (policy.get("allowed_user_ids") or []):
+    return True
+  await ctx.respond("That command is restricted.", ephemeral=True)
+  return False
 
 
 async def grant_random_badges(user_id, prestige, number):
@@ -414,6 +426,27 @@ class Admin(commands.Cog):
     )
     await ctx.respond(embed=embed, ephemeral=True)
 
+  @admin_group.command(name="grant_tuvix_orchids", description="(ADMIN RESTRICTED) Grant Tuvix Orchids to a user.")
+  @option("user", discord.User, description="The user to receive the Orchids.", required=True)
+  @option("amount", int, description="How many to grant.", required=True, min_value=1, max_value=MAX_ORCHID_BALANCE)
+  @commands.check(can_grant_orchids)
+  async def grant_tuvix_orchids(self, ctx: discord.ApplicationContext, user: discord.User, amount: int):
+    await ctx.defer(ephemeral=True)
+    total, error = await db_grant_tuvix_orchids(str(user.id), amount, ctx.interaction.id)
+    if error:
+      await ctx.respond(error, ephemeral=True)
+      return
+
+    logger.info(f"Admin {ctx.author.id} granted {amount} Tuvix Orchids to {user.id} (interaction {ctx.interaction.id}).")
+    reward = "Tuvix Orchid" if amount == 1 else "Tuvix Orchids"
+    username = discord.utils.escape_markdown(discord.utils.escape_mentions(user.name))
+    embed = discord.Embed(
+      title=f"{reward} Granted",
+      description=f"Granted **{amount} {reward}** to **{username}**.\n\nNew balance: **{total}**",
+      color=discord.Color.teal()
+    )
+    await ctx.respond(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
   @admin_group.command(name='check_tongo_games', description='(ADMIN RESTRICTED) Check recent Tongo games with details.')
   @commands.check(user_check)
   async def check_tongo_games(self, ctx):
@@ -552,9 +585,9 @@ class Admin(commands.Cog):
     chunks = [continuum[i:i + 10] for i in range(0, len(continuum), 10)]
     continuum_pages = []
 
-    for idx, chunk in enumerate(chunks, start=1):
+    for chunk in chunks:
       card = TongoCard(
-        title=f"Tongo Continuum Snapshot (Page {idx} Of {len(chunks)})",
+        title="Tongo Continuum Snapshot",
         description='Current badge instances in the continuum:',
         color=discord.Color.dark_gold()
       )

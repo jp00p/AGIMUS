@@ -22,6 +22,6 @@ Use **Choose a Set** to select a category and set. Pick a crystal to preview the
 **Auto Attach Incoming** can attach future copies automatically. When all owned targets are filled, the rule waits for more badges. AGIMUS sends a DM if notifications are enabled. Use **My Rules** to edit or stop a rule.
 
 **Crystal Trading**
-In Bahrat’s Bazaar or one of its threads, use **Start a Trade** and choose a crewmate. Pick **Offer** or **Request**, then a rarity, crystal, and quantity. Each side holds up to five types and ten copies per type. Leave one side empty for a gift. Check both sides before **Send Trade**.
+In Bahrat's Bazaar or one of its threads, use **Start a Trade** and choose a crewmate. Pick **Offer** or **Request**, then a rarity, crystal, and quantity. Each side holds up to five types and ten copies per type. Leave one side empty for a gift. Check both sides before **Send Trade**.
 
 Use **Outgoing Trade** to resume a draft or withdraw an offer. **Incoming Trades** appears when you have an offer to review. Trade controls expire after five minutes. Reopen `/crystals` to continue.

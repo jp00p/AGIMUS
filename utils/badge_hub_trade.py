@@ -23,12 +23,12 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     self.user_id = user_id
     self.busy = False
     card = BadgeContainer(color=BADGE_ACCENT)
-    card.add_text("## Start a Trade")
+    card.add_text("# Start a Trade")
     card.add_separator()
     self.banner = discord.File(BANNERS / "actions/start.png")
     card.add_gallery(discord.MediaGalleryItem(url="attachment://start.png"))
     card.add_text("Choose a crewmate to start your draft.")
-    self.partner_menu = discord.ui.Select(select_type=discord.ComponentType.user_select, placeholder="Choose your trading partner")
+    self.partner_menu = discord.ui.Select(select_type=discord.ComponentType.user_select, placeholder="Choose Your Trading Partner")
     self.partner_menu.callback = self.open
     card.add_row(self.partner_menu)
     card.add_hub_links(self, self.user_id)
@@ -115,7 +115,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
   async def render(self, tiers):
     choice = self.choices
     action = "propose" if self.draft else "start"
-    self.card.add_text(f"## {ACTION_NAMES[action]}")
+    self.card.add_text(f"# {ACTION_NAMES[action]}")
     self.card.add_separator()
     self.banner = discord.File(BANNERS / "actions" / f"{action}.png")
     self.card.add_gallery(discord.MediaGalleryItem(url=f"attachment://{self.banner.filename}", description=ACTION_NAMES[action]))
@@ -137,7 +137,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     if self.draft or len(tiers) == 1:
       self.card.add_text(f"**Prestige Tier:** {PRESTIGE_TIERS[choice.tier]}")
     else:
-      menu = discord.ui.Select(placeholder="Choose a shared prestige tier", options=[
+      menu = discord.ui.Select(placeholder="Choose a Shared Prestige Tier", options=[
         discord.SelectOption(label=PRESTIGE_TIERS[tier], value=str(tier), default=choice.tier == tier) for tier in tiers])
       menu.callback = self.select_tier
       self.card.add_row(menu)
@@ -170,7 +170,9 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     kept = [item for item in getattr(choice, choice.side) if item not in self.options]
     limit = min(len(self.options), self.remaining[choice.side] - len(kept))
     if limit > 0:
-      menu = discord.ui.Select(min_values=0, max_values=limit, placeholder=f"Choose badges to {choice.side} · Page {self.page + 1}/{pages}", options=[
+      label = "Choose Filtered Badges" if self.query else "Choose Badges"
+      label += f" to {choice.side.title()}"
+      menu = discord.ui.Select(min_values=0, max_values=limit, placeholder=label, options=[
         discord.SelectOption(label=name[:100], value=str(i), default=self.options[i] in getattr(choice, choice.side)) for i, (name, _) in enumerate(self.options)])
       menu.callback = self.pick
       self.card.add_row(menu)
@@ -186,11 +188,13 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
       controls.append(button("Remove Choice", partial(self.go, choices=replace(choice, side="", **{choice.side: ()}))))
     controls.append(button("Filter", self.search))
     self.card.add_row(*controls)
+    if pages > 1:
+      self.card.add_page_count(self.page, pages)
     selected = getattr(choice, choice.side)
     pool = [entry for entry in entries if entry not in selected]
     count = min(len(pool), self.remaining[choice.side] - len(selected))
     if choice.matches and count > 0:
-      menu = discord.ui.Select(placeholder=f"{choice.side.title()} random wishlist badges", options=[
+      menu = discord.ui.Select(placeholder=f"{choice.side.title()} Random Wishlist Badges", options=[
         discord.SelectOption(label=f"{n} random badge" if n == 1 else f"{n} random badges", value=str(n))
         for n in range(1, count + 1)
       ])

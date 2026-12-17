@@ -234,7 +234,7 @@ async def add_starboard_post(message: discord.Message, board: str):
       elif attachment.content_type.startswith("image"):
         star_embed.set_image(url=attachment.proxy_url)
   elif star_embed.description == "":
-    # If it’s a forwarded message, all we can do is reforward it
+    # If it's a forwarded message, all we can do is reforward it
     await message.forward_to(channel)
 
   if embed_thumb != "":

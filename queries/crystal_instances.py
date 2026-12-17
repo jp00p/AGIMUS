@@ -66,7 +66,7 @@ async def db_get_crystal_by_id(crystal_id: int, *, cursor=None) -> dict | None:
     FROM crystal_instances ci
     JOIN crystal_types ct ON ci.crystal_type_id = ct.id
     JOIN crystal_ranks cr ON ct.rarity_rank = cr.rarity_rank
-    LEFT JOIN badge_crystals bc ON bc.crystal_instance_id = ci.id
+    LEFT JOIN badge_crystals bc ON bc.live_copy = ci.id
     WHERE ci.id = %s
   """
   if cursor is not None:
@@ -81,14 +81,14 @@ async def db_check_crystal_attuned(badge_instance_id: int, crystal_type_id: int)
     SELECT 1
     FROM badge_crystals AS bc
     JOIN crystal_instances AS ci ON bc.crystal_instance_id = ci.id
-    WHERE bc.badge_instance_id = %s AND ci.crystal_type_id = %s
+    WHERE bc.badge_instance_id = %s AND bc.status <> 'detached' AND ci.crystal_type_id = %s
     LIMIT 1
   """
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (badge_instance_id, crystal_type_id))
     return await db.fetchone() is not None
 
-async def db_get_attuned_crystals(badge_instance_id: int) -> list[dict]:
+async def db_get_attuned_crystals(badge_instance_id: int, *, include_mixed=False) -> list[dict]:
   sql = """
     SELECT
       bc.id AS badge_crystal_id,
@@ -115,11 +115,11 @@ async def db_get_attuned_crystals(badge_instance_id: int) -> list[dict]:
     JOIN crystal_instances ci ON bc.crystal_instance_id = ci.id
     JOIN crystal_types ct ON ci.crystal_type_id = ct.id
     JOIN crystal_ranks cr ON ct.rarity_rank = cr.rarity_rank
-    WHERE bc.badge_instance_id = %s
+    WHERE bc.badge_instance_id = %s AND (bc.status='attached' OR (%s AND bc.status='tuvixed'))
     ORDER BY ct.rarity_rank, ct.name ASC
   """
   async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, (badge_instance_id,))
+    await db.execute(sql, (badge_instance_id, include_mixed))
     return await db.fetchall()
 
 async def db_get_attuned_crystal_type_ids(badge_instance_id: int) -> list[int]:
@@ -128,7 +128,7 @@ async def db_get_attuned_crystal_type_ids(badge_instance_id: int) -> list[int]:
     FROM badge_crystals bc
     JOIN crystal_instances ci ON bc.crystal_instance_id = ci.id
     JOIN crystal_types ct ON ci.crystal_type_id = ct.id
-    WHERE bc.badge_instance_id = %s
+    WHERE bc.badge_instance_id = %s AND bc.status <> 'detached'
   """
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (badge_instance_id,))
@@ -140,7 +140,7 @@ async def db_get_instance_by_attuned_crystal_id(crystal_id: int) -> dict | None:
     SELECT b.id AS badge_instance_id
     FROM badge_crystals AS bc
     JOIN badge_instances AS b ON bc.badge_instance_id = b.id
-    WHERE bc.id = %s
+    WHERE bc.id = %s AND bc.status = 'attached'
   """
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (crystal_id,))
@@ -242,7 +242,9 @@ async def db_get_user_attuned_and_harmonized_crystals(user_discord_id: str) -> l
     FROM crystal_instances ci
     JOIN crystal_types ct ON ci.crystal_type_id = ct.id
     JOIN crystal_ranks cr ON ct.rarity_rank = cr.rarity_rank
-    WHERE ci.owner_discord_id = %s AND NOT ci.status = 'available'
+    JOIN badge_crystals bc ON bc.live_copy=ci.id
+    JOIN badge_instances b ON b.id=bc.badge_instance_id
+    WHERE b.owner_discord_id=%s AND b.active
     ORDER BY cr.sort_order ASC, ct.name ASC
   """
   async with AgimusDB(dictionary=True) as db:
@@ -264,7 +266,7 @@ async def db_get_lab_crystals(user_id: int, prestige: int) -> list[dict]:
         UNION ALL
         SELECT ci.crystal_type_id, 0, COUNT(DISTINCT b.id)
         FROM badge_instances b
-        JOIN badge_crystals bc ON bc.badge_instance_id = b.id
+        JOIN badge_crystals bc ON bc.badge_instance_id = b.id AND bc.status='attached'
         JOIN crystal_instances ci ON ci.id = bc.crystal_instance_id
         WHERE b.owner_discord_id = %s AND b.active AND b.prestige_level = %s
         GROUP BY ci.crystal_type_id
@@ -455,35 +457,6 @@ async def db_get_crystal_by_type_id(crystal_type_id: int) -> dict | None:
     return await db.fetchone()
 
 # Attunement / Harmonization Queries
-async def db_attune_crystal_to_badge_instance(instance_id: int, crystal_name: str = None):
-  if not crystal_name:
-    return None
-
-  async with AgimusDB(dictionary=True) as db:
-    sql = 'SELECT id FROM crystal_types WHERE name = %s'
-    await db.execute(sql, (crystal_name,))
-    crystal_type = await db.fetchone()
-    if not crystal_type:
-      raise RuntimeError(f"Crystal type '{crystal_name}' not found")
-
-    sql = 'SELECT 1 FROM badge_crystals WHERE badge_instance_id = %s AND crystal_type_id = %s'
-    await db.execute(sql, (instance_id, crystal_type['id']))
-    if await db.fetchone():
-      return None
-
-    sql = 'INSERT INTO badge_crystals (badge_instance_id, crystal_type_id) VALUES (%s, %s)'
-    await db.execute(sql, (instance_id, crystal_type['id']))
-    crystal_id = db.lastrowid
-
-    sql = 'SELECT * FROM badge_crystals WHERE id = %s'
-    await db.execute(sql, (crystal_id,))
-    return await db.fetchone()
-
-async def db_set_harmonized_crystal(instance_id: int, crystal_id: int):
-  sql = 'UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s'
-  async with AgimusDB() as db:
-    await db.execute(sql, (crystal_id, instance_id))
-
 # Crystal Pattern Buffer (Credits)
 async def db_get_user_crystal_buffer_count(user_discord_id: str) -> int:
   sql = 'SELECT buffer_count FROM crystal_pattern_buffers WHERE user_discord_id = %s'
@@ -595,7 +568,7 @@ async def db_get_user_attuned_badge_count(user_discord_id: str) -> int:
     SELECT COUNT(DISTINCT b.badge_instance_id) AS count
     FROM badge_crystals AS b
     JOIN badge_instances AS i ON b.badge_instance_id = i.id
-    WHERE i.owner_discord_id = %s
+    WHERE i.owner_discord_id = %s AND b.status <> 'detached' AND i.active
   """
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (user_discord_id,))

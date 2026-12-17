@@ -47,7 +47,7 @@ async def db_get_user_badge_instances(
     params.append(special)
 
   if crystallized is not None:
-    where_clauses.append("b.active_crystal_id IS NOT NULL" if crystallized else "b.active_crystal_id IS NULL")
+    where_clauses.append("COALESCE(b.active_crystal_id,b.active_crystalix_id) IS NOT NULL" if crystallized else "COALESCE(b.active_crystal_id,b.active_crystalix_id) IS NULL")
 
   where_sql = " AND ".join(where_clauses)
 
@@ -104,6 +104,7 @@ async def db_get_unowned_user_badge_instances(user_id: str, prestige: int) -> li
       NULL AS origin_user_id,
       NULL AS acquired_at,
       NULL AS active_crystal_id,
+      NULL AS active_crystalix_id,
       NULL AS status,
       NULL AS active,
 
@@ -268,7 +269,7 @@ async def db_get_badge_instances_without_crystal_type(user_id: int, crystal_type
         SELECT bc.badge_instance_id
         FROM badge_crystals bc
         JOIN crystal_instances ci ON bc.crystal_instance_id = ci.id
-        WHERE ci.crystal_type_id = %s
+        WHERE bc.status <> 'detached' AND ci.crystal_type_id = %s
       )
   """
 
@@ -297,7 +298,7 @@ async def db_get_badge_instances_with_attuned_crystals(user_id: int, prestige: i
         SELECT 1
         FROM badge_crystals bc
         JOIN crystal_instances ci ON ci.id = bc.crystal_instance_id
-        WHERE bc.badge_instance_id = b.id
+        WHERE bc.badge_instance_id = b.id AND bc.status = 'attached'
   """
   params = [user_id]
   if crystal_type_id is not None:
@@ -327,7 +328,7 @@ async def db_get_unlocked_and_unattuned_badge_instances(user_id: int, prestige: 
     SELECT {BADGE_INSTANCE_COLUMNS}
     FROM badge_instances AS b
     JOIN badge_info AS b_i ON b.badge_info_id = b_i.id
-    LEFT JOIN badge_crystals AS c ON b.id = c.badge_instance_id
+    LEFT JOIN badge_crystals AS c ON b.id = c.badge_instance_id AND c.status <> 'detached'
     LEFT JOIN crystal_instances AS ci ON c.crystal_instance_id = ci.id
     LEFT JOIN crystal_types AS t ON ci.crystal_type_id = t.id
     WHERE b.owner_discord_id = %s
@@ -336,7 +337,7 @@ async def db_get_unlocked_and_unattuned_badge_instances(user_id: int, prestige: 
       AND b.prestige_level = %s
       AND b.id NOT IN (
         SELECT badge_instance_id
-        FROM badge_crystals
+        FROM badge_crystals WHERE status <> 'detached'
       )
     ORDER BY b_i.badge_name ASC
   """
@@ -495,7 +496,8 @@ async def db_create_badge_instance_if_missing(user_id: int, badge_filename: str)
         FROM badge_instances AS b
         JOIN badge_info AS b_i ON b.badge_info_id = b_i.id
         LEFT JOIN badge_crystals AS c ON b.active_crystal_id = c.id
-        LEFT JOIN crystal_types AS t ON c.crystal_type_id = t.id
+        LEFT JOIN crystal_instances AS ci ON c.crystal_instance_id = ci.id
+        LEFT JOIN crystal_types AS t ON ci.crystal_type_id = t.id
         WHERE b.id = %s
       """,
       (instance_id,)

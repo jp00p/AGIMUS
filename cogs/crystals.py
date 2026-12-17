@@ -24,6 +24,9 @@ from utils.crystal_ui import OpenCrystalHub
 from utils.image_utils import generate_crystal_replicator_confirmation_frames, get_bulk_replication_animation
 
 
+REPLICATOR_HINT = "-# Open `/crystals` → **Replicator** to replicate your own!"
+
+
 BULK_RARITY_SUCCESS_MESSAGES = {
   'common': [
     "Well, that's certainly a uh, pile of Crystals, {user}.",
@@ -98,7 +101,11 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
   elif high_count > 1 and highest != 'unobtainium':
     messages = BULK_MULTI_RARITY_SUCCESS_MESSAGES['mixed']
     count = high_count
-  success = random.choice(messages).format(user=user_mention, count=count)
+  template = random.choice(messages)
+  success = template.format(user=user_mention, count=count)
+  if "**" not in template:
+    success = f"**{success}**"
+  success = f"> {success}"
 
   header = '# BULK CRYSTAL REPLICATION COMPLETE'
   transaction_text = (
@@ -109,17 +116,20 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     f"{ranks[rarity]['emoji']} **{ranks[rarity]['rarity_name']}** — **{qty}**"
     for rarity, qty in rarity_counts.items()
   )
+  summary += f"\n\n{success}"
   placed = sum(bool(c.get("auto_attach")) for c in ordered)
-  footer = '-# Open `/crystals` → **Crystal Lab** → **Crystal First** to attach or harmonize your Crystals.'
+  footer = REPLICATOR_HINT
   if placed:
     transaction_text += f"\n-# Auto Attach placed {placed} of these Crystals on your badges."
-  if placed or len(grouped) == 9:
+  # Nine thumbnail sections leave no room for a separate footer and divider.
+  if len(grouped) == 9:
+    transaction_text += f"\n{REPLICATOR_HINT}"
     footer = ""
   headings = [f"### {c['emoji']} {c['crystal_name']} (*x{type_counts[tid]}*)" for tid, c in grouped.items()]
   descriptions = [(c['description'] or '').strip() for c in grouped.values()]
   # Preserve all headings and counts if future descriptions exceed the message text budget.
-  fixed_length = sum(len(text.encode('utf-16-le')) // 2 for text in [header, transaction_text, success, summary, '## REPLICATED', footer, *headings])
-  budget = max(0, 4000 - fixed_length - len(headings) - 2)
+  fixed_length = sum(len(text.encode('utf-16-le')) // 2 for text in [header, transaction_text, summary, '## REPLICATED', footer, *headings])
+  budget = max(0, 4000 - fixed_length - len(headings) - 1)
   texts = []
   for heading, description in zip(headings, descriptions):
     if len(description.encode('utf-16-le')) // 2 > budget:
@@ -137,11 +147,10 @@ def _bulk_replication_results(crystals: list[dict], user_mention: str, animation
     filename = 'bulk_replication.webp'
     files.append(discord.File(animation, filename=filename))
     container.add_gallery(discord.MediaGalleryItem(url=f'attachment://{filename}', description='Bulk Replication Sequence'))
-  container.add_item(discord.ui.Separator())
-  container.add_item(discord.ui.TextDisplay(summary))
-  container.add_item(discord.ui.Separator())
-  # Keep nine thumbnail sections, the animation and the launcher within 40 components.
-  container.add_text(f"> **{success}**\n## REPLICATED")
+  container.add_separator()
+  container.add_text(summary)
+  container.add_separator()
+  container.add_text("## REPLICATED")
   container.add_separator()
 
   # The replication limit reserves one attachment for the animation.
@@ -354,7 +363,7 @@ class Crystals(commands.Cog):
       "https://i.imgur.com/IaC8ovb.gif"
     ]
     progress = BadgeContainer(color=discord.Color.teal().value)
-    progress.add_text(f"## Crystal Replication in Progress!\n{random.choice(self.REPLICATION_ENGAGE_VERBIAGES)}…")
+    progress.add_text(f"# Crystal Replication in Progress!\n{random.choice(self.REPLICATION_ENGAGE_VERBIAGES)}…")
     progress.add_separator()
     progress.add_gallery(discord.MediaGalleryItem(url=random.choice(lcars_slider_gifs)))
     await interaction.edit_original_response(view=discord.ui.DesignerView(progress, timeout=None, store=False), attachments=[])
@@ -387,10 +396,8 @@ class Crystals(commands.Cog):
       if discord_file is not None:
         panel.add_gallery(discord.MediaGalleryItem(
           url=f"attachment://{replicator_confirmation_filename}", description="Crystal Materialization"))
-      if crystal.get("auto_attach"):
-        panel.add_notices("-# Auto Attach placed this Crystal on a badge.")
-      else:
-        panel.add_notices("-# Open `/crystals` → **Crystal Lab** → **Crystal First** to attach or harmonize your Crystal.")
+      placement = "-# Auto Attach placed this Crystal on a badge." if crystal.get("auto_attach") else ""
+      panel.add_notices(placement, REPLICATOR_HINT)
       panel.add_row(OpenCrystalHub())
       payload = dict(view=discord.ui.DesignerView(panel, timeout=None, store=False),
                      files=[discord_file] if discord_file else [], allowed_mentions=discord.AllowedMentions.none())
@@ -411,7 +418,7 @@ class Crystals(commands.Cog):
       link = f"[View the replication]({announcement.jump_url}) in {gelrak_v.mention}."
     except discord.HTTPException:
       logger.exception("Discord rejected the replication announcement")
-      link = "The Crystals were replicated, but AGIMUS couldn’t post the result."
+      link = "The Crystals were replicated, but AGIMUS couldn't post the result."
     placed = [c["auto_attach"] for c in crystals if c.get("auto_attach")]
     receipt = ""
     if placed:

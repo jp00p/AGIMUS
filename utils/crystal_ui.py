@@ -121,7 +121,7 @@ class PrivateView(discord.ui.DesignerView):
     self.stop()
     await super().on_error(error, item, interaction)
     await interaction.respond(embed=discord.Embed(
-      description="AGIMUS couldn’t finish that request.\n-# Open `/crystals` to check your inventory before trying again.",
+      description="AGIMUS couldn't finish that request.\n-# Open `/crystals` to check your inventory before trying again.",
       color=discord.Color.red()), ephemeral=True)
 
   async def on_timeout(self):

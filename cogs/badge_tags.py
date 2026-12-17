@@ -329,8 +329,8 @@ class BadgeTags(commands.Cog):
         description=f"You have no **{tag}** badges at {PRESTIGE_TIERS[prestige]} prestige.", color=discord.Color.orange()), []
     # Use the same collection artwork as the badge reports.
     images = await generate_badge_collection_images(user, prestige, instances, "collection", f"Tagged - {tag}", discord_message=progress)
-    return discord.Embed(title=f"Tagged {PRESTIGE_TIERS[prestige]} Badges",
-      description=f"{user.mention} has tagged {len(instances)} **{tag}** badges!", color=discord.Color.blurple()), images
+    return discord.Embed(title="Tagged Badges",
+      description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige]}\n{user.mention} has tagged {len(instances)} **{tag}** badges!", color=discord.Color.blurple()), images
 
 
   async def open_carousel(self, interaction, start, auto_lock, *, badge_id=None):

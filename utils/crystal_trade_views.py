@@ -50,7 +50,7 @@ def hint(trade, sender):
   if trade["status"] == "pending":
     return "Offer Crystals from your inventory or request Crystals from your partner."
   if trade["status"] == "active":
-    return "Waiting for the recipient to review this offer." if sender else "**Offered** is what you’ll receive. **Requested** is what you’ll give."
+    return "Waiting for the recipient to review this offer." if sender else "**Offered** is what you'll receive. **Requested** is what you'll give."
   if trade["unavailable_crystal_id"]:
     return trades.closed_reason(trade)
   return {"complete": "Ownership has been transferred.", "declined": "The recipient declined this offer.",
@@ -174,7 +174,7 @@ class CrystalTradeView(TradeControls):
     if editing and side == "home":
       select = discord.ui.Select(placeholder="Choose to Offer or Request", options=[
         discord.SelectOption(label="Offer", value="offer", description="Choose Crystals from your inventory"),
-        discord.SelectOption(label="Request", value="request", description="Choose Crystals from your partner’s inventory"),
+        discord.SelectOption(label="Request", value="request", description="Choose Crystals from your partner's inventory"),
       ])
       select.callback = self.choose_side
       container.add_item(discord.ui.Separator())
@@ -203,13 +203,16 @@ class CrystalTradeView(TradeControls):
 
       container.add_item(discord.ui.Separator())
       container.add_item(nav)
+      side_pages = [i for i, (direction, _) in enumerate(pages) if direction == side]
+      if len(side_pages) > 1:
+        container.add_page_count(self.page - side_pages[0], len(side_pages))
     else:
       nav = discord.ui.ActionRow()
       add_button(nav, "Previous", self.previous, disabled=self.page == 0)
-      add_button(nav, f"{self.page + 1} / {len(pages)}", self.next, disabled=True)
       add_button(nav, "Next", self.next, disabled=self.page == len(pages) - 1)
       container.add_item(discord.ui.Separator())
       container.add_item(nav)
+      container.add_page_count(self.page, len(pages))
     self.destination_note = None
     if side == "home" and (editing or (not sender and trade["status"] == "active")):
       self.destination_note = discord.ui.TextDisplay("Review both sides before posting.")
@@ -293,7 +296,7 @@ class CrystalTradeView(TradeControls):
     links, failed = await announce(interaction, trade, rows, action) if changed else ([], False)
     receipt = PrivateView(self.actor, timeout=TRADE_UI_TIMEOUT)
     panel = BadgeContainer(color=discord.Color.teal().value)
-    panel.add_text(f"## {status_receipt(trade).title}\n{participants(trade)}")
+    panel.add_text(f"# {status_receipt(trade).title}\n{participants(trade)}")
     for side, label in SIDE_TITLES.items():
       detail = " · ".join(f"{r['name']} ×{r['quantity']}" for r in grouped(rows, side))
       panel.add_text(f"**{label}** · {detail or 'None'}")
@@ -384,12 +387,12 @@ class InventoryPicker(TradeControls):
     if last:
       nav = discord.ui.ActionRow()
       add_button(nav, "Previous", partial(self.flip, page=self.page - 1), disabled=self.page == 0)
-      add_button(nav, f"{self.page + 1} / {last + 1}", self.review, disabled=True)
       add_button(nav, "Next", partial(self.flip, page=self.page + 1), disabled=self.page == last)
       if last > 1:
         add_button(nav, "Last", partial(self.flip, page=last), disabled=self.page == last)
       panel.add_item(discord.ui.Separator())
       panel.add_item(nav)
+      panel.add_page_count(self.page, last + 1)
     review = discord.ui.ActionRow()
     add_button(review, "Review Draft", partial(self.review, home=True), discord.ButtonStyle.primary)
     panel.add_item(review)

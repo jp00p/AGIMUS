@@ -453,9 +453,6 @@ class RematerializationView(discord.ui.DesignerView):
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay(body))
 
-    if self.state == 'TYPE' and self._type_total_pages() > 1:
-      container.add_item(discord.ui.TextDisplay(f'Page {self.type_page + 1}/{self._type_total_pages()}'))
-
     return container, files
 
   def _build_end_container(self, title: str, body: str, color: discord.Color) -> discord.ui.Container:
@@ -621,6 +618,7 @@ class RematerializationView(discord.ui.DesignerView):
           pager.add_item(prev_btn)
           pager.add_item(next_btn)
           container.add_item(pager)
+          container.add_page_count(self.type_page, self._type_total_pages())
       else:
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(

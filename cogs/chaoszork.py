@@ -168,7 +168,7 @@ class DfrotzRunner(commands.Cog):
   async def quit(self, ctx: discord.ApplicationContext):
     await ctx.followup.send(embed=discord.Embed(
       title="Don't be silly!",
-      description="You can’t quit now!  There’s so much to do.",
+      description="You can't quit now!  There's so much to do.",
       color=discord.Color.red()
     ))
 
@@ -237,7 +237,7 @@ class HitchHikers(DfrotzRunner):
 
   @commands.slash_command(
     name="hhgttg",
-    description="Play Hitchhiker’s guide to the galaxy!"
+    description="Play Hitchhiker's guide to the galaxy!"
   )
   @option(
     'cmd',

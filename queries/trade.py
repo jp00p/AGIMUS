@@ -1,5 +1,4 @@
 from queries.common import BADGE_INSTANCE_COLUMNS
-from utils.badge_instances import transfer_badge_instance
 from queries.trade_transactions import TradeConflict, lock_trade_users, trade_transaction
 from queries.wishlist_trades import BADGE_SIDES, MAX_BADGES_PER_SIDE, badge_draft, check_badge_inbox, insert_badge_draft
 from utils.database import AgimusDB
@@ -149,50 +148,68 @@ async def db_activate_trade(active_trade):
 
 async def db_cancel_trade(trade):
   async with AgimusDB() as query:
-    sql = "UPDATE badge_instance_trades SET status = 'canceled' WHERE id = %s"
+    sql = "UPDATE badge_instance_trades SET status = 'canceled' WHERE id = %s AND status IN ('active','pending')"
     await query.execute(sql, (trade['id'],))
-
-
-async def db_complete_trade(active_trade):
-  async with AgimusDB() as query:
-    sql = "UPDATE badge_instance_trades SET status = 'complete' WHERE id = %s"
-    await query.execute(sql, (active_trade['id'],))
 
 
 async def db_decline_trade(active_trade):
   async with AgimusDB() as query:
-    sql = "UPDATE badge_instance_trades SET status = 'declined' WHERE id = %s"
+    sql = "UPDATE badge_instance_trades SET status = 'declined' WHERE id = %s AND status = 'active'"
     await query.execute(sql, (active_trade['id'],))
 
 # Transfer
 async def db_perform_badge_transfer(active_trade):
-  trade_id = active_trade['id']
-  requestor_id = active_trade['requestor_id']
-  requestee_id = active_trade['requestee_id']
-
-  # Get instance IDs from both sides of the trade
-  async with AgimusDB(dictionary=True) as db:
+  """Move both sides in place so every attachment and activation follows the badge."""
+  tid = active_trade["id"]
+  sender, recipient = str(active_trade["requestor_id"]), str(active_trade["requestee_id"])
+  tier = active_trade["prestige_level"]
+  async with trade_transaction() as db:
+    await lock_trade_users(db, sender, recipient)
     await db.execute("""
-      SELECT badge_instance_id
-      FROM trade_requested_badge_instances
-      WHERE trade_id = %s
-    """, (trade_id,))
-    requested_ids = [row['badge_instance_id'] for row in await db.fetchall()]
+      SELECT status FROM badge_instance_trades WHERE id=%s AND requestor_id=%s AND requestee_id=%s
+        AND prestige_level=%s FOR UPDATE
+    """, (tid, sender, recipient, tier))
+    header = await db.fetchone()
+    if not header or header["status"] != "active":
+      raise TradeConflict("This offer is no longer active.")
+    moves = {}
+    terms = []
+    for side, table in BADGE_SIDES.items():
+      await db.execute(f"SELECT badge_instance_id FROM {table} WHERE trade_id=%s ORDER BY badge_instance_id FOR UPDATE", (tid,))
+      for line in await db.fetchall():
+        bid = line["badge_instance_id"]
+        moves[bid] = (sender, recipient) if side == "offer" else (recipient, sender)
+        terms.append((side, bid))
+    if not moves or len(moves) != len(terms) or tuple(terms) != active_trade.get("reviewed_terms", tuple(terms)):
+      raise TradeConflict("The offer has changed. Please review it again.")
+    for bid, (owner, target) in sorted(moves.items()):
+      await db.execute("""
+        SELECT b.badge_info_id,i.special FROM badge_instances b JOIN badge_info i ON i.id=b.badge_info_id
+        WHERE b.id=%s AND b.owner_discord_id=%s AND b.prestige_level=%s AND b.active FOR UPDATE
+      """, (bid, owner, tier))
+      row = await db.fetchone()
+      if not row or row["special"]:
+        raise TradeConflict("A badge in this trade is no longer available.")
+      info = row["badge_info_id"]
+      await db.execute("SELECT id FROM badge_instances WHERE owner_discord_id=%s AND badge_info_id=%s AND prestige_level=%s AND active FOR UPDATE",
+                       (target, info, tier))
+      if await db.fetchone():
+        raise TradeConflict("A recipient already owns a badge in this trade.")
+      await db.execute("""
+        UPDATE badge_instances SET owner_discord_id=%s, locked=EXISTS(
+          SELECT 1 FROM badge_instances_wishlists WHERE user_discord_id=%s AND badge_info_id=%s
+        ) WHERE id=%s
+      """, (target, target, info, bid))
+      await db.execute("""
+        INSERT INTO badge_instance_history (badge_instance_id,from_user_id,to_user_id,event_type)
+        VALUES (%s,%s,%s,'trade')
+      """, (bid,owner,target))
+      await db.execute("""
+        UPDATE crystal_instances SET owner_discord_id=%s
+        WHERE id IN (SELECT live_copy FROM badge_crystals WHERE badge_instance_id=%s AND live_copy IS NOT NULL)
+      """, (target,bid))
+    await db.execute("UPDATE badge_instance_trades SET status='complete' WHERE id=%s", (tid,))
 
-    await db.execute("""
-      SELECT badge_instance_id
-      FROM trade_offered_badge_instances
-      WHERE trade_id = %s
-    """, (trade_id,))
-    offered_ids = [row['badge_instance_id'] for row in await db.fetchall()]
-
-  # Requestee to Requestor
-  for instance_id in requested_ids:
-    await transfer_badge_instance(instance_id, requestor_id, event_type='trade')
-
-  # Requestor to Requestee
-  for instance_id in offered_ids:
-    await transfer_badge_instance(instance_id, requestee_id, event_type='trade')
 
 # Related
 async def db_get_related_badge_instance_trades(active_trade):
@@ -291,7 +308,7 @@ async def save_badge_selections(actor, partner, tier, selections, expected_id=No
         """, (recipient, tier))
         inventory = await db.fetchone()
         if inventory["owned"] + len(existing) + len(ids) > inventory["capacity"]:
-          raise TradeConflict("Adding these badges would exceed the recipient’s inventory capacity at this tier.")
+          raise TradeConflict("Adding these badges would exceed the recipient's inventory capacity at this tier.")
       for instance in ids:
         await db.execute("""SELECT b.id FROM badge_instances b JOIN badge_info i ON i.id=b.badge_info_id
           WHERE b.id=%s AND b.owner_discord_id=%s AND b.prestige_level=%s AND b.active AND NOT i.special

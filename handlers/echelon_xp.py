@@ -12,12 +12,15 @@ from common.discord_bot import bot
 from common.emoji_utils import get_emoji
 from common.logs import logger
 
-from queries.echelon_xp import db_get_echelon_progress, db_update_echelon_progress, db_insert_echelon_history
+from queries.orchids import level_rolls
+from utils.orchid_card import orchid_card
+from queries.trade_transactions import lock_trade_users
+from queries.echelon_xp import xp_transaction, db_get_echelon_progress, db_update_echelon_progress, db_insert_echelon_history
 from utils.echelon_rewards import get_user_prestige_level, award_initial_welcome_package, award_level_up_badge, \
   award_possible_crystal_pattern_buffer, award_special_badge_prestige_echoes
 from utils.prestige import PRESTIGE_TIERS, PRESTIGE_THEMES
 from utils.image_utils import generate_badge_preview
-from utils.component_layout import BadgeContainer
+from utils.component_layout import BadgeContainer, badge_metadata
 from utils.crystal_ui import OpenCrystalHub
 from utils.public_badge_views import AddToWishlist, OpenBadgeHub, badge_launcher
 
@@ -30,6 +33,10 @@ blocked_level_up_sources = [
   "Code 47",
   "Classified by Section 31"
 ]
+
+def _reward_username(member: discord.abc.User) -> str:
+  return f"**{discord.utils.escape_markdown(discord.utils.escape_mentions(member.name))}**"
+
 
 async def _resolve_badge_ping_target(member: discord.abc.User) -> str:
   user_details = await get_user(member.id)
@@ -50,17 +57,22 @@ async def award_xp(user: discord.User, amount: int, reason: str, channel = None)
   NOTE: Use `grant_xp` from `handlers.xp` if you want to give user's xp publically! It handles double xp and level ups, etc!
   """
   user_discord_id = user.id
-  current = await db_get_echelon_progress(user_discord_id)
-
-  if current:
-    new_total_xp = current['current_xp'] + amount
-  else:
-    new_total_xp = amount
-
-  new_level = level_for_total_xp(new_total_xp)
-
-  await db_update_echelon_progress(user_discord_id, new_total_xp, new_level)
-  await db_insert_echelon_history(user_discord_id, amount, new_level, channel.id if channel else None, reason)
+  async with xp_transaction() as db:
+    await lock_trade_users(db, user_discord_id)
+    await db.execute("SELECT current_xp,current_level FROM echelon_progress WHERE user_discord_id=%s FOR UPDATE", (user_discord_id,))
+    current = await db.fetchone()
+    new_total_xp = (current["current_xp"] if current else 0) + amount
+    new_level = level_for_total_xp(new_total_xp)
+    await db_update_echelon_progress(user_discord_id, new_total_xp, new_level, cursor=db)
+    await db_insert_echelon_history(user_discord_id, amount, new_level, channel.id if channel else None, reason, cursor=db)
+    orchid_levels = await level_rolls(db, str(user_discord_id), current["current_level"] + 1 if current else 1, new_level)
+  if orchid_levels:
+    view, art = orchid_card(_reward_username(user), orchid_levels)
+    notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
+    try:
+      await notification_channel.send(view=view, file=art, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+      logger.exception("Orchid credited but announcement failed for %s", user.id)
   console_log_xp_history(user, amount, reason)
 
   if not current or current['current_level'] < new_level:
@@ -154,14 +166,12 @@ async def _send_level_card(member, mention, title, flavor, badge_data, source_de
     preview, url = await generate_badge_preview(member.id, badge_data, theme="teal")
     files.append(preview)
     tier = PRESTIGE_TIERS[badge_data["prestige_level"]]
-    name = discord.utils.escape_markdown(badge_data["badge_name"])
-    link = f"[{name}]({badge_data['badge_url']})" if badge_data.get("badge_url") else name
     card.add_separator()
     card.add_text("# Badge Details")
-    card.add_text(f"**Badge:** {link}\n**Tier:** {tier}")
+    card.add_notices(badge_metadata(badge_data["badge_name"], tier, url=badge_data.get("badge_url")))
     if badge_data.get("was_on_wishlist"):
       card.add_text(f"It was on their ✨ **wishlist** ✨! {get_emoji('picard_yes_happy_celebrate')}")
-    card.add_gallery(discord.MediaGalleryItem(url=url, description=badge_data["badge_name"]))
+    card.add_badge_preview(discord.MediaGalleryItem(url=url, description=badge_data["badge_name"]))
     if not badge_data["special"]:
       controls.append(AddToWishlist(badge_data["badge_info_id"]))
   else:
@@ -230,7 +240,7 @@ async def post_buffer_pattern_acquired_embed(member: discord.Member, level: int,
   If they received more than one (only currently occurs when they first hit Echelon 1),
   there's a little special messaging instead of the standard.
   """
-  mention = await _resolve_badge_ping_target(member)
+  username = _reward_username(member)
 
   gelrak_v = await bot.fetch_channel(get_channel_id("gelrak-v"))
 
@@ -238,20 +248,22 @@ async def post_buffer_pattern_acquired_embed(member: discord.Member, level: int,
   if level > 1:
     card.add_text("## Crystal Pattern Buffer Acquired!")
     card.add_separator()
-    card.add_text(f"{mention} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Crystal Pattern Buffer** "
+    card.add_text(f"{username} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Crystal Pattern Buffer** "
                   f"when they reached Echelon {level}!\n\nThey can now use it to replicate a Crystal from scratch over in {gelrak_v.mention}!")
   else:
     card.add_text("## Crystal Pattern Buffers Acquired!")
     card.add_separator()
-    card.add_text(f"{mention} materialized onto the transporter pad with **{number_of_patterns} Crystal Pattern Buffers** "
+    card.add_text(f"{username} materialized onto the transporter pad with **{number_of_patterns} Crystal Pattern Buffers** "
                   f"in their hands when they reached Echelon {level}!\n\n"
                   f"They can now use them to replicate **{number_of_patterns}** Crystals from scratch over in {gelrak_v.mention}!")
   card.add_gallery(discord.MediaGalleryItem(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS)))
   card.add_notices("-# Use `/crystals` → **Replicator** to materialize a freshly minted Crystal!")
   card.add_row(OpenCrystalHub())
   notification_channel = bot.get_channel(get_channel_id(config['handlers']['xp']['notification_channel']))
-  mentions = _award_mentions(member, mention)
-  await notification_channel.send(view=discord.ui.DesignerView(card, timeout=None, store=False), allowed_mentions=mentions)
+  await notification_channel.send(
+    view=discord.ui.DesignerView(card, timeout=None, store=False),
+    allowed_mentions=discord.AllowedMentions.none()
+  )
   buffer_awardee = await get_user(member.id)
   if (buffer_awardee['pattern_buffer']):
     try:

@@ -1,5 +1,5 @@
 """
-Script for creating the .json files for the shows.  Since they need to be updated about once a week, you’ll
+Script for creating the .json files for the shows.  Since they need to be updated about once a week, you'll
 run this on a pretty regular basis.
 
 Usage:
@@ -32,7 +32,7 @@ Examples:
     The pod has just covered Spock's Brain, and the episode is already in the file
     generate_show_json.py tos -s 3 -e 6 -p
     
-    Season 3 of LDS has finished, and so it’s time to add all of them
+    Season 3 of LDS has finished, and so it's time to add all of them
     generate_show_json.py lowerdecks -s 3
     
     The first two episodes of SNW season three dropped in the same week

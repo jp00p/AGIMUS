@@ -282,7 +282,7 @@ class Leaderboard(commands.Cog):
         await ctx.respond(embed=discord.Embed(
             color=discord.Colour.red(),
             title="Invalid show!",
-            description=f"I don't see any {show} episodes in the arena, so there’s no leaders!"
+            description=f"I don't see any {show} episodes in the arena, so there's no leaders!"
         ),
         ephemeral=True)
 

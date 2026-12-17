@@ -90,7 +90,7 @@ async def get_open_polls() -> list[Poll]:
 
 async def close_poll(message_id: int, result: float, voter_count: int):
     """
-    We’re finished with a poll.
+    We're finished with a poll.
     """
     sql = """ UPDATE arena_polls
     SET result = %s,

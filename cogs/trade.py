@@ -5,7 +5,7 @@ import random
 import traceback
 from pathlib import Path
 
-from utils.component_layout import BADGE_ACCENT, BadgeContainer
+from utils.component_layout import BADGE_ACCENT, BadgeContainer, badge_metadata
 from utils.badge_hub_views import send_badge_confirmation
 from utils.public_badge_views import OpenBadgeHub, badge_launcher
 import discord
@@ -23,7 +23,6 @@ from queries.wishlist_trades import MAX_BADGES_PER_SIDE, MAX_INCOMING_BADGE_TRAD
 from queries.trade import (
   db_activate_trade,
   db_cancel_trade,
-  db_complete_trade,
   db_decline_trade,
   db_get_active_requestee_trades,
   db_get_active_requestor_trade,
@@ -61,36 +60,9 @@ def _pick_active_crystal(
   *,
   active_crystal_id: int | None
 ) -> dict | None:
-  """
-  Select the slotted/active crystal for a badge instance.
+  """The active pointer references the attachment, not the inventory copy."""
+  return next((c for c in crystals or [] if c["badge_crystal_id"] == active_crystal_id), None)
 
-  Per schema:
-  - badge_instances.active_crystal_id -> crystal_instances.id
-  """
-  if not crystals:
-    return None
-
-  try:
-    active_id = int(active_crystal_id or 0)
-  except Exception:
-    active_id = 0
-
-  if not active_id:
-    return None
-
-  for c in crystals:
-    try:
-      cid = c.get("id")
-      if cid is None:
-        cid = c.get("crystal_instance_id")
-      cid = int(cid or 0)
-    except Exception:
-      cid = 0
-
-    if cid == active_id:
-      return c
-
-  return None
 
 async def trade_has_attuned_crystals(active_trade: dict) -> bool:
   """
@@ -119,7 +91,7 @@ async def trade_has_attuned_crystals(active_trade: dict) -> bool:
       continue
 
     try:
-      crystals = await db_get_attuned_crystals(badge_instance_id)
+      crystals = await db_get_attuned_crystals(badge_instance_id, include_mixed=True)
     except Exception:
       crystals = []
 
@@ -234,7 +206,7 @@ class TradeStatusView(discord.ui.DesignerView):
 
       crystals = []
       try:
-        crystals = await db_get_attuned_crystals(badge_instance_id)
+        crystals = await db_get_attuned_crystals(badge_instance_id, include_mixed=True)
       except Exception:
         crystals = []
 
@@ -326,9 +298,6 @@ class TradeStatusView(discord.ui.DesignerView):
       pass
     return discord.File(fp=fp, filename=filename)
 
-  def _page_indicator_label(self) -> str:
-    return f"{self.page + 1}/{len(self.pages)}"
-
   def _is_component_interaction(self, interaction: discord.Interaction | None) -> bool:
     try:
       return bool(interaction and getattr(interaction, "message", None))
@@ -399,11 +368,6 @@ class TradeStatusView(discord.ui.DesignerView):
       style=discord.ButtonStyle.secondary,
       disabled=nav_disabled
     )
-    indicator = discord.ui.Button(
-      label=self._page_indicator_label(),
-      style=discord.ButtonStyle.secondary,
-      disabled=True
-    )
 
     async def _nav(delta: int, interaction: discord.Interaction):
       async with self._interaction_lock:
@@ -430,7 +394,6 @@ class TradeStatusView(discord.ui.DesignerView):
     next_btn.callback = _next_cb
 
     nav.add_item(prev_btn)
-    nav.add_item(indicator)
     nav.add_item(next_btn)
 
     actions = discord.ui.ActionRow()
@@ -641,6 +604,7 @@ class TradeStatusView(discord.ui.DesignerView):
       container.add_item(discord.ui.Separator())
       nav_row, action_row = self._build_controls()
       container.add_item(nav_row)
+      container.add_page_count(self.page, len(self.pages))
       container.add_hub_links(self, self.owner, prestige=self.active_trade["prestige_level"], disabled=self._ui_locked)
       container.add_item(action_row)
       return container
@@ -656,7 +620,7 @@ class TradeStatusView(discord.ui.DesignerView):
       has_thumb = bool(thumb_name and b.get("thumb_bytes"))
 
       count = f"\nAttuned Crystals: {crystal_count}" if crystal_count else ""
-      detail = discord.ui.TextDisplay(f"### {title}{count}")
+      detail = discord.ui.TextDisplay(f"{badge_metadata(title)}{count}")
       if not has_thumb:
         container.add_item(detail)
         container.add_item(discord.ui.Separator())
@@ -678,6 +642,7 @@ class TradeStatusView(discord.ui.DesignerView):
     container.add_item(discord.ui.Separator())
     nav_row, action_row = self._build_controls()
     container.add_item(nav_row)
+    container.add_page_count(self.page, len(self.pages))
     container.add_hub_links(self, self.owner, prestige=self.active_trade["prestige_level"], disabled=self._ui_locked)
     container.add_item(action_row)
     return container
@@ -1093,7 +1058,7 @@ class Trade(commands.Cog):
     await interaction.response.defer()
     destination = await destination_for(interaction, f"trade {action}", posting=True)
     if not trading_here(interaction) or not destination or destination.id != interaction.channel.id:
-      await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat’s Bazaar."))
+      await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat's Bazaar."))
       return
     if action == "start":
       entry = TradeChannelView(self, interaction.user.id)
@@ -1233,7 +1198,7 @@ class Trade(commands.Cog):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
 
       embed = discord.Embed(
-        title=f"{prestige_tier} Trade Canceled!",
+        title="Trade Canceled!",
         description=f"Your {prestige_tier} trade with **{requestee.display_name}** has been canceled.",
         color=discord.Color.dark_red()
       )
@@ -1247,7 +1212,7 @@ class Trade(commands.Cog):
             offered_badge_names, requested_badge_names = await get_offered_and_requested_badge_names(active_trade)
 
             notification = discord.Embed(
-              title=f"{prestige_tier} Trade Canceled!",
+              title="Trade Canceled!",
               description=f"Heads up! **{requestor.display_name}** canceled their pending {prestige_tier} trade request with you.",
               color=_trade_color_ok()
             )
@@ -1309,7 +1274,7 @@ class Trade(commands.Cog):
       return
     except Exception:
       logger.exception("Badge trade announcement failed for trade %s", active_trade["id"])
-      detail = "Use `Badge Trading` → `Outgoing Trade` to check the trade’s status."
+      detail = "Use `Badge Trading` → `Outgoing Trade` to check the trade's status."
       if first_message:
         detail += f"\n[View the public offer]({first_message.jump_url})"
       await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade announcement interrupted",
@@ -1318,8 +1283,8 @@ class Trade(commands.Cog):
 
     prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
     jump_url = f"https://discord.com/channels/{interaction.guild.id}/{channel.id}/{home_id}"
-    await send_badge_confirmation(interaction, "trading", discord.Embed(title=f"{prestige_tier} Trade Sent!",
-      description=f"[View the public offer]({jump_url})", color=_trade_color_ok()))
+    await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Sent!",
+      description=f"**Prestige Tier:** {prestige_tier}\n[View the public offer]({jump_url})", color=_trade_color_ok()))
     requestor = interaction.user
     requestee = await self.bot.current_guild.fetch_member(int(active_trade["requestee_id"]))
     user = await get_user(requestee.id)
@@ -1394,8 +1359,13 @@ class Trade(commands.Cog):
     if not await self._requestee_still_has_badges(interaction, active_trade, requestor, requestee):
       return
 
-    await db_perform_badge_transfer(active_trade)
-    await db_complete_trade(active_trade)
+    try:
+      await db_perform_badge_transfer(active_trade)
+    except TradeConflict as error:
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
+        title="Trade Unavailable", description=str(error), color=_trade_color_error()
+      ))
+      return
 
     offered_names = "\n".join([f"* {b['badge_name']}" for b in offered_instances]) or "None"
     requested_names = "\n".join([f"* {b['badge_name']}" for b in requested_instances]) or "None"
@@ -1547,8 +1517,8 @@ class Trade(commands.Cog):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
       await send_badge_confirmation(interaction, "trading", discord.Embed(
-          title=f"Invalid {prestige_tier} Trade",
-          description=f"**{requestor.display_name}** already owns one or more badges they requested from you.\n\nThe trade has been canceled.",
+          title="Invalid Trade",
+          description=f"**Prestige Tier:** {prestige_tier}\n**{requestor.display_name}** already owns one or more badges they requested from you.\n\nThe trade has been canceled.",
           color=_trade_color_error()
         ))
       await self._dm_trade_canceled(
@@ -1574,8 +1544,8 @@ class Trade(commands.Cog):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
       await send_badge_confirmation(interaction, "trading", discord.Embed(
-          title=f"Invalid {prestige_tier} Trade",
-          description="You already received some of the badges that were offered while this trade was pending.\n\nThe trade has been canceled.",
+          title="Invalid Trade",
+          description=f"**Prestige Tier:** {prestige_tier}\nYou already received some of the badges that were offered while this trade was pending.\n\nThe trade has been canceled.",
           color=_trade_color_error()
         ))
       await self._dm_trade_canceled(
@@ -1599,8 +1569,8 @@ class Trade(commands.Cog):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
       await send_badge_confirmation(interaction, "trading", discord.Embed(
-          title=f"Invalid {prestige_tier} Trade",
-          description=f"**{requestor.display_name}** no longer owns one or more badges they offered.\n\nThe trade has been canceled.",
+          title="Invalid Trade",
+          description=f"**Prestige Tier:** {prestige_tier}\n**{requestor.display_name}** no longer owns one or more badges they offered.\n\nThe trade has been canceled.",
           color=_trade_color_error()
         ))
       await self._dm_trade_canceled(
@@ -1624,8 +1594,8 @@ class Trade(commands.Cog):
       prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
       await db_cancel_trade(active_trade)
       await send_badge_confirmation(interaction, "trading", discord.Embed(
-          title=f"Invalid {prestige_tier} Trade",
-          description="You no longer have some of the badges they requested.\n\nThe trade has been canceled.",
+          title="Invalid Trade",
+          description=f"**Prestige Tier:** {prestige_tier}\nYou no longer have some of the badges they requested.\n\nThe trade has been canceled.",
           color=_trade_color_error()
         ))
       await self._dm_trade_canceled(
@@ -1761,7 +1731,7 @@ class Trade(commands.Cog):
 
       crystals = []
       try:
-        crystals = await db_get_attuned_crystals(badge_instance_id)
+        crystals = await db_get_attuned_crystals(badge_instance_id, include_mixed=True)
       except Exception:
         crystals = []
 
@@ -1831,14 +1801,14 @@ class Trade(commands.Cog):
           files.append(dfile)
 
       if not has_thumb:
-        container.add_item(discord.ui.TextDisplay(f"### {badge_name}"))
+        container.add_item(discord.ui.TextDisplay(badge_metadata(badge_name)))
         if crystal_count:
           container.add_item(discord.ui.TextDisplay(f"Attuned Crystals: {crystal_count}"))
         rendered_any = True
         continue
 
       section = discord.ui.Section(
-        discord.ui.TextDisplay(f"### {badge_name}")
+        discord.ui.TextDisplay(badge_metadata(badge_name))
       )
 
       if crystal_count > 0:

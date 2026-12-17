@@ -4,8 +4,34 @@ import discord
 BADGE_ACCENT = 0xFFA35F
 
 
+def badge_metadata(name: str, tier: str | None = None, *, url: str | None = None) -> str:
+  """Start a badge's metadata with its name, preserving optional catalog links."""
+  title = discord.utils.escape_markdown(name)
+  if url:
+    title = f"[{title}]({url})"
+  text = f"## {title}"
+  if tier is not None:
+    text += f"\n**Prestige Tier:** {tier}"
+  return text
+
+
 class BadgeContainer(discord.ui.Container):
   """Consistent action rows for component-based bot screens."""
+  def add_badge_preview(self, *items, heading="", caption=""):
+    if not self.items or not isinstance(self.items[-1], discord.ui.Separator):
+      self.add_separator()
+    if heading:
+      self.add_text(heading)
+      self.add_separator()
+    self.add_gallery(*items)
+    if caption:
+      self.add_text(caption)
+    self.add_separator()
+
+  def add_page_count(self, page: int, total: int):
+    """Display a zero-based page index below its navigation row."""
+    self.add_text(f"`Page {page + 1} of {total}`")
+
   def add_notices(self, *notes):
     lines = list(dict.fromkeys(note for note in notes if note))
     if lines:
@@ -66,6 +92,8 @@ class BadgeContainer(discord.ui.Container):
     self.add_separator()
 
   def add_item(self, item):
+    if isinstance(item, discord.ui.Separator) and self.items and isinstance(self.items[-1], discord.ui.Separator):
+      return self
     if isinstance(item, discord.ui.ActionRow):
       if not self.items or not isinstance(self.items[-1], discord.ui.Separator):
         self.add_separator()
