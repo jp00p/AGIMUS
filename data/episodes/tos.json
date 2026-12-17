@@ -883,7 +883,15 @@
             "episode": "06",
             "imdb": "tt0708461",
             "memoryalpha": "The_Doomsday_Machine_(episode)",
-            "podcasts": [],
+            "podcasts": [
+                {
+                    "airdate": "2026.12.11",
+                    "episode": "Hard Shai-Hulud",
+                    "link": "https://shows.acast.com/greatest-trek/episodes/hard-shai-hulud-tos-s2e6",
+                    "order": 404,
+                    "title": "Greatest Trek"
+                }
+            ],
             "season": "02",
             "stills": [
                 "https://image.tmdb.org/t/p/original/piUaUVh3glJF2O94UXbDgGkhErf.jpg",
