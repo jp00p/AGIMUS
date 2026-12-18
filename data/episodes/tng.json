@@ -1207,6 +1207,13 @@
             "memoryalpha": "A_Matter_Of_Honor_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.12.14",
+                    "episode": "Muddy Pagh Hole",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/muddy-pagh-hole-tng-s2e8",
+                    "order": 655,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.18",
                     "episode": "2 Chaotic 2 Bro",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f11957f8c66377375fed12",
