@@ -134,7 +134,7 @@ async def handle_react_xp(reaction: discord.Reaction, user: discord.User):
   await grant_bonusworthy_reaction_xp(reaction)
 
 
-previous_votes = set()  # Don’t want to give XP because someone changed their vote  Not doing DB because polls only live a day
+previous_votes = set()  # Don't want to give XP because someone changed their vote  Not doing DB because polls only live a day
 
 async def handle_poll_vote_xp(payload: discord.RawMessagePollVoteEvent):
   """

@@ -6,6 +6,7 @@ import discord
 from discord.ext import commands
 
 from common.logs import logger
+from utils.public_badge_views import AddToWishlist, OpenBadgeHub
 from queries.badge_completion import (
   db_completion_by_affiliation,
   db_completion_by_franchise,
@@ -69,6 +70,19 @@ from utils.string_utils import remove_emoji
 class Badges(commands.Cog):
   def __init__(self, bot):
     self.bot = bot
+    self.public_controls = None
+
+  @commands.Cog.listener()
+  async def on_ready(self):
+    if self.public_controls is None:
+      self.public_controls = discord.ui.DesignerView(
+        discord.ui.ActionRow(AddToWishlist(), OpenBadgeHub()), timeout=None
+      )
+      self.bot.add_view(self.public_controls)
+
+  def cog_unload(self):
+    if self.public_controls is not None:
+      self.public_controls.stop()
 
   #    _____          __                                     .__          __
   #   /  _  \  __ ___/  |_  ____   ____  ____   _____ ______ |  |   _____/  |_  ____
@@ -94,13 +108,17 @@ class Badges(commands.Cog):
   async def hub(self, ctx: discord.ApplicationContext):
     await self.open_hub(ctx.interaction)
 
-  async def open_hub(self, interaction, prestige=None, *, section="hub"):
-    await acknowledge_launch(interaction)
+  async def open_hub(self, interaction, prestige=None, *, section="hub", in_place=False):
+    if not in_place:
+      await acknowledge_launch(interaction)
     tiers = await unlocked_prestige_tiers(interaction.user.id)
     tier = prestige if prestige in tiers else tiers[-1]
     view = BadgeHubView(self, interaction.user.id, tiers, BadgeRequest(prestige=tier, section=section))
     await view.render(interaction=interaction)
-    view.private_message = await fresh_private_message(interaction, view=view, files=view.files)
+    if in_place:
+      view.private_message = await interaction.edit_original_response(view=view, attachments=[], files=view.files)
+    else:
+      view.private_message = await fresh_private_message(interaction, view=view, files=view.files)
 
   async def run_report(self, interaction, request, *, public, preview=None):
     await acknowledge_launch(interaction)
@@ -110,7 +128,7 @@ class Badges(commands.Cog):
       description="Preparing your badge display…", color=discord.Color.blurple()
     ))
     tiers = await unlocked_prestige_tiers(user.id)
-    command = "badge_tags collection" if request.action == "tagged" else f"badges {request.action}"
+    command = "badges collection" if request.action == "tagged" else f"badges {request.action}"
     destination = await destination_for(interaction, command, posting=public)
     notice = "" if destination else "You need access to a channel where this badge action is available."
     if public and (not destination or destination.id != request.destination_id):
@@ -167,9 +185,11 @@ class Badges(commands.Cog):
     total = ceil(len(pages) / 10)
     for start in range(0, len(pages), 10):
       batch = [discord.File(BytesIO(data), filename=name) for name, data in pages[start:start + 10]]
+      card = report_card(embed, [f.filename for f in batch])
+      card.add_row(OpenBadgeHub())
       try:
         message = await destination.send(
-          view=discord.ui.DesignerView(report_card(embed, [f.filename for f in batch]), store=False),
+          view=discord.ui.DesignerView(card, timeout=None, store=False),
           files=batch, allowed_mentions=discord.AllowedMentions.none()
         )
       except discord.HTTPException as error:
@@ -220,8 +240,7 @@ class Badges(commands.Cog):
     else:
       total = await db_get_max_badge_count()
 
-    tier_label = f" [{PRESTIGE_TIERS[tier]}]"
-    title = f"{remove_emoji(user.display_name)}'s Badge Collection{tier_label}"
+    title = f"{remove_emoji(user.display_name)}'s Badge Collection"
     label = request.filter.title() if request.filter else ""
     if request.sortby:
       label = " · ".join(filter(None, [label, request.sortby.replace("_", " ").title()]))
@@ -231,7 +250,7 @@ class Badges(commands.Cog):
       await db_set_user_badge_page_color_preference(user.id, "collection", request.color)
     images = await generate_badge_collection_images(user, tier, badges, "collection", label,
                                                     discord_message=progress)
-    embed = discord.Embed(title=title, description=f"{user.mention} has {len(badges)} of {total}!",
+    embed = discord.Embed(title=title, description=f"**Prestige Tier:** {PRESTIGE_TIERS[tier]}\n{user.mention} has {len(badges)} of {total}!",
                           color=discord.Color.blurple())
     return embed, images
 
@@ -254,9 +273,8 @@ class Badges(commands.Cog):
     images = await generate_badge_collection_images(user, tier, badges, "collection", "Unowned",
                                                     discord_message=progress)
     available = await db_get_max_badge_count() - len(await db_get_special_badge_info())
-    tier_label = f" [{PRESTIGE_TIERS[tier]}]"
-    embed = discord.Embed(title=f"{user.display_name}'s Unowned Badges{tier_label}",
-                          description=f"Missing {len(badges)} of {available}", color=discord.Color.blurple())
+    embed = discord.Embed(title=f"{user.display_name}'s Unowned Badges",
+                          description=f"**Prestige Tier:** {PRESTIGE_TIERS[tier]}\nMissing {len(badges)} of {available}", color=discord.Color.blurple())
     return embed, images
 
   #   _________       __
@@ -311,7 +329,7 @@ class Badges(commands.Cog):
                                                     discord_message=progress)
     owned = sum(b["in_user_collection"] for b in set_badges)
     embed = discord.Embed(title=f"Badge Sets: **{category_title}** - **{selection}**",
-                          description=f"{user.mention} has collected {owned} of {len(set_badges)}!",
+                          description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige]}\n{user.mention} has collected {owned} of {len(set_badges)}!",
                           color=discord.Color.blurple())
     return embed, images
 
@@ -342,9 +360,8 @@ class Badges(commands.Cog):
       await db_set_user_badge_page_color_preference(user.id, "sets", request.color)
     images = await generate_badge_set_completion_images(user, prestige, all_rows, category,
                                                         discord_message=progress)
-    tier_label = f" [{PRESTIGE_TIERS[prestige]}]"
-    embed = discord.Embed(title=f"Badge Set Completion{tier_label}: {category_title}",
-                          description=f"{user.mention}'s current {category_title} set completion progress",
+    embed = discord.Embed(title=f"Badge Set Completion: {category_title}",
+                          description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige]}\n{user.mention}'s current {category_title} set completion progress",
                           color=discord.Color.blurple())
     return embed, images
 
@@ -389,16 +406,17 @@ class Badges(commands.Cog):
 
     discord_file = await badge_art(user.id, badge_instance, prestige)
 
-    tier_label = f" [{PRESTIGE_TIERS[prestige]}]"
     embed = discord.Embed(
-      title=f"{badge_instance['badge_name']}{tier_label}",
+      title=f"{badge_instance['badge_name']}",
       color=discord.Color.from_rgb(*main_color_tuple)
     )
     embed.set_image(url=f"attachment://{discord_file.filename}")
 
     embed.add_field(name="Owned By", value=f"{user.mention}", inline=False)
     embed.add_field(name="Prestige Tier", value=PRESTIGE_TIERS[prestige], inline=False)
-    if badge_instance.get('crystal_instance_id'):
+    if badge_instance.get("active_crystalix_id"):
+      embed.add_field(name="Crystalix", value=badge_instance["crystal_name"], inline=False)
+    elif badge_instance.get('crystal_instance_id'):
       crystal_instance = await db_get_crystal_by_id(badge_instance['crystal_instance_id'])
       embed.add_field(name="Crystal", value=f"{crystal_instance['emoji']} {crystal_instance['crystal_name']} ({crystal_instance['rarity_name']})", inline=False)
       embed.add_field(name="Crystal Description", value=crystal_instance['description'], inline=False)
@@ -450,7 +468,9 @@ class Badges(commands.Cog):
       for t in await db_get_badge_types_by_badge_name(name)
     ]
 
-    description = f"**Quadrant:** {badge['quadrant']}\n"
+    tier = request.prestige if request.prestige in tiers else tiers[-1]
+    description = f"**Prestige Tier:** {PRESTIGE_TIERS[tier]}\n"
+    description += f"**Quadrant:** {badge['quadrant']}\n"
     description += f"**Time Period:** {badge['time_period']}\n"
     if affiliations:
       description += f"**Affiliations:** {', '.join(affiliations)}\n"
@@ -471,8 +491,6 @@ class Badges(commands.Cog):
       description=description,
       color=discord.Color.random()  # jp00p made me do it
     )
-    tier = request.prestige if request.prestige in tiers else tiers[-1]
-    embed.title = f"{badge['badge_name']} [{PRESTIGE_TIERS[tier]}]"
     discord_image = await self.preview_art(user.id, badge, tier)
     embed.set_image(url=f"attachment://{discord_image.filename}")
 

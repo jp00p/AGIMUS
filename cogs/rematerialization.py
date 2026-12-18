@@ -4,6 +4,7 @@ import os
 import random
 
 from utils.component_layout import BadgeContainer
+from utils.crystal_ui import OpenCrystalHub
 import discord
 from discord.ext import commands
 
@@ -47,13 +48,13 @@ class RematerializationView(discord.ui.DesignerView):
     'Compensating for Heisenberg uncertainty variables',
     'Stabilizing the annular confinement beam',
     'Depolarizing the crystalline matrix',
-    'Forcing a harmonic resonance in the crystal lattice',
+    'Forcing a harmonic resonance in the Crystal lattice',
     'Implementing bad ideas',
     'Purging corrupted phase data',
     'Flooding the chamber with inverse chronitons',
-    'Splicing multiple crystal signatures into a single waveform',
+    'Splicing multiple Crystal signatures into a single waveform',
     'Temporarily ignoring causality',
-    'Rewriting the crystal blueprint mid-cycle',
+    'Rewriting the Crystal blueprint mid-cycle',
     'Synchronizing quantum states across all fragments',
     'Suppressing an unexpected resonance spike',
     'Re-engaging safety protocols that were definitely on a moment ago',
@@ -348,7 +349,7 @@ class RematerializationView(discord.ui.DesignerView):
         container.add_gallery(
           discord.MediaGalleryItem(
             url='https://i.imgur.com/emkySDR.gif',
-            description='No crystals queued yet'
+            description='No Crystals queued yet'
           )
         )
       except Exception:
@@ -452,9 +453,6 @@ class RematerializationView(discord.ui.DesignerView):
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay(body))
 
-    if self.state == 'TYPE' and self._type_total_pages() > 1:
-      container.add_item(discord.ui.TextDisplay(f'Page {self.type_page + 1}/{self._type_total_pages()}'))
-
     return container, files
 
   def _build_end_container(self, title: str, body: str, color: discord.Color) -> discord.ui.Container:
@@ -471,7 +469,7 @@ class RematerializationView(discord.ui.DesignerView):
 
   def _build_rarity_select_options(self) -> list[discord.SelectOption]:
     opts = []
-    for row in self.rarity_rows:
+    for row in sorted(self.rarity_rows, key=lambda item: item["rarity_rank"]):
       source_rank = row['rarity_rank']
       label = row['name']
       emoji = row.get('emoji')
@@ -620,6 +618,7 @@ class RematerializationView(discord.ui.DesignerView):
           pager.add_item(prev_btn)
           pager.add_item(next_btn)
           container.add_item(pager)
+          container.add_page_count(self.type_page, self._type_total_pages())
       else:
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(
@@ -922,7 +921,7 @@ class RematerializationView(discord.ui.DesignerView):
       self.rematerialization_id = None
       await self._hard_stop(
         interaction, "Inventory Changed",
-        "Your crystal inventory changed. The session was canceled. Run `/rematerialize select` again.",
+        "Your Crystal inventory changed. The session was canceled. Run `/rematerialize select` again.",
         discord.Color.orange()
       )
       return False
@@ -1310,6 +1309,7 @@ class RematerializationView(discord.ui.DesignerView):
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay('-# Use `/rematerialize select` to Rematerialize your own!'))
 
+      container.add_row(OpenCrystalHub())
       public_view.add_item(container)
 
       public_files = [animation_file]

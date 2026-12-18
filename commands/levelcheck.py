@@ -63,7 +63,7 @@ async def levelcheck(ctx: discord.ApplicationContext):
       inline=False
     )
 
-  embed.set_footer(text="Type '/profile' for all your deets.")
+  embed.add_field(name="\u200b", inline=False, value="Type `/profile` for all your deets.")
 
   await ctx.respond(embed=embed)
 
@@ -100,6 +100,6 @@ async def currencies(ctx: discord.ApplicationContext):
     value=f"**{recreational_credits:,}** Credits",
     inline=False
   )
-  embed.set_footer(text="Type '/profile' for other deets.")
+  embed.add_field(name="\u200b", inline=False, value="Type `/profile` for other deets.")
 
   await ctx.respond(embed=embed)

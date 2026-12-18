@@ -21,7 +21,7 @@ basic_commands = [
   },
   {
     "name" : "/clip",
-    "description" : "Find and post a video clip (like /drop but video clips)"
+    "description" : "Find and post a video clip (like `/drop` but video clips)"
   },
   {
     "name" : "/profile",
@@ -34,6 +34,10 @@ basic_commands = [
   {
     "name" : "/badges",
     "description" : "Browse your badges, manage tags, or open a trade"
+  },
+  {
+    "name" : "/crystals",
+    "description" : "Preview, attach, replicate, and trade crystals"
   },
   {
     "name" : "/wordcloud",
@@ -102,7 +106,7 @@ async def help(ctx:discord.ApplicationContext):
     for command in basic_commands:
       embed.add_field(name=f'`{command["name"]}`', value=command["description"], inline=True)
 
-    embed.set_footer(text="Use this /help command in specific game channels for more detailed help on those games.")
+    embed.add_field(name="\u200b", inline=False, value="Use this `/help` command in specific game channels for more detailed help on those games.")
 
     await ctx.respond(content=message, embed=embed, ephemeral=True)
 

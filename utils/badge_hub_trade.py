@@ -7,6 +7,7 @@ import discord
 from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_badge_instances, db_get_trade_requested_badge_instances, save_badge_selections
 from queries.trade_transactions import TradeConflict
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE
+from utils.component_layout import BADGE_ACCENT
 from utils.badge_cards import BadgeContainer
 from utils.badge_hub_views import ACTION_NAMES, BANNERS, BadgeSearchModal, PAGE_SIZE, PrivateControls, button, destination_for, send_badge_confirmation
 from utils.badge_trades import trade_badge_choices
@@ -21,15 +22,16 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     self.cog = cog
     self.user_id = user_id
     self.busy = False
-    card = BadgeContainer(color=discord.Color(0x49A9AF))
-    card.add_text("## Start a Trade")
+    card = BadgeContainer(color=BADGE_ACCENT)
+    card.add_text("# Start a Trade")
     card.add_separator()
     self.banner = discord.File(BANNERS / "actions/start.png")
     card.add_gallery(discord.MediaGalleryItem(url="attachment://start.png"))
     card.add_text("Choose a crewmate to start your draft.")
-    self.partner_menu = discord.ui.Select(select_type=discord.ComponentType.user_select, placeholder="Choose your trading partner")
+    self.partner_menu = discord.ui.Select(select_type=discord.ComponentType.user_select, placeholder="Choose Your Trading Partner")
     self.partner_menu.callback = self.open
     card.add_row(self.partner_menu)
+    card.add_hub_links(self, self.user_id)
     card.add_row(button("Close", self.close))
     self.add_item(card)
 
@@ -78,7 +80,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.page = page
     self.options = []
     self.busy = False
-    self.card = BadgeContainer(color=discord.Color(0x49A9AF))
+    self.card = BadgeContainer(color=BADGE_ACCENT)
     self.add_item(self.card)
 
   @classmethod
@@ -113,7 +115,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
   async def render(self, tiers):
     choice = self.choices
     action = "propose" if self.draft else "start"
-    self.card.add_text(f"## {ACTION_NAMES[action]}")
+    self.card.add_text(f"# {ACTION_NAMES[action]}")
     self.card.add_separator()
     self.banner = discord.File(BANNERS / "actions" / f"{action}.png")
     self.card.add_gallery(discord.MediaGalleryItem(url=f"attachment://{self.banner.filename}", description=ACTION_NAMES[action]))
@@ -129,12 +131,13 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
       await self.render_picker()
       self.card.add_separator()
       self.card.add_disabled_help()
+      self.card.add_hub_links(self, self.user_id, prestige=choice.tier)
       self.card.add_row(button("⬅️ Back", partial(self.browse, side="")), button("Close", self.close))
       return
     if self.draft or len(tiers) == 1:
       self.card.add_text(f"**Prestige Tier:** {PRESTIGE_TIERS[choice.tier]}")
     else:
-      menu = discord.ui.Select(placeholder="Choose a shared prestige tier", options=[
+      menu = discord.ui.Select(placeholder="Choose a Shared Prestige Tier", options=[
         discord.SelectOption(label=PRESTIGE_TIERS[tier], value=str(tier), default=choice.tier == tier) for tier in tiers])
       menu.callback = self.select_tier
       self.card.add_row(menu)
@@ -150,6 +153,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.card.add_row(button("Add to Trade" if self.draft else "Create Draft", self.submit,
                              style=discord.ButtonStyle.primary, disabled=not ready))
     self.card.add_disabled_help()
+    self.card.add_hub_links(self, self.user_id, prestige=choice.tier)
     self.card.add_row(button("Close", self.close))
 
   async def render_picker(self):
@@ -165,19 +169,32 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.options = entries[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
     kept = [item for item in getattr(choice, choice.side) if item not in self.options]
     limit = min(len(self.options), self.remaining[choice.side] - len(kept))
-    self.card.add_row(button("Filter by Name", self.search, style=discord.ButtonStyle.primary))
     if limit > 0:
-      menu = discord.ui.Select(min_values=0, max_values=limit, placeholder=f"Choose badges to {choice.side} · Page {self.page + 1}/{pages}", options=[
+      label = "Choose Filtered Badges" if self.query else "Choose Badges"
+      label += f" to {choice.side.title()}"
+      menu = discord.ui.Select(min_values=0, max_values=limit, placeholder=label, options=[
         discord.SelectOption(label=name[:100], value=str(i), default=self.options[i] in getattr(choice, choice.side)) for i, (name, _) in enumerate(self.options)])
       menu.callback = self.pick
       self.card.add_row(menu)
     else:
       self.card.add_text("No eligible badges match these choices.")
+    controls = []
+    if self.query:
+      controls.append(button("Clear Filter", partial(self.go, query="", page=0)))
+    if pages > 1:
+      controls.extend((button("Previous", partial(self.go, page=self.page - 1), disabled=self.page == 0),
+                       button("Next", partial(self.go, page=self.page + 1), disabled=self.page + 1 == pages)))
+    if getattr(choice, choice.side):
+      controls.append(button("Remove Choice", partial(self.go, choices=replace(choice, side="", **{choice.side: ()}))))
+    controls.append(button("Filter", self.search))
+    self.card.add_row(*controls)
+    if pages > 1:
+      self.card.add_page_count(self.page, pages)
     selected = getattr(choice, choice.side)
     pool = [entry for entry in entries if entry not in selected]
     count = min(len(pool), self.remaining[choice.side] - len(selected))
     if choice.matches and count > 0:
-      menu = discord.ui.Select(placeholder=f"{choice.side.title()} random wishlist badges", options=[
+      menu = discord.ui.Select(placeholder=f"{choice.side.title()} Random Wishlist Badges", options=[
         discord.SelectOption(label=f"{n} random badge" if n == 1 else f"{n} random badges", value=str(n))
         for n in range(1, count + 1)
       ])
@@ -187,16 +204,6 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
         await self.go(interaction, choices=replace(choice, side="", **{choice.side: picks}), page=0, query="")
       menu.callback = pick_random
       self.card.add_row(menu)
-    controls = []
-    if self.query:
-      controls.append(button("Clear Filter", partial(self.go, query="", page=0)))
-    if pages > 1:
-      controls.extend((button("Previous", partial(self.go, page=self.page - 1), disabled=self.page == 0),
-                       button("Next", partial(self.go, page=self.page + 1), disabled=self.page + 1 == pages)))
-    if getattr(choice, choice.side):
-      controls.append(button("Remove Choice", partial(self.go, choices=replace(choice, side="", **{choice.side: ()}))))
-    if controls:
-      self.card.add_row(*controls)
 
   async def search(self, interaction):
     try:

@@ -13,7 +13,7 @@ MAX_COPIES_PER_TYPE = 10
 INCOMING_LIMIT = 10
 LOOSE = """
   ci.status = 'available' AND ci.attached_to_instance_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM badge_crystals bc WHERE bc.crystal_instance_id = ci.id)
+  AND NOT EXISTS (SELECT 1 FROM badge_crystals bc WHERE bc.live_copy = ci.id)
 """
 HEADER = """
   SELECT t.*, ct.name AS unavailable_name FROM crystal_instance_trades t
@@ -152,7 +152,7 @@ async def start_trade(actor, partner):
       raise TradeConflict("That trader has XP participation disabled.")
     await db.execute("SELECT id FROM crystal_instance_trades WHERE requestor_id = %s AND status IN ('pending', 'active') LIMIT 1", (actor,))
     if await db.fetchone():
-      raise TradeConflict("You already have an outgoing Crystal Trade. Open it with `/crystals trade outgoing`.")
+      raise TradeConflict("You already have an outgoing Crystal Trade. Open it with `/crystals` → **Crystal Trading** → **Outgoing Trade**.")
     await _check_inbox(db, partner)
     await db.execute("INSERT INTO crystal_instance_trades (requestor_id, requestee_id) VALUES (%s, %s)", (actor, partner))
     return db.cursor.lastrowid
@@ -214,7 +214,7 @@ async def _update_quantity(trade_id, actor, side, type_id, quantity, *, reviewed
       """, (trade[owner_column], type_id, trade_id, quantity - len(current)))
       extra = [r["id"] for r in await db.fetchall()]
       if len(current) + len(extra) != quantity:
-        raise TradeConflict(f"Only {len(current) + len(extra)} copies of that crystal are available on this side.")
+        raise TradeConflict(f"Only {len(current) + len(extra)} copies of that Crystal are available on this side.")
       await db.executemany(f"INSERT INTO {table} (trade_id, crystal_instance_id) VALUES (%s, %s)", [(trade_id, i) for i in extra])
     elif quantity < len(current):
       removed = current[quantity:]
@@ -225,13 +225,13 @@ async def _update_quantity(trade_id, actor, side, type_id, quantity, *, reviewed
 
 async def move_crystal(db, instance_id, previous_owner, new_owner, event_type):
   """Move one copy and record its provenance on the caller's transaction."""
-  conditions = f" AND {LOOSE}" if event_type == "trade" else ""
+  conditions = f" AND {LOOSE}"
   await db.execute(f"""
     UPDATE crystal_instances ci SET owner_discord_id = %s
     WHERE ci.id = %s AND ci.owner_discord_id <=> %s{conditions}
   """, (new_owner, instance_id, previous_owner))
   if db.cursor.rowcount != 1:
-    raise TradeConflict("That crystal is no longer available from its original owner.")
+    raise TradeConflict("That Crystal is no longer available from its original owner.")
   await db.execute("""
     INSERT INTO crystal_instance_history (crystal_instance_id, event_type, from_user_id, to_user_id)
     VALUES (%s, %s, %s, %s)
@@ -254,16 +254,16 @@ async def act_on_trade(trade_id, actor, action, reviewed_terms):
       if trade["status"] != "pending":
         raise TradeConflict("This offer has already been sent.")
       if not rows:
-        raise TradeConflict("Add at least one offered or requested crystal first.")
+        raise TradeConflict("Add at least one offered or requested Crystal first.")
       if terms(rows) != reviewed_terms:
-        raise TradeConflict("The draft changed. Reopen `/crystals trade outgoing` to review the updated quantities.")
+        raise TradeConflict("The draft changed. Reopen `/crystals` → **Crystal Trading** → **Outgoing Trade** to review the updated quantities.")
       for side in SIDES:
         counts = Counter(row["crystal_type_id"] for row in rows if row["side"] == side)
         if len(counts) > MAX_TYPES_PER_SIDE or any(n > MAX_COPIES_PER_TYPE for n in counts.values()):
           raise TradeConflict(f"Edit the {side} before sending: up to {MAX_TYPES_PER_SIDE} types and {MAX_COPIES_PER_TYPE} copies of each.")
       await _check_inbox(db, trade["requestee_id"])
     elif action == "accept" and (not rows or terms(rows) != reviewed_terms):
-      raise TradeConflict("The terms do not match this review. Reopen `/crystals trade incoming` to see the current offer.")
+      raise TradeConflict("The terms do not match this review. Reopen `/crystals` → **Crystal Trading** → **Incoming Trades** to see the current offer.")
 
     status = {"send": "active", "cancel": "canceled", "accept": "complete", "decline": "declined"}[action]
     await db.execute("UPDATE crystal_instance_trades SET status = %s WHERE id = %s", (status, trade_id))

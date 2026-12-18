@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal
 
+from queries.orchids import ORCHID_PRICE, credit
 from queries.crystal_instances import (
   db_increment_user_crystal_buffer,
   db_mint_replicated_crystal,
@@ -25,6 +26,7 @@ MINIMUM_LIQUIDATION_CONTINUUM = 25
 MINIMUM_LIQUIDATION_PLAYERS = 5
 DIVIDEND_REWARDS = {
   "buffer": {"cost": 3, "label": "Crystal Pattern Buffer"},
+  "orchid": {"cost": ORCHID_PRICE, "label": "Tuvix Orchid"},
   "wishlist": {"cost": 7, "label": "Guaranteed Wishlist Badge"},
   "replication": {"cost": 11, "label": "Ferengi Crystal Replicator Override"},
 }
@@ -60,6 +62,12 @@ async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: 
     badge_id = crystal_id = None
     if reward_type == "buffer":
       await db_increment_user_crystal_buffer(uid, cursor=db.cursor)
+    elif reward_type == "orchid":
+      await credit(db, uid, 1)
+      await db.execute("""
+        INSERT INTO crystalix_events (user_discord_id, event_type, orchid_delta, interaction_id)
+        VALUES (%s, 'purchase', 1, %s)
+      """, (uid, message_id))
     elif reward_type == "wishlist":
       await db.execute("SELECT current_prestige_tier FROM echelon_progress WHERE user_discord_id = %s FOR UPDATE", (uid,))
       progress = await db.fetchone()

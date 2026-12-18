@@ -19,6 +19,7 @@ BADGE_INSTANCE_COLUMNS = """
   b.origin_user_id,
   b.acquired_at,
   b.active_crystal_id,
+  b.active_crystalix_id,
   b.status,
   b.active,
 
@@ -29,8 +30,8 @@ BADGE_INSTANCE_COLUMNS = """
   ci.created_at AS crystal_created_at,
 
   t.id AS crystal_type_id,
-  t.name AS crystal_name,
+  IF(b.active_crystalix_id IS NULL, t.name, (SELECT x.name FROM crystalix_display x WHERE x.id=b.active_crystalix_id)) AS crystal_name,
   t.icon AS crystal_icon,
-  t.effect as crystal_effect,
+  IF(b.active_crystalix_id IS NULL, t.effect, (SELECT x.effect FROM crystalix_display x WHERE x.id=b.active_crystalix_id)) AS crystal_effect,
   t.rarity_rank as crystal_rarity_rank
 """

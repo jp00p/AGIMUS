@@ -311,6 +311,7 @@ class BadgeTags(commands.Cog):
     card = report_card(embed, [badge_file.filename])
     card.add_row(TagSelector())
     view = discord.ui.DesignerView()
+    card.add_hub_links(view, user_discord_id, prestige=tier)
     card.add_row(close_button(view))
     view.add_item(card)
     await interaction.followup.send(file=badge_file, view=view, ephemeral=True)
@@ -328,8 +329,8 @@ class BadgeTags(commands.Cog):
         description=f"You have no **{tag}** badges at {PRESTIGE_TIERS[prestige]} prestige.", color=discord.Color.orange()), []
     # Use the same collection artwork as the badge reports.
     images = await generate_badge_collection_images(user, prestige, instances, "collection", f"Tagged - {tag}", discord_message=progress)
-    return discord.Embed(title=f"Tagged {PRESTIGE_TIERS[prestige]} Badges",
-      description=f"{user.mention} has tagged {len(instances)} **{tag}** badges!", color=discord.Color.blurple()), images
+    return discord.Embed(title="Tagged Badges",
+      description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige]}\n{user.mention} has tagged {len(instances)} **{tag}** badges!", color=discord.Color.blurple()), images
 
 
   async def open_carousel(self, interaction, start, auto_lock, *, badge_id=None):
@@ -567,6 +568,7 @@ class BadgeTags(commands.Cog):
           self.stop()
         close.callback = exit_card
         back.callback = return_to_tags
+        card.add_hub_links(self, user_discord_id)
         card.add_row(close, back)
         self.add_item(card)
 

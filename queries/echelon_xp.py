@@ -1,4 +1,20 @@
+from contextlib import asynccontextmanager
+
 from utils.database import AgimusDB
+
+
+@asynccontextmanager
+async def xp_transaction():
+  """Reuse a pooled connection for each frequent progress update and its rewards."""
+  async with AgimusDB(dictionary=True) as db:
+    connection = db.connection
+    await connection.begin()
+    try:
+      yield db
+      await connection.commit()
+    finally:
+      if connection.get_transaction_status():
+        await connection.rollback()
 
 
 async def db_get_echelon_progress(user_discord_id: str) -> dict:
@@ -15,7 +31,7 @@ async def db_get_echelon_progress(user_discord_id: str) -> dict:
       }
     return result
 
-async def db_update_echelon_progress(user_discord_id: str, new_xp: int, new_level: int):
+async def db_update_echelon_progress(user_discord_id: str, new_xp: int, new_level: int, *, cursor=None):
   sql = """
     INSERT INTO echelon_progress (user_discord_id, current_xp, current_level)
     VALUES (%s, %s, %s) AS new
@@ -24,15 +40,18 @@ async def db_update_echelon_progress(user_discord_id: str, new_xp: int, new_leve
       current_level = new.current_level,
       updated_at = CURRENT_TIMESTAMP
   """
+  if cursor is not None:
+    return await cursor.execute(sql, (user_discord_id, new_xp, new_level))
   async with AgimusDB() as db:
     await db.execute(sql, (user_discord_id, new_xp, new_level))
 
-async def db_insert_echelon_history(user_discord_id: str, xp_gained: int, user_level_at_gain: int, channel_id: int, reason: str):
+async def db_insert_echelon_history(user_discord_id: str, xp_gained: int, user_level_at_gain: int, channel_id: int, reason: str, *, cursor=None):
+  sql = "INSERT INTO echelon_progress_history (user_discord_id, xp_gained, user_level_at_gain, channel_id, reason) VALUES (%s, %s, %s, %s, %s)"
+  args = (user_discord_id, xp_gained, user_level_at_gain, channel_id, reason)
+  if cursor is not None:
+    return await cursor.execute(sql, args)
   async with AgimusDB() as db:
-    await db.execute(
-      "INSERT INTO echelon_progress_history (user_discord_id, xp_gained, user_level_at_gain, channel_id, reason) VALUES (%s, %s, %s, %s, %s)",
-      (user_discord_id, xp_gained, user_level_at_gain, channel_id, reason)
-    )
+    await db.execute(sql, args)
 
 async def db_set_user_prestige_level(user_discord_id: str, prestige_level: int):
   sql = """

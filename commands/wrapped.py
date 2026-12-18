@@ -182,7 +182,7 @@ async def wrapped(ctx: discord.ApplicationContext):
   if not scan:
     return await ctx.followup.send(
       embed=notice_embed(
-        f"The {year} Wrapped recap hasn’t been published yet.", color=discord.Color.blurple()
+        f"The {year} Wrapped recap hasn't been published yet.", color=discord.Color.blurple()
       ),
       ephemeral=True,
     )

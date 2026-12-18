@@ -235,7 +235,7 @@ async def db_get_simple_wishlist_badges(user_discord_id: str) -> list[dict]:
 
 async def db_get_active_wants(user_discord_id: str, prestige_level: int, *, cursor=None) -> list[dict]:
   """
-  Returns a list of badges in the user’s wishlist that they don’t have at this prestige
+  Returns a list of badges in the user's wishlist that they don't have at this prestige
   """
   sql = '''
     SELECT bi.id AS badge_info_id,

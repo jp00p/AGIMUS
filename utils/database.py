@@ -46,7 +46,7 @@ class AgimusDB:
         try:
           self._pool.release(self.conn)
         except AssertionError:
-          # connection wasn’t checked out or already returned—ignore
+          # connection wasn't checked out or already returned—ignore
           pass
     except Exception:
       logger.error("Error releasing connection", exc_info=True)

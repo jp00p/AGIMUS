@@ -15,7 +15,7 @@ You may have up to three incoming trades at a time.
 
 **EXAMPLE OF A TRADE**
 
-1. Quark opens `/badges` in Bahrat’s Bazaar and chooses **Badge Trading → Start a Trade**.
+1. Quark opens `/badges` in Bahrat's Bazaar and chooses **Badge Trading → Start a Trade**.
 2. He chooses Weyoun, offers *The Lucky Ferengi*, and requests *Volleyball Court*. **Create Draft** opens his review.
 3. Quark can **Add Badges** or **Send** the offer. Weyoun can review it under **Incoming Trades**.
 

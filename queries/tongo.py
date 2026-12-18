@@ -105,7 +105,7 @@ JOIN badge_info bi ON bi.id = b.badge_info_id
 WHERE b.owner_discord_id = %s
   AND b.active = TRUE AND b.locked = FALSE AND bi.special IS NOT TRUE
   AND NOT EXISTS (
-    SELECT 1 FROM badge_crystals c WHERE c.badge_instance_id = b.id
+    SELECT 1 FROM badge_crystals c WHERE c.badge_instance_id = b.id AND c.status <> 'detached'
   )
   AND NOT EXISTS (
     SELECT 1 FROM tongo_continuum tc

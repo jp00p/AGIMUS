@@ -92,7 +92,7 @@ def escape_discord_formatting(text: str) -> str:
 
 BULLSHIT_CHARACTERS = {
   '‘': "'",       # left single quote
-  '’': "'",       # right single quote
+  '\u2019': "'",       # right single quote
   '“': '"',       # left double quote
   '”': '"',       # right double quote
   '–': '-',       # en dash
@@ -125,7 +125,7 @@ IRREGULAR_MEM_ALPHA_LINKS = None
 def make_memory_alpha_link(name: str) -> str:
   """
   Convert the name of this person/ship/tech into a link to https://memory-alpha.fandom.com.  There are exceptions, and
-  they are stored in characters_mem_alpha_links.json.  But it’s still better
+  they are stored in characters_mem_alpha_links.json.  But it's still better
   """
   global IRREGULAR_MEM_ALPHA_LINKS
   if IRREGULAR_MEM_ALPHA_LINKS is None:

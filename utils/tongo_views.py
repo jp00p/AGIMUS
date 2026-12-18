@@ -5,6 +5,7 @@ from functools import partial
 from io import BytesIO
 
 from utils.component_layout import BadgeContainer
+from utils.crystal_ui import OpenCrystalHub
 import discord
 
 from utils.prestige import PRESTIGE_TIERS
@@ -36,6 +37,14 @@ TONGO_SPEAKERS = {
 }
 
 
+class SpendDividends(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Spend Dividends", style=discord.ButtonStyle.secondary, custom_id="agimus:tongo:dividends")
+
+  async def callback(self, interaction):
+    await interaction.client.get_cog("Tongo").open_dividends(interaction)
+
+
 class PlayTongo(discord.ui.Button):
   def __init__(self):
     super().__init__(label="Play Tongo", style=discord.ButtonStyle.primary, custom_id="agimus:tongo:play")
@@ -55,6 +64,7 @@ class TongoCard:
   sections: list[tuple[str, str]] = field(default_factory=list)
 
   header_quote: str = ""
+  badge_preview: bool = False
 
   def container(self):
     container = BadgeContainer(color=self.color)
@@ -86,9 +96,10 @@ class TongoCard:
         blocks.append(f"### {name.strip()}\n{value.strip()}".rstrip())
       container.add_text("\n".join(blocks))
     if self.image:
-      container.add_gallery(discord.MediaGalleryItem(url=self.image))
+      gallery = container.add_badge_preview if self.badge_preview else container.add_gallery
+      gallery(discord.MediaGalleryItem(url=self.image))
     if self.footer:
-      if (self.description or self.sections or self.image) and self.footer.startswith(("Ferengi Rule of Acquisition", "Rule of Acquisition")):
+      if not self.badge_preview and (self.description or self.sections or self.image) and self.footer.startswith(("Ferengi Rule of Acquisition", "Rule of Acquisition")):
         container.add_separator()
       container.add_text(f"-# {self.footer}")
     return container
@@ -122,11 +133,13 @@ class TongoCard:
         current.sections.append((name, "\n".join(lines)))
     return [*pages, current]
 
-  def view(self, *, play=False):
+  def view(self, *, play=False, crystal_hub=False):
     container = self.container()
-    if play:
-      container.add_separator()
-      container.add_row(PlayTongo())
+    if play or crystal_hub:
+      actions = [SpendDividends(), PlayTongo()] if play else []
+      if crystal_hub:
+        actions.append(OpenCrystalHub())
+      container.add_row(*actions)
     # A single persistent handler serves Play buttons on all static messages.
     return discord.ui.DesignerView(container, store=False)
 
@@ -178,13 +191,12 @@ class TongoPaginator(discord.ui.DesignerView):
       url = f"attachment://{image.filename}"
       self.image_data[url] = (image.filename, image.fp.read())
       image.close()
-      self.cards.append(TongoCard(title="The Great Material Continuum", image=url, color=discord.Color.dark_gold()))
+      self.cards.append(TongoCard(title="The Great Material Continuum", image=url, color=discord.Color.dark_gold(), badge_preview=True))
     self.public = public
     self.previous = discord.ui.Button(label="Previous")
     self.previous.callback = partial(self.turn, -1)
     self.following = discord.ui.Button(label="Next")
     self.following.callback = partial(self.turn, 1)
-    self.counter = discord.ui.Button(label="Page", disabled=True)
     self.author_id = author_id
     self.page = 0
     self.lock = asyncio.Lock()
@@ -193,17 +205,14 @@ class TongoPaginator(discord.ui.DesignerView):
   def render(self):
     self.clear_items()
     container = self.cards[self.page].container()
-    controls = []
     if len(self.cards) > 1:
       self.previous.disabled = self.public and self.page == 0
       self.following.disabled = self.public and self.page == len(self.cards) - 1
-      self.counter.label = f"{self.page + 1} / {len(self.cards)}"
-      controls.extend([self.previous, self.counter, self.following])
-    if self.public:
-      controls.append(PlayTongo())
-    if controls:
       container.add_separator()
-      container.add_row(*controls)
+      container.add_row(self.previous, self.following)
+      container.add_page_count(self.page, len(self.cards))
+    if self.public:
+      container.add_row(SpendDividends(), PlayTongo())
     self.add_item(container)
 
   async def turn(self, step, interaction):
@@ -226,7 +235,7 @@ class TongoPaginator(discord.ui.DesignerView):
       await interaction.edit_original_response(view=self, attachments=[], files=files, allowed_mentions=discord.AllowedMentions.none())
 
   async def on_timeout(self):
-    # Restore the first page and leave its persistent Play button available.
+    # Restore the first page and retain persistent public controls.
     async with self.lock:
       if self.message:
         card = self.cards[0 if self.public else self.page]

@@ -102,11 +102,10 @@ CATEGORY_TEXT = {
   "crystallization": {
     "title": "Crystallization Auto-Harmonize Preference",
     "body": (
-      "Set how you'd prefer AGIMUS to handle Harmonization (activation) of Crystals after you have Attuned (attached) "
-      "them to a Badge via `/crystals attach`.\n\n"
-      "* **Auto-Harmonize:** As soon as you attune a Crystal to a Badge, it will become Harmonized immediately.\n"
-      "* **Manual:** Do not immediately Harmonize the latest attuned Crystal. Use `/crystals activate` to select as per usual.\n\n"
-      "If you have multiple Crystals attached to a Badge you can always change which is Harmonized at any time via `/crystals activate`."
+      "Choose what happens when you attach a Crystal to a badge.\n\n"
+      "* **Auto-Harmonize** displays the new effect immediately.\n"
+      "* **Manual** keeps the current effect until you choose another.\n\n"
+      "Switch or deactivate an effect at any time with `/crystals` → **Crystal Lab** → **Badge First**. Choose a badge, then **Harmonize Crystal**."
     ),
     "footer": "Select your preference below."
   },

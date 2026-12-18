@@ -5,7 +5,7 @@ from utils.database import AgimusDB
 
 async def set_birthday(user_id: str, month: int, day: int):
   """
-  Save the user’s birthday in the DB.  Replace so that it will update as well
+  Save the user's birthday in the DB.  Replace so that it will update as well
   """
   async with AgimusDB(dictionary=True) as conn:
     sql = "REPLACE INTO user_birthdays (user_discord_id, month, day) VALUES (%s, %s, %s)"

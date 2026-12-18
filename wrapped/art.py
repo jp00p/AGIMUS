@@ -420,7 +420,7 @@ def subspace(c, p):
   c.text(
     108,
     621,
-    "Your share of posts in each channel compared with the rest of the crew’s share.",
+    "Your share of posts in each channel compared with the rest of the crew's share.",
     21,
     SANS,
     width=1018,
@@ -527,7 +527,7 @@ def ferengi(c, p):
     c.text(108, 597 + 31 * i, note, 18, SANS, MUTED, width=609)
 
   c.box(761, 224, 397, 451, SHADE)
-  c.text(789, 250, "AT ZEK’S TABLE", 18, MONO)
+  c.text(789, 250, "AT ZEK'S TABLE", 18, MONO)
   for i, (key, title) in enumerate((("games", "Games Played"), ("chaired", "Games Chaired"))):
     y = 305 + 57 * i
     c.text(789, y, title, 24, width=239)
@@ -585,7 +585,7 @@ def render(key, year, name, page, images):
     "hailing": "Which channels were your usual hangs?",
     "subspace": "The less-traveled corners of The Hood you kept coming back to.",
     "shaka": "Darmok and Jalad on The Hood",
-    "ferengi": "A year of questionable investments at Zek’s Table.",
+    "ferengi": "A year of questionable investments at Zek's Table.",
     "translator": "The words that gave you away.",
     "target_lock": "Your most-reacted-to post aboard The Hood.",
   }

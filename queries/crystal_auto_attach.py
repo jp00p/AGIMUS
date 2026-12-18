@@ -40,10 +40,11 @@ async def set_rows(db, owner, scope, type_id=None):
   await db.execute(f"""
     SELECT i.id AS badge_info_id, i.badge_name, i.badge_filename, i.special,
       b.id AS badge_instance_id, b.id IS NOT NULL AS in_user_collection,
-      b.locked, b.active_crystal_id AS crystal_id, ct.effect AS crystal_effect,
+      b.locked, b.active_crystal_id AS crystal_id, b.active_crystalix_id,
+      IF(b.active_crystalix_id IS NULL, ct.effect, (SELECT x.effect FROM crystalix_display x WHERE x.id=b.active_crystalix_id)) AS crystal_effect,
       %s AS prestige_level,
-      (SELECT a.id FROM badge_crystals a JOIN crystal_instances ci ON ci.id = a.crystal_instance_id
-        WHERE a.badge_instance_id = b.id AND ci.crystal_type_id = %s ORDER BY a.id LIMIT 1) AS attached
+      (SELECT IF(a.status='attached',a.id,0) FROM badge_crystals a JOIN crystal_instances ci ON ci.id = a.crystal_instance_id
+        WHERE a.badge_instance_id = b.id AND a.status <> 'detached' AND ci.crystal_type_id = %s ORDER BY a.id LIMIT 1) AS attached
     FROM badge_info i
     LEFT JOIN badge_instances b ON b.badge_info_id = i.id AND b.owner_discord_id = %s
       AND b.active AND b.prestige_level = %s
@@ -106,7 +107,7 @@ def make_plan(rows, copies, prior, *, bulk, existing, harmonize):
   pairs = [(c, b["badge_instance_id"], b["crystal_id"] if harmonize else None)
            for c, b in zip(loose, targets)] if bulk else []
   switches = [(b["badge_instance_id"], b["attached"], b["crystal_id"]) for b in rows
-              if existing and b["attached"] and b["crystal_id"] != b["attached"]]
+              if existing and not b.get("active_crystalix_id") and b["attached"] and b["crystal_id"] != b["attached"]]
   return Plan(rows, pairs, switches, len(loose), len(copies) - len(loose), len(targets), prior)
 
 
@@ -136,7 +137,8 @@ async def insert_attachment(db, owner, crystal, badge, harmonize):
   await db.execute("UPDATE crystal_instances SET status = 'attuned', attached_to_instance_id = %s WHERE id = %s", (badge, crystal))
   await db.execute("INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id) VALUES (%s, 'attuned', %s)", (crystal, owner))
   if harmonize:
-    await db.execute("UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s", (link, badge))
+    await db.execute("UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s AND active_crystalix_id IS NULL", (link, badge))
+  return link
 
 
 async def set_waiting(db, rule, waiting, *, filled=False):
@@ -158,7 +160,7 @@ async def apply_review(owner, scope, type_id, expected, *, bulk, existing, harmo
     for crystal, badge, _ in plan.pairs:
       await insert_attachment(db, owner, crystal, badge, harmonize)
     for badge, link, _ in plan.switches:
-      await db.execute("UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s", (link, badge))
+      await db.execute("UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s AND active_crystalix_id IS NULL", (link, badge))
     prior = plan.prior
     if save and prior and BadgeSet.from_rule(prior) == scope:
       await db.execute("UPDATE crystal_auto_attach_rules SET harmonize = %s WHERE id = %s", (harmonize, prior["id"]))

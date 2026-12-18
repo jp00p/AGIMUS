@@ -1,6 +1,5 @@
 import asyncio
 import math
-import random
 
 import cv2
 import shutil
@@ -14,6 +13,7 @@ from scipy.ndimage import map_coordinates, binary_dilation, gaussian_filter
 from scipy.interpolate import interp1d
 
 from common.logs import logger
+from utils import crystalix_render
 from utils.thread_utils import threaded_image_open, threaded_image_open_no_convert, to_thread
 
 FRAME_SIZE = (190, 190)
@@ -99,6 +99,10 @@ async def apply_crystal_effect(badge_image: Image.Image, badge: dict, crystal=No
 
   if not effect_key:
     return badge_image
+
+  if effect_key.startswith("crystalix:"):
+    registry = dict(_EFFECT_ROUTER, aluminum_surface=_aluminum_surface, aluminum_background=_aluminum_background)
+    return await crystalix_render.render(badge_image, badge, effect_key.removeprefix("crystalix:"), registry, CACHE_DIR)
 
   cached_path_png = get_cached_effect_path(effect_key, badge['badge_info_id'], extension="png")
   cached_path_apng = get_cached_effect_path(effect_key, badge['badge_info_id'], extension="apng")
@@ -490,7 +494,7 @@ def effect_hq_copper(img: Image.Image, badge: dict) -> Image.Image:
   """
   import numpy as np
   from PIL import ImageDraw, ImageFilter, ImageChops, ImageEnhance
-  rng = np.random.default_rng()
+  rng = crystalix_render.generator()
 
   img = img.convert("RGBA")
   alpha = img.split()[-1]
@@ -805,8 +809,8 @@ def _generate_energy_ring_wrap(
   rx, ry = int(width * rx_scale), int(height * ry_scale)
 
   for _ in range(num_loops):
-    angle_offset = np.random.uniform(0, 2 * np.pi)
-    phase = np.random.uniform(0, 2 * np.pi)
+    angle_offset = crystalix_render.numpy_rng().uniform(0, 2 * np.pi)
+    phase = crystalix_render.numpy_rng().uniform(0, 2 * np.pi)
     for t in np.linspace(0, 2 * np.pi, 500):
       angle = t + angle_offset
       x = int(cx + rx * np.cos(angle + 0.5 * np.sin(phase + angle)))
@@ -1130,16 +1134,28 @@ def effect_transparency_starfield(badge_image: Image.Image, badge: dict) -> Imag
   # Apply shine over transparent badge
   shiny_translucent_badge = Image.alpha_composite(transparent_badge, masked_shine)
 
-  # Composite over starfield background with border
-  bg_path = f"{RARE_BACKGROUNDS_DIR}/starfield.png"
-  result = apply_rare_background_and_border(
-    shiny_translucent_badge,
-    bg_path,
+  return _aluminum_background(shiny_translucent_badge, badge)
+
+
+def _aluminum_surface(image, badge):
+  """Keep the badge silhouette and antialiasing intact before adding borders or animation."""
+  layer = image.convert("RGBA")
+  alpha = layer.getchannel("A").point(lambda value: round(value * 0.70))
+  y, x = np.ogrid[:layer.height, :layer.width]
+  band = np.clip(1 - 12 * np.abs((x + y) / (layer.width + layer.height) - 0.5), 0, 1)
+  shine = Image.fromarray((band * 10).astype(np.uint8))
+  surface = Image.composite(Image.new("RGBA", layer.size, "white"), layer, shine)
+  surface.putalpha(alpha)
+  return surface
+
+
+def _aluminum_background(image, badge):
+  return apply_rare_background_and_border(
+    image,
+    f"{RARE_BACKGROUNDS_DIR}/starfield.png",
     border_gradient_top_left=(192, 192, 255),
     border_gradient_bottom_right=(96, 160, 255)
   )
-
-  return result
 
 
 @register_effect("guardian_of_forever")
@@ -1404,10 +1420,10 @@ def effect_temporal_flicker(base_img: Image.Image, badge: dict) -> list[Image.Im
     return canvas
 
   def apply_jitter(img, i):
-    np.random.seed(i + 100)
-    jitter_x, jitter_y = np.random.randint(-12, 13, size=2)
-    np.random.seed(i)
-    jitters = np.random.randint(-6, 7, (3, 2))
+    crystalix_render.numpy_rng().seed(i + 100)
+    jitter_x, jitter_y = crystalix_render.numpy_rng().randint(-12, 13, size=2)
+    crystalix_render.numpy_rng().seed(i)
+    jitters = crystalix_render.numpy_rng().randint(-6, 7, (3, 2))
     r, g, b, a = img.split()
     r = ImageChops.offset(r, *jitters[0])
     g = ImageChops.offset(g, *jitters[1])
@@ -1807,13 +1823,13 @@ def effect_disruptor_burn(badge_image: Image.Image, badge: dict) -> list[Image.I
 
   # Random origin within 30px of center
   center_x, center_y = canvas_size[0] // 2, canvas_size[1] // 2
-  seed_x = np.clip(center_x + np.random.randint(-30, 31), 0, canvas_size[0] - 1)
-  seed_y = np.clip(center_y + np.random.randint(-30, 31), 0, canvas_size[1] - 1)
+  seed_x = np.clip(center_x + crystalix_render.numpy_rng().randint(-30, 31), 0, canvas_size[0] - 1)
+  seed_y = np.clip(center_y + crystalix_render.numpy_rng().randint(-30, 31), 0, canvas_size[1] - 1)
 
   # Disruption field (distance + noise)
   Y, X = np.meshgrid(np.arange(canvas_size[1]), np.arange(canvas_size[0]), indexing="ij")
   distance = np.sqrt((X - seed_x)**2 + (Y - seed_y)**2)
-  noise = gaussian_filter(np.random.rand(*canvas_size), sigma=3)
+  noise = gaussian_filter(crystalix_render.numpy_rng().rand(*canvas_size), sigma=3)
   disruption_field = distance + (noise - 0.5) * 0.6
   disruption_field -= disruption_field.min()
   disruption_field /= disruption_field.max()
@@ -1938,7 +1954,7 @@ def effect_borg_reconstruction(base_img: Image.Image, badge: dict) -> list[Image
       dx = cx - base_img.width // 2
       dy = cy - base_img.height // 2
       norm = math.hypot(dx, dy) or 1
-      offset_scale = random.uniform(1.5, 2.5)
+      offset_scale = crystalix_render.python_rng().uniform(1.5, 2.5)
       offset = (int((dx / norm) * offset_scale * tile_w),
                 int((dy / norm) * offset_scale * tile_h))
 
@@ -1946,12 +1962,12 @@ def effect_borg_reconstruction(base_img: Image.Image, badge: dict) -> list[Image
         "tile": gray_tile,
         "start": (x + offset[0], y + offset[1]),
         "end": (x, y),
-        "easing_scale": random.uniform(0.6, 1.4),
-        "fade_scale": random.uniform(0.85, 1.0),
+        "easing_scale": crystalix_render.python_rng().uniform(0.6, 1.4),
+        "fade_scale": crystalix_render.python_rng().uniform(0.85, 1.0),
         "start_green": (
-          random.randint(15, 40),
-          random.randint(90, 130),
-          random.randint(25, 50)
+          crystalix_render.python_rng().randint(15, 40),
+          crystalix_render.python_rng().randint(90, 130),
+          crystalix_render.python_rng().randint(25, 50)
         )
       })
 
@@ -2128,7 +2144,7 @@ def effect_shimmer_flux(base_img: Image.Image, badge: dict) -> list[Image.Image]
     bloom = Image.new("RGBA", frame_size, (160, 140, 255, int(100 + 80 * pulse)))
     bloom.putalpha(edge)
 
-    glow = badge_img.filter(ImageFilter.GaussianBlur(radius=6 + 4 * pulse))
+    glow = badge_img.filter(ImageFilter.GaussianBlur(radius=float(6 + 4 * pulse)))
     glow = ImageEnhance.Brightness(glow).enhance(1.6 + pulse * 0.8)
     combined = Image.alpha_composite(glow, badge_img)
     with_bloom = Image.alpha_composite(combined, bloom)
@@ -2231,17 +2247,17 @@ def effect_big_banger(badge_image: Image.Image, badge: dict) -> list[Image.Image
   gradient_border_masked = Image.composite(gradient_border, Image.new("RGBA", FRAME_SIZE, (0, 0, 0, 0)), border_mask)
 
   # Shake patterns
-  np.random.seed(42)
-  badge_offsets = [(np.random.randint(-6, 7), np.random.randint(-6, 7)) if i < 8 else
-                   (np.random.randint(-4, 5), np.random.randint(-4, 5)) if i < 16 else
-                   (np.random.randint(-2, 3), np.random.randint(-2, 3)) for i in range(TOTAL_FRAMES)]
+  crystalix_render.numpy_rng().seed(42)
+  badge_offsets = [(crystalix_render.numpy_rng().randint(-6, 7), crystalix_render.numpy_rng().randint(-6, 7)) if i < 8 else
+                   (crystalix_render.numpy_rng().randint(-4, 5), crystalix_render.numpy_rng().randint(-4, 5)) if i < 16 else
+                   (crystalix_render.numpy_rng().randint(-2, 3), crystalix_render.numpy_rng().randint(-2, 3)) for i in range(TOTAL_FRAMES)]
 
   def compute_girder_shake(frame, land_frame):
     if frame < land_frame:
       return (0, 0)
     decay = (frame - land_frame) / (TOTAL_FRAMES - land_frame)
     amp = max(1, int(3 * (1 - decay)))
-    return (np.random.randint(-amp, amp + 1), np.random.randint(-amp, amp + 1))
+    return (crystalix_render.numpy_rng().randint(-amp, amp + 1), crystalix_render.numpy_rng().randint(-amp, amp + 1))
 
   def create_ebb_overlay(img: Image.Image, frame_idx: int) -> Image.Image:
     alpha = img.getchannel("A")
@@ -2636,9 +2652,9 @@ def effect_moopsy_swarm(base_img: Image.Image, badge: dict) -> list[Image.Image]
       delay = 0 if row_index == 0 else (-4 if row_index == 1 else -6)
       shift = 140
       spacing = 38
-      start_x = -112 - (i * spacing) + shift + random.randint(-3, 3)
-      start_y = -112 + (i * spacing) + row_offset + random.randint(-3, 3)
-      jitter = [random.randint(-9, 9) for _ in range(total_frames)]
+      start_x = -112 - (i * spacing) + shift + crystalix_render.python_rng().randint(-3, 3)
+      start_y = -112 + (i * spacing) + row_offset + crystalix_render.python_rng().randint(-3, 3)
+      jitter = [crystalix_render.python_rng().randint(-9, 9) for _ in range(total_frames)]
       swarm.append({
         "start_x": start_x,
         "start_y": start_y,
@@ -2647,7 +2663,7 @@ def effect_moopsy_swarm(base_img: Image.Image, badge: dict) -> list[Image.Image]
         "delay": delay,
         "jitter": jitter
       })
-  random.shuffle(swarm)
+  crystalix_render.python_rng().shuffle(swarm)
 
   # Generate frames
   frames = []

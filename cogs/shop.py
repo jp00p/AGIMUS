@@ -62,13 +62,6 @@ class ShopView(discord.ui.DesignerView):
 
     self.message = await ctx.followup.send(view=self, ephemeral=True)
 
-  def _page_indicator_label(self) -> str:
-    total = len(self.catalog_items)
-    if total == 0:
-      return "0/0"
-    idx = (self.page % total) + 1
-    return f"{idx}/{total}"
-
   def _current_item(self) -> dict | None:
     if not self.catalog_items:
       return None
@@ -151,6 +144,7 @@ class ShopView(discord.ui.DesignerView):
     container.add_item(discord.ui.Separator())
     nav_row, action_row = self._build_controls(disabled=False, buy_disabled=purchased)
     container.add_item(nav_row)
+    container.add_page_count(self.page % len(self.catalog_items), len(self.catalog_items))
     container.add_item(action_row)
     return container
 
@@ -168,11 +162,6 @@ class ShopView(discord.ui.DesignerView):
       label="Prev",
       style=discord.ButtonStyle.secondary,
       disabled=nav_disabled
-    )
-    indicator = discord.ui.Button(
-      label=self._page_indicator_label(),
-      style=discord.ButtonStyle.secondary,
-      disabled=True
     )
     next_btn = discord.ui.Button(
       label="Next",
@@ -208,7 +197,6 @@ class ShopView(discord.ui.DesignerView):
     next_btn.callback = _next_cb
 
     nav_row.add_item(prev_btn)
-    nav_row.add_item(indicator)
     nav_row.add_item(next_btn)
 
     action_row = discord.ui.ActionRow()
@@ -331,7 +319,7 @@ class Shop(commands.Cog):
     with open(config["commands"]["shop"]["data"], "r") as f:
       self.shop_data = json.load(f)
 
-  shop = discord.SlashCommandGroup("shop", "Commands for purchasing /profile items")
+  shop = discord.SlashCommandGroup("shop", "Commands for purchasing `/profile` items")
 
   def _get_items_for_category(self, category: str) -> list[dict]:
     raw = self.shop_data[category]

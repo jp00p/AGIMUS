@@ -42,15 +42,23 @@ async def create_new_crystal_instance(user_discord_id: str, crystal_type_id: int
   return await db_get_crystal_by_id(instance_id, cursor=cursor)
 
 
-async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: int, owner_id):
+async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: int, owner_id, *,
+                                  harmonize=False, expected_active=None, prestige=None, expected_mix=None):
   """Return the affected trades after attunement, or None when the selection is stale."""
   owner = str(owner_id)
   async with trade_transaction() as db:
     await lock_trade_users(db, owner)
-    await db.execute("SELECT id FROM badge_instances WHERE id = %s AND owner_discord_id = %s AND active FOR UPDATE",
+    await db.execute("SELECT active_crystal_id, active_crystalix_id, prestige_level FROM badge_instances WHERE id = %s AND owner_discord_id = %s AND active FOR UPDATE",
                      (badge_instance_id, owner))
-    if not await db.fetchone():
+    badge = await db.fetchone()
+    if not badge:
       return None
+    if prestige is not None:
+      if badge["active_crystalix_id"] != expected_mix or badge["prestige_level"] != prestige or badge["active_crystal_id"] != expected_active:
+        return None
+      await db.execute("SELECT crystal_autoharmonize FROM users WHERE discord_id = %s", (owner,))
+      if bool((await db.fetchone())["crystal_autoharmonize"]) != harmonize:
+        return None
     await db.execute(f"""
       SELECT ci.crystal_type_id FROM crystal_instances ci
       WHERE ci.id = %s AND ci.owner_discord_id = %s AND {LOOSE} FOR UPDATE
@@ -60,12 +68,26 @@ async def attune_crystal_to_badge(crystal_instance_id: int, badge_instance_id: i
       return None
     await db.execute("""
       SELECT bc.id FROM badge_crystals bc JOIN crystal_instances ci ON ci.id = bc.crystal_instance_id
-      WHERE bc.badge_instance_id = %s AND ci.crystal_type_id = %s LIMIT 1
+      WHERE bc.badge_instance_id = %s AND bc.status <> 'detached' AND ci.crystal_type_id = %s LIMIT 1
     """, (badge_instance_id, crystal["crystal_type_id"]))
     if await db.fetchone():
       return None
-    await insert_attachment(db.cursor, owner, crystal_instance_id, badge_instance_id, harmonize=False)
+    await insert_attachment(db.cursor, owner, crystal_instance_id, badge_instance_id, harmonize=harmonize)
     return await cancel_trades_using_crystals(db, [crystal_instance_id])
+
+
+async def change_harmonization(owner_id, badge_id, prestige, expected_active, link_id, *, expected_mix=None):
+  """Change only the reviewed badge, and only to one of its current attachments."""
+  async with trade_transaction() as db:
+    await lock_trade_users(db, owner_id)
+    await db.execute("""
+      UPDATE badge_instances b
+      LEFT JOIN badge_crystals bc ON bc.badge_instance_id = b.id AND bc.id = %s AND bc.status='attached'
+      SET b.active_crystal_id = %s, b.active_crystalix_id = NULL
+      WHERE b.id = %s AND b.active AND b.owner_discord_id = %s AND b.prestige_level = %s
+        AND b.active_crystalix_id <=> %s AND b.active_crystal_id <=> %s AND (%s IS NULL OR bc.id IS NOT NULL)
+    """, (link_id, link_id, badge_id, str(owner_id), prestige, expected_mix, expected_active, link_id))
+    return db.cursor.rowcount == 1
 
 
 async def transfer_crystal_instance(crystal_instance_id: int, to_user_discord_id: str, event_type: str = 'trade'):
@@ -82,7 +104,7 @@ async def transfer_crystal_instance(crystal_instance_id: int, to_user_discord_id
     await db.execute("SELECT owner_discord_id FROM crystal_instances WHERE id = %s", (crystal_instance_id,))
     row = await db.fetchone()
     if not row:
-      raise TradeConflict("That crystal copy no longer exists.")
+      raise TradeConflict("That Crystal copy no longer exists.")
     old_owner = row["owner_discord_id"]
     if old_owner == new_owner:
       return
@@ -181,7 +203,7 @@ async def roll_replicated_crystal(user_discord_id: str, rarity_weights: dict, *,
 async def replicate_crystals(user_discord_id: str, quantity: int, *, role_ids: frozenset[int] = frozenset()) -> list[dict] | None:
   """Roll each crystal independently and redeem the batch in one transaction."""
   if not 1 <= quantity <= MAX_REPLICATION_QUANTITY:
-    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} crystals.")
+    raise ValueError(f"Replication requires between 1 and {MAX_REPLICATION_QUANTITY} Crystals.")
 
   ranks = await db_get_crystal_rarity_weights()
   weights = {r['rarity_rank']: float(r['drop_chance']) for r in ranks}

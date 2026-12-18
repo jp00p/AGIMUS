@@ -3,7 +3,7 @@ import asyncio
 import json
 import math
 
-from utils.component_layout import BadgeContainer
+from utils.component_layout import BADGE_ACCENT, BadgeContainer
 from utils.badge_hub_views import BadgeConfirmationView, send_badge_confirmation
 import discord
 from colorama import Style
@@ -506,6 +506,8 @@ class WishlistPages(discord.ui.DesignerView):
     card = report_card(self.pages[self.index], [])
     if len(self.pages) > 1:
       card.add_row(button("Previous", partial(self.turn, -1)), button("Next", partial(self.turn, 1)))
+      card.add_page_count(self.index, len(self.pages))
+    card.add_hub_links(self, self.owner, prestige=self.tier)
     card.add_row(button("⬅️ Back", self.back), close_button(self))
     self.add_item(card)
 
@@ -547,11 +549,11 @@ class Wishlist(commands.Cog):
     channel = self.bot.get_channel(payload.channel_id)
 
     message = await channel.fetch_message(payload.message_id)
-    if not message.embeds:
+    if message.author.id != self.bot.user.id or not message.embeds:
       return
 
     embed = message.embeds[0]
-    if not embed.fields:
+    if embed.title not in ("Badge Correction!", "Badge Grant!") or not embed.fields:
       return
 
     badge_name = embed.fields[0].name.strip()
@@ -588,7 +590,7 @@ class Wishlist(commands.Cog):
             description=f"**{badge_name}** has been Added to your Wishlist and Locked (at owned Tiers) via your ✅ react!",
             color=discord.Color.green()
           )
-          embed.set_footer(text="Note: You can use /settings to enable or disable these messages.")
+          embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
 
           for tier in range(current_max_tier + 1):
             if tier in owned_tiers:
@@ -624,8 +626,8 @@ class Wishlist(commands.Cog):
               description=f"**{badge_name}** has been removed from your Wishlist via your removal of the ✅ react!",
               color=discord.Color.green()
             )
-            embed.set_footer(
-              text="Note: You can use /settings to enable or disable these messages."
+            embed.add_field(name="\u200b", inline=False, 
+              value="Note: You can use `/settings` to enable or disable these messages."
             )
             for tier in range(current_max_tier + 1):
               if tier in owned_tiers:
@@ -772,13 +774,13 @@ class Wishlist(commands.Cog):
     pages_data.append(page)
 
     pages_list = []
-    for idx, page in enumerate(pages_data, start=1):
+    for page in pages_data:
       embed = discord.Embed(
-        title=f"{ctx.author.display_name}'s Wishlist [{PRESTIGE_TIERS[prestige_level]}] Tier",
-        description="\n".join(page),
+        title=f"{ctx.author.display_name}'s Wishlist",
+        description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige_level]}\n" + "\n".join(page),
         color=discord.Color.blurple()
       )
-      embed.set_footer(text=f"Page {idx} of {len(pages_data)} ({len(wishes)} Badges Total)")
+      embed.set_footer(text=f"{len(wishes)} Badges Total")
       pages_list.append(embed)
 
     view = WishlistPages(user_id, pages_list, self.bot.get_cog("Badges"), prestige_level)
@@ -850,8 +852,8 @@ class Wishlist(commands.Cog):
 
     if not partners:
       await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
-          title=f"No {PRESTIGE_TIERS[prestige_level]} Matches Found",
-          description='No users currently have what you want and want what you have.',
+          title="No Matches Found",
+          description=f"**Prestige Tier:** {PRESTIGE_TIERS[prestige_level]}\nNo users currently have what you want and want what you have.",
           color=discord.Color.blurple()
         ), prestige=int(prestige))
       return
@@ -1494,14 +1496,14 @@ class Wishlist(commands.Cog):
     # Prevent redundant toggle
     if is_opt_out and already_opted_out:
       await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
-        title=f"Already Opted-Out at **{tier_name}**",
+        title="Already Opted-Out",
         description=f"You're already opted *out* of Wishlist matchmaking at **{tier_name}**.",
         color=discord.Color.orange()
       ), prestige=int(prestige))
       return
     elif not is_opt_out and not already_opted_out:
       await send_badge_confirmation(ctx.interaction, "wishlist", discord.Embed(
-        title=f"Already Opted-In at **{tier_name}**",
+        title="Already Opted-In",
         description=f"You're already opted *in* to Wishlist matchmaking at **{tier_name}**.",
         color=discord.Color.orange()
       ), prestige=int(prestige))
@@ -1512,7 +1514,7 @@ class Wishlist(commands.Cog):
       await db_add_prestige_opt_out(user_id, prestige_level)
       logger.info(f"{ctx.author.display_name} opted OUT of wishlist matching at {tier_name}")
       embed = discord.Embed(
-        title=f"You have disabled Matchmaking at **{tier_name}**",
+        title="Matchmaking Disabled",
         description=f"You've opted *out* of Wishlist matchmaking at **{tier_name}**.\n\n"
                     "You will no longer appear in matches at this tier, and won't see others who could match with you.",
         color=discord.Color.red()
@@ -1521,7 +1523,7 @@ class Wishlist(commands.Cog):
       await db_remove_prestige_opt_out(user_id, prestige_level)
       logger.info(f"{ctx.author.display_name} opted IN to wishlist matching at {tier_name}")
       embed = discord.Embed(
-        title=f"You have opted *into* Matchmaking at **{tier_name}**",
+        title="Matchmaking Enabled",
         description=f"You've opted back **in** to Wishlist matchmaking at the {tier_name} tier.\n\n"
                     "You may now appear in matches and see others at this tier.",
         color=discord.Color.green()
@@ -1641,8 +1643,8 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
   def _title_block(self) -> str:
     if self.mode == "matches":
-      return f"# Wishlist Matches\n-# `{self._tier_name()}`"
-    return f"# Wishlist Dismissals\n-# `{self._tier_name()}`"
+      return f"# Wishlist Matches\n**Prestige Tier:** {self._tier_name()}"
+    return f"# Wishlist Dismissals\n**Prestige Tier:** {self._tier_name()}"
 
   def _get_total_pages_for_tab(self, tab: str) -> int:
     partner = self._current_partner()
@@ -1729,7 +1731,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
   def _build_container(self) -> discord.ui.Container:
     self._wrap_state()
 
-    container = BadgeContainer(color=discord.Color.blurple().value)
+    container = BadgeContainer(color=BADGE_ACCENT)
     container.add_item(discord.ui.TextDisplay(self._title_block()))
 
     if self._status:
@@ -1740,7 +1742,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
     if not partner:
       container.add_item(discord.ui.Separator())
       container.add_item(discord.ui.TextDisplay(
-        "## Nothing Left To Review\nAll partners have been cleared from this view.\n\n-# Session ended."
+        "# Nothing Left To Review\nAll partners have been cleared from this view.\n\n-# Session ended."
       ))
       return container
 
@@ -1820,7 +1822,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
         if self._pick_limit:
           container.add_item(self._random_pick_row(partner))
         elif self._pick_notice:
-          container.add_item(discord.ui.TextDisplay(self._pick_notice))
+          container.add_notices(self._pick_notice)
 
 
       if total_pages > 1:
@@ -1839,20 +1841,14 @@ class WishlistPartnerView(discord.ui.DesignerView):
           style=discord.ButtonStyle.secondary,
           disabled=(next_disabled or self._busy)
         )
-        page_btn = discord.ui.Button(
-          label=f"Page {self.page + 1}/{total_pages}",
-          style=discord.ButtonStyle.secondary,
-          disabled=True
-        )
-
         prev_btn.callback = self._on_prev
         next_btn.callback = self._on_next
 
         page_row = discord.ui.ActionRow()
         page_row.add_item(prev_btn)
-        page_row.add_item(page_btn)
         page_row.add_item(next_btn)
         container.add_item(page_row)
+        container.add_page_count(self.page, total_pages)
 
         container.add_item(discord.ui.Separator())
 
@@ -1879,6 +1875,7 @@ class WishlistPartnerView(discord.ui.DesignerView):
 
     container.add_item(discord.ui.Separator())
     container.add_disabled_help()
+    container.add_hub_links(self, self.author_id, prestige=self.prestige_level, disabled=self._busy)
     container.add_item(action_row)
 
     return container

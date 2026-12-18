@@ -1,10 +1,10 @@
 Tongo your way to earning your next favorite badge!
 
 **How to Tongo**
-Use `/tongo play` and choose a prestige tier. The first player starts the game, and later players join the open table.  Agimus will take three unlocked, uncrystallized badges and put them in the pool.  When time runs out, you will get three random badges back.  If you’re lucky, they might be on your wishlist or something you can use for trade.
+Use `/tongo play` and choose a prestige tier. The first player starts the game, and later players join the open table.  Agimus will take three unlocked, uncrystallized badges and put them in the pool.  When time runs out, you will get three random badges back.  If you're lucky, they might be on your wishlist or something you can use for trade.
 
 **Dividends**
-Each time you play Tongo, you’ll get one dividend.  These can then be spent in `/tongo dividends` on badges or crystals.
+Each time you play Tongo, you'll get one dividend.  These can then be spent in `/tongo dividends` on badges or crystals.
 
 **Consortiums and Liquidations**
 Sometimes Grand Nagus Zek will decide to grant a wishlisted badge.  Time to rejoice!
