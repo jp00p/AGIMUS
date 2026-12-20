@@ -9,7 +9,7 @@ from io import BytesIO
 from weakref import WeakValueDictionary
 
 import aiohttp
-from utils.component_layout import BadgeContainer
+from views.shared.components import BadgeContainer
 import discord
 
 from common.emoji_utils import get_emoji

@@ -31,7 +31,7 @@ from utils.badge_cache import get_cached_base_badge_canvas
 from utils.crystal_effects import apply_crystal_effect
 from utils.database import AgimusDB, AgimusTransactionDB
 from utils.encode_utils import encode_webp
-from utils.prestige import PRESTIGE_THEMES, PRESTIGE_TIERS
+from services.badges.prestige import PRESTIGE_THEMES, PRESTIGE_TIERS
 from utils.thread_utils import threaded_image_open
 
 BEEP_BOOPS = [

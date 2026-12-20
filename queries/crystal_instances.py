@@ -1,6 +1,6 @@
 # queries.crystal_instances
-from queries.crystal_auto_attach import consume_events
-from queries.trade_transactions import lock_trade_users, placeholders
+from queries.crystal_auto_attach import consume_acquisitions
+from queries.trade_transactions import lock_trade_users
 from utils.database import AgimusDB, AgimusTransactionDB
 
 
@@ -530,11 +530,7 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
       crystals.append(crystal)
 
     ids = [c["crystal_instance_id"] for c in crystals]
-    await db.execute(f"""
-      SELECT * FROM crystal_auto_attach_events WHERE user_discord_id = %s AND kind = 'crystal'
-        AND instance_id IN ({placeholders(ids)}) ORDER BY id FOR UPDATE
-    """, (user_discord_id, *ids))
-    destinations = await consume_events(db.cursor, str(user_discord_id), await db.fetchall())
+    destinations = await consume_acquisitions(db.cursor, str(user_discord_id), "crystal", ids)
     for crystal in crystals:
       crystal["auto_attach"] = destinations.get(crystal["crystal_instance_id"])
 

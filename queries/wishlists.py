@@ -1,7 +1,7 @@
 from typing import Literal
 
 from queries.common import BADGE_INSTANCE_COLUMNS
-from utils.database import AgimusDB
+from utils.database import AgimusDB, AgimusTransactionDB
 
 
 # Add
@@ -535,3 +535,42 @@ async def db_get_opted_out_prestiges(user_id: str) -> list[int]:
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, (user_id,))
     return [row['prestige_level'] for row in await db.fetchall()]
+
+
+async def db_badge_action_state(owner, info_id):
+  """Read the account-wide wish and every active copy of one catalog entry."""
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""
+      SELECT i.special, w.badge_info_id IS NOT NULL AS wishlisted,
+             b.id AS instance_id, b.prestige_level, b.locked
+      FROM badge_info i
+      LEFT JOIN badge_instances_wishlists w ON w.badge_info_id = i.id AND w.user_discord_id = %s
+      LEFT JOIN badge_instances b ON b.badge_info_id = i.id AND b.owner_discord_id = %s AND b.active
+      WHERE i.id = %s
+    """, (owner, owner, info_id))
+    return await db.fetchall()
+
+
+async def db_set_copy_lock(owner, info_id, instance_id, tier, locked):
+  async with AgimusDB() as db:
+    await db.execute("""
+      UPDATE badge_instances SET locked = %s
+      WHERE id = %s AND owner_discord_id = %s AND badge_info_id = %s AND prestige_level = %s AND active
+    """, (locked, instance_id, owner, info_id, tier))
+
+
+async def db_wishlist_and_lock(owner, info_id):
+  """Apply the wishlist's all-tier lock only when a new wish is added."""
+  async with AgimusTransactionDB() as db:
+    await db.begin()
+    await db.execute("""
+      INSERT INTO badge_instances_wishlists (user_discord_id, badge_info_id)
+      SELECT %s, id FROM badge_info WHERE id = %s AND special = FALSE
+      ON DUPLICATE KEY UPDATE time_added = time_added
+    """, (owner, info_id))
+    if db.cursor.rowcount:
+      await db.execute("""
+        UPDATE badge_instances SET locked = TRUE
+        WHERE owner_discord_id = %s AND badge_info_id = %s AND active
+      """, (owner, info_id))
+    await db.commit()

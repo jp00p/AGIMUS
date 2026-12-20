@@ -18,13 +18,11 @@ from queries.badge_instances import db_get_badge_instance_by_id, db_get_user_bad
 from queries.crystal_instances import db_get_user_attuned_and_harmonized_crystals
 from queries.echelon_xp import db_get_echelon_progress, db_get_legacy_xp_data
 from utils.database import AgimusDB
-from utils.encode_utils import encode_webp
-from utils.image_utils import (
-  buffer_image_to_discord_file,
-  draw_dynamic_text,
-  generate_singular_badge_slot,
-)
-from utils.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
+from rendering.encoding import encode_webp
+from rendering.badges.slots import generate_singular_badge_slot
+from rendering.shared import buffer_image_to_discord_file
+from rendering.text import draw_dynamic_text
+from services.badges.prestige import PRESTIGE_TIERS, autocomplete_prestige_tiers, is_prestige_valid
 from utils.string_utils import strip_bullshit
 
 f = open(config["commands"]["shop"]["data"])

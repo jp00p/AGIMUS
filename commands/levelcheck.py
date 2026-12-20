@@ -9,7 +9,7 @@ from queries.badge_info import db_get_all_badge_info
 from queries.badge_instances import db_get_badge_instances_prestige_counts_for_user
 from queries.crystal_instances import db_get_user_crystal_buffer_count
 from queries.tongo import db_get_tongo_dividends
-from utils.prestige import PRESTIGE_TIERS
+from services.badges.prestige import PRESTIGE_TIERS
 
 @bot.slash_command(
   name="levelcheck",

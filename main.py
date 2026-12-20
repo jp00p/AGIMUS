@@ -141,7 +141,7 @@ from handlers.xp import handle_event_creation_xp, handle_message_xp, handle_reac
 
 # Utils
 from utils.check_channel_access import perform_channel_check
-from utils.image_utils import preload_image_assets
+from rendering.badges.slots import preload_image_assets
 from utils.exception_logger import setup_exception_logging, exception_report_task, exception_log_lines
 
 # Tasks

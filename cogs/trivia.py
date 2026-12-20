@@ -13,6 +13,7 @@ from common.discord_bot import bot
 from common.logs import logger
 from queries.jackpot import set_player_score, increase_jackpot
 from utils.check_channel_access import access_check
+from views.trivia import answer_buttons
 
 f = open(config["commands"]["trivia"]["data"])
 trivia_data = json.load(f)
@@ -32,21 +33,6 @@ for category in categories.keys():
       value=category
     )
   category_choices.append(category_choice)
-
-class AnswerButton(discord.ui.Button):
-  def __init__(self, cog, answer_index, answer_text):
-    self.cog = cog
-    self.answer_index = answer_index
-    self.answer_text = answer_text
-    super().__init__(
-      label=f"{answer_index+1}",
-      style=discord.ButtonStyle.primary,
-      row=0
-    )
-
-  async def callback(self, interaction: discord.Interaction):
-    await self.cog.answer_button_callback(interaction, self.answer_index)
-    await interaction.response.send_message(f"You guessed: **{self.answer_index + 1}** - {self.answer_text}", ephemeral=True)
 
 
 # ___________      .__      .__
@@ -121,15 +107,13 @@ class Trivia(commands.Cog):
       thumb = discord.File(f"./images/trivia/{self.trivia_data['difficulty']}.png")
       embed.set_thumbnail(url=f"attachment://{self.trivia_data['difficulty']}.png")
 
-      view = discord.ui.View()
+      view = answer_buttons(self, answers)
       for idx, answer in enumerate(answers):
         embed.add_field(
           name="** **",
           value=f"**{idx+1}**: {answer}",
           inline=False
         )
-        button = AnswerButton(self, idx, answers[idx])
-        view.add_item(button)
 
       embed.set_footer(text="Select a button below with your answer!")
       self.trivia_message = await ctx.followup.send(
@@ -145,7 +129,6 @@ class Trivia(commands.Cog):
       self.clear_data()
       logger.info(f">>> ENCOUNTERED ERROR WITH /trivia: {e}")
       logger.info(traceback.format_exc())
-
 
 
   @trivia_quiz.after_loop

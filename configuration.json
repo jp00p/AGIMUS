@@ -802,7 +802,7 @@
       "data": null,
       "parameters": []
     },
-    "rematerialize select": {
+    "crystals rematerialize": {
       "channels": [
         "gelrak-v"
       ],

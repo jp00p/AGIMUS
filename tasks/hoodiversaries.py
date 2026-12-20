@@ -11,7 +11,7 @@ from common.logs import logger
 from queries.badge_info import db_get_badge_info_by_name
 from queries.badge_instances import db_get_user_badge_instances
 from queries.echelon_xp import db_get_echelon_progress
-from utils.badge_instances import create_new_badge_instance_by_filename
+from services.badges.instances import create_new_badge_instance_by_filename
 
 def hoodiversary_task(bot: discord.Bot):
 

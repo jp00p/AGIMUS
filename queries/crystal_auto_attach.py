@@ -1,8 +1,7 @@
-from dataclasses import dataclass
-
 from queries.crystal_trades import LOOSE
 from queries.trade_transactions import TradeConflict, lock_trade_users, placeholders, trade_transaction
 from utils.database import AgimusDB
+from services.crystals.auto_attach import BadgeSet, event_pairs, make_plan, rule_settings
 
 
 SET_FILTERS = {
@@ -23,17 +22,6 @@ RESERVED = """
     JOIN crystal_rematerializations s ON s.id = line.rematerialization_id
     WHERE line.crystal_instance_id = ci.id AND s.status = 'active')
 """
-
-
-@dataclass(frozen=True)
-class BadgeSet:
-  prestige: int
-  category: str
-  selection: str
-
-  @classmethod
-  def from_rule(cls, rule):
-    return cls(rule["prestige_level"], rule["category"], rule["selection"])
 
 
 async def set_rows(db, owner, scope, type_id=None):
@@ -87,30 +75,6 @@ async def loose_copies(db, owner, type_id):
   return list(await db.fetchall())
 
 
-@dataclass
-class Plan:
-  rows: list
-  pairs: list
-  switches: list
-  available: int
-  reserved: int
-  targets: int
-  prior: dict | None
-
-  def signature(self):
-    return (self.pairs, self.switches, (self.prior["id"], self.prior["harmonize"]) if self.prior else None)
-
-
-def make_plan(rows, copies, prior, *, bulk, existing, harmonize):
-  loose = [c["id"] for c in copies if not c["reserved"]]
-  targets = [b for b in rows if b["in_user_collection"] and b["attached"] is None]
-  pairs = [(c, b["badge_instance_id"], b["crystal_id"] if harmonize else None)
-           for c, b in zip(loose, targets)] if bulk else []
-  switches = [(b["badge_instance_id"], b["attached"], b["crystal_id"]) for b in rows
-              if existing and not b.get("active_crystalix_id") and b["attached"] and b["crystal_id"] != b["attached"]]
-  return Plan(rows, pairs, switches, len(loose), len(copies) - len(loose), len(targets), prior)
-
-
 async def read_plan(db, owner, scope, type_id, *, bulk, existing, harmonize):
   rules = await rules_for(db, owner)
   prior = next((r for r in rules if r["crystal_type_id"] == type_id), None)
@@ -145,10 +109,14 @@ async def set_waiting(db, rule, waiting, *, filled=False):
   if bool(rule["waiting"]) != waiting:
     await db.execute("UPDATE crystal_auto_attach_rules SET waiting = %s WHERE id = %s", (waiting, rule["id"]))
   if waiting and (not rule["waiting"] or filled):
-    await db.execute("INSERT INTO crystal_auto_attach_notices (rule_id) VALUES (%s)", (rule["id"],))
+    await db.execute("SELECT id FROM crystal_auto_attach_notices WHERE rule_id = %s LIMIT 1", (rule["id"],))
+    if not await db.fetchone():
+      await db.execute("INSERT INTO crystal_auto_attach_notices (rule_id) VALUES (%s)", (rule["id"],))
+  elif not waiting and rule["waiting"]:
+    await db.execute("DELETE FROM crystal_auto_attach_notices WHERE rule_id = %s", (rule["id"],))
 
 
-async def apply_review(owner, scope, type_id, expected, *, bulk, existing, harmonize, save):
+async def apply_review(owner, scope, type_id, expected, *, bulk, existing, harmonize, save, editing=None):
   options = dict(bulk=bulk, existing=existing, harmonize=harmonize)
   async with trade_transaction() as tx:
     await lock_trade_users(tx, owner)
@@ -157,12 +125,19 @@ async def apply_review(owner, scope, type_id, expected, *, bulk, existing, harmo
     plan = await read_plan(db, owner, scope, type_id, **options)
     if plan.signature() != expected.signature() or not plan.rows:
       raise TradeConflict("Your inventory, displayed effects, or rule changed. Review the refreshed counts and confirm again.")
+    prior = plan.prior
+    if editing:
+      original = next((r for r in await rules_for(db, owner) if r["id"] == editing["id"]), None)
+      if not save or bulk or existing or rule_settings(original) != rule_settings(editing):
+        raise TradeConflict("That rule changed. Open My Rules to review its current settings.")
+      if prior and prior["id"] != original["id"]:
+        raise TradeConflict("That Crystal already has a rule. Choose another Crystal.")
+      prior = original
     for crystal, badge, _ in plan.pairs:
       await insert_attachment(db, owner, crystal, badge, harmonize)
     for badge, link, _ in plan.switches:
       await db.execute("UPDATE badge_instances SET active_crystal_id = %s WHERE id = %s AND active_crystalix_id IS NULL", (link, badge))
-    prior = plan.prior
-    if save and prior and BadgeSet.from_rule(prior) == scope:
+    if save and prior and prior["crystal_type_id"] == type_id and BadgeSet.from_rule(prior) == scope:
       await db.execute("UPDATE crystal_auto_attach_rules SET harmonize = %s WHERE id = %s", (harmonize, prior["id"]))
     elif save:
       if prior:
@@ -177,21 +152,25 @@ async def apply_review(owner, scope, type_id, expected, *, bulk, existing, harmo
     return plan
 
 
-async def stop_rule(owner, rule_id):
+async def stop_rule(owner, rule):
   async with trade_transaction() as tx:
     await lock_trade_users(tx, owner)
-    await tx.execute("DELETE FROM crystal_auto_attach_rules WHERE user_discord_id = %s AND id = %s", (owner, rule_id))
+    await tx.execute("""
+      DELETE FROM crystal_auto_attach_rules WHERE user_discord_id = %s AND id = %s AND harmonize = %s
+    """, (owner, rule["id"], rule["harmonize"]))
     return bool(tx.cursor.rowcount)
 
 
-def event_pairs(rows, copies, arrivals, gained):
-  loose = [c["id"] for c in copies if not c["reserved"]]
-  targets = [r["badge_instance_id"] for r in rows if r["in_user_collection"] and r["attached"] is None]
-  # Incoming copies fill any eligible badge. Existing copies fill newly acquired badges.
-  pairs = list(zip((c for c in loose if c in arrivals), targets))
-  used = {c for c, _ in pairs}
-  pairs.extend(zip((c for c in loose if c not in used), (b for b in targets[len(pairs):] if b in gained)))
-  return pairs, len(targets)
+async def consume_acquisitions(db, owner, kind, ids):
+  """Process only the current transaction's grants while its recipient is locked."""
+  if not ids:
+    return {}
+  await db.execute(f"""
+    SELECT * FROM crystal_auto_attach_events
+    WHERE user_discord_id = %s AND kind = %s AND instance_id IN ({placeholders(ids)})
+    ORDER BY id FOR UPDATE
+  """, (owner, kind, *ids))
+  return await consume_events(db, owner, await db.fetchall())
 
 
 async def process_inventory(owner, *, limit=200):

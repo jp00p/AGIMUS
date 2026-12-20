@@ -225,7 +225,7 @@ helm-bump-major: ## Bump-major the semantic version of the helm chart using semv
 ##@ Miscellaneous stuff
 
 .PHONY: update-badges
-update-badges: ## Run the automated badge updater script, then commit the changes to a new branch and push
+update-badges: ## Review new Design Project Badges and generate local artwork and a migration
 	@echo "Updating badges!"
 	@sh update_badges.sh
 
