@@ -34,23 +34,22 @@ from queries.tongo import (
   db_has_tongo_payout,
   db_get_throws_for_game,
   db_remove_from_continuum,
-  db_refund_tongo_players,
   db_update_game_status,
 )
-from utils.badge_instances import create_new_badge_instance, transfer_badge_instance
+from services.badges.instances import create_new_badge_instance, transfer_badge_instance
 from utils.check_user_access import user_check
-from utils.crystal_effects import delete_crystal_effects_cache
-from utils.crystal_instances import create_new_crystal_instance
+from rendering.crystals.crystal_effects import delete_crystal_effects_cache
+from services.crystals.instances import create_new_crystal_instance
 from queries.wishlists import db_get_active_wants
 from utils.database import AgimusDB, AgimusTransactionDB
 from utils.exception_logger import log_manual_exception
-from utils.prestige import PRESTIGE_TIERS
-from utils.settings_utils import db_get_current_xp_enabled_value
+from services.badges.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
-from utils.tongo_views import TongoCard, TongoPaginator
+from views.tongo.game import TongoCard, TongoPaginator
 from wrapped.presentation import notice_embed
 from wrapped.scan import start_scan
 from wrapped.sources import FIRST_YEAR, PACIFIC
+from views.tongo.refunds import ManageTongoGamesView
 
 
 async def can_grant_orchids(ctx):
@@ -630,89 +629,7 @@ class Admin(commands.Cog):
 
     guild = self.bot.current_guild
 
-    class ManageTongoGamesView(discord.ui.DesignerView):
-      def __init__(self):
-        super().__init__(timeout=120)
-        self.page = 0
-        self.selected_ids = set()
-        self.player_select = discord.ui.Select(placeholder="Select players to remove and refund", min_values=0)
-        self.player_select.callback = self.select_players
-        self.previous = discord.ui.Button(label="Previous")
-        self.previous.callback = self.previous_page
-        self.following = discord.ui.Button(label="Next")
-        self.following.callback = self.next_page
-        self.confirm = discord.ui.Button(label="Confirm Removal", style=discord.ButtonStyle.danger)
-        self.confirm.callback = self.confirm_removal
-        container = TongoCard(
-          title=f"Manage Tongo Game Players #{game_id}",
-          description="Remove selected players and return their remaining wagers from this game.",
-          color=discord.Color.teal()
-        ).container()
-        container.add_separator()
-        container.add_row(self.player_select)
-        if len(candidates) > 25:
-          container.add_row(self.previous, self.following, self.confirm)
-        else:
-          container.add_row(self.confirm)
-        self.add_item(container)
-        self.show_page()
-
-      def show_page(self):
-        start = self.page * 25
-        self.page_ids = candidates[start:start + 25]
-        options = []
-        for uid in self.page_ids:
-          member = guild.get_member(int(uid))
-          label = member.display_name if member else f"User {uid}"
-          options.append(discord.SelectOption(label=label, value=uid, description=uid, default=uid in self.selected_ids))
-        self.player_select.options = options
-        self.player_select.max_values = len(options)
-        self.previous.disabled = start == 0
-        self.following.disabled = start + 25 >= len(candidates)
-        self.confirm.label = f"Confirm Removal ({len(self.selected_ids)})"
-
-      async def select_players(self, interaction):
-        self.selected_ids.difference_update(self.page_ids)
-        self.selected_ids.update(self.player_select.values)
-        self.show_page()
-        await interaction.response.edit_message(view=self)
-
-      async def previous_page(self, interaction):
-        self.page = max(0, self.page - 1)
-        self.show_page()
-        await interaction.response.edit_message(view=self)
-
-      async def next_page(self, interaction):
-        self.page = min((len(candidates) - 1) // 25, self.page + 1)
-        self.show_page()
-        await interaction.response.edit_message(view=self)
-
-      async def confirm_removal(self, interaction):
-        if not self.selected_ids:
-          return await interaction.response.send_message(view=TongoCard(title="Select At Least One Player.").view(), ephemeral=True)
-
-        await interaction.response.defer()
-        refund = await db_refund_tongo_players(game_id, list(self.selected_ids))
-        if refund.status == "closed":
-          description = "This game is already settling or closed to refunds."
-        elif refund.status == "conflict":
-          description = (
-            f"Badge instance #{refund.conflict_instance} has an ownership conflict. "
-            "The selected players and all their wagers were left intact."
-          )
-        elif refund.counts:
-          description = "\n".join(f"<@{uid}> — {count} badge(s) returned" for uid, count in refund.counts.items())
-          if len(description) > 3900:
-            description = f"Processed {len(refund.counts)} players and returned {sum(refund.counts.values())} badges."
-        else:
-          description = "These players have already been removed and have no outstanding wagers."
-
-        await interaction.edit_original_response(
-          view=TongoCard(title=f"Tongo Game #{game_id} Refunds", description=description, color=discord.Color.orange()).view()
-        )
-        self.stop()
-
-    await ctx.interaction.edit_original_response(view=ManageTongoGamesView())
+    await ctx.interaction.edit_original_response(view=ManageTongoGamesView(game_id, candidates, guild))
 
   @admin_group.command(name='set_tongo_game_status', description='(ADMIN RESTRICTED) Manually set the status of a Tongo game.')
   @option('game_id', int, description='The ID of the Tongo game.', required=True)

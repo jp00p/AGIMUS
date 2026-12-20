@@ -30,11 +30,12 @@ from queries.crystal_instances import (
 from queries.debug import db_orphan_badge_instances_by_prestige
 from queries.echelon_rewards import db_update_buffer_failure_streak
 from queries.echelon_xp import db_get_echelon_progress
-from utils.badge_instances import create_new_badge_instance
-from utils.crystal_effects import delete_crystal_effects_cache
-from utils.crystal_instances import attune_crystal_to_badge, create_new_crystal_instance
-from utils.echelon_rewards import award_possible_crystal_pattern_buffer, is_user_within_pqif
-from utils.prestige import PRESTIGE_TIERS
+from services.badges.instances import create_new_badge_instance
+from rendering.crystals.crystal_effects import delete_crystal_effects_cache
+from services.crystals.harmonization import attune_crystal_to_badge
+from services.crystals.instances import create_new_crystal_instance
+from services.echelon.rewards import award_possible_crystal_pattern_buffer, is_user_within_pqif
+from services.badges.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
 
 class Debug(commands.Cog):

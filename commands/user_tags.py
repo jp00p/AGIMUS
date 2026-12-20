@@ -9,8 +9,10 @@ from common.db import get_user
 from common.discord_bot import bot
 from common.logs import logger
 from utils.check_channel_access import access_check
-from utils.database import AgimusDB
 from utils.string_utils import strip_bullshit
+from queries.user_tags import db_add_user_tag, db_delete_user_tag, db_get_user_tags
+from services.members import display_names
+from views.user_tags import ClearConfirmView
 
 #    _____          __                                     .__          __
 #   /  _  \  __ ___/  |_  ____   ____  ____   _____ ______ |  |   _____/  |_  ____
@@ -26,56 +28,6 @@ async def autocomplete_user_tags(ctx: discord.AutocompleteContext):
     return ['No Tags Present']
 
   return [t['tag'] for t in user_tags if strip_bullshit(ctx.value.lower()) in strip_bullshit(t['tag'].lower())]
-
-
-# __________        __    __
-# \______   \__ ___/  |__/  |_  ____   ____   ______
-#  |    |  _/  |  \   __\   __\/  _ \ /    \ /  ___/
-#  |    |   \  |  /|  |  |  | (  <_> )   |  \\___ \
-#  |______  /____/ |__|  |__|  \____/|___|  /____  >
-#         \/                              \/     \/
-class ClearConfirmButton(discord.ui.Button):
-  def __init__(self, user_id):
-    self.user_id = user_id
-    super().__init__(
-      label="Confirm",
-      style=discord.ButtonStyle.primary
-    )
-
-  async def callback(self, interaction: discord.Interaction):
-    await db_clear_all_user_tags(self.user_id)
-    await interaction.response.edit_message(
-      embed=discord.Embed(
-        title="User Tags Cleared Successfully!",
-        description=f"You have removed ALL of your user tags. Daymum.\n\nYou may want to now encourage more tagging, or disable tagging entirely with `/settings`!",
-        color=discord.Color.green()
-      ),
-      view=None
-    )
-
-class ClearCancelButton(discord.ui.Button):
-  def __init__(self):
-    super().__init__(
-      label="Cancel",
-      style=discord.ButtonStyle.secondary,
-    )
-
-  async def callback(self, interaction:discord.Interaction):
-    await interaction.response.edit_message(
-      embed=discord.Embed(
-        title="Clear Cancelled!",
-        description="No action taken.",
-        color=discord.Color.red()
-      ),
-      view=None,
-      attachments=[]
-    )
-
-class ClearConfirmView(discord.ui.View):
-  def __init__(self, user_id):
-    super().__init__()
-    self.add_item(ClearCancelButton())
-    self.add_item(ClearConfirmButton(user_id))
 
 
 # _________                                           .___
@@ -105,6 +57,8 @@ user_tags = bot.create_group("user_tags", "Commands for managing user tags")
 )
 @commands.check(access_check)
 async def tag_user(ctx:discord.ApplicationContext, user:discord.User, tag:str):
+  if ctx.guild:
+    user = ctx.guild.get_member(user.id) or user
   user_obj = await get_user(user.id)
 
   if user_obj.get("tagging_enabled") != 1:
@@ -285,6 +239,8 @@ async def clear_tags(ctx:discord.ApplicationContext):
 async def display_tags(ctx:discord.ApplicationContext, user:discord.User, public:str, attribute:str):
   public = (public == "yes")
   attribute = (attribute == "yes")
+  if ctx.guild:
+    user = ctx.guild.get_member(user.id) or user
   user_obj = await get_user(user.id)
 
   if user_obj.get("tagging_enabled") != 1:
@@ -311,6 +267,7 @@ async def display_tags(ctx:discord.ApplicationContext, user:discord.User, public
     )
     return
 
+  await ctx.defer(ephemeral=not public)
   display_embed = discord.Embed(
     title=f"{user.display_name}'s Tags",
     description=f"{user.mention} is tagged with the following...",
@@ -319,11 +276,16 @@ async def display_tags(ctx:discord.ApplicationContext, user:discord.User, public
   if attribute:
     tags_by_tagger = {}
     for t in user_tags:
-      tags_by_tagger.setdefault(t['tagger_user_id'], []).append(t)
+      tags_by_tagger.setdefault(int(t["tagger_user_id"]), []).append(t)
 
+    names = await display_names(ctx.guild, tags_by_tagger.keys() - {user.id})
     for tagger_user_id, tags in tags_by_tagger.items():
+      attribution = "_(self-described)_"
+      if tagger_user_id != user.id:
+        name = discord.utils.escape_markdown(names[tagger_user_id])
+        attribution = f"by _{discord.utils.escape_mentions(name)}_"
       display_embed.add_field(
-        name=f"by _{tags[0]['tagger_name']}_" if user.id != int(tagger_user_id) else "_(self-described)_",
+        name=attribution,
         value="\n".join(f"* **{t['tag']}**" for t in tags),
         inline=False
       )
@@ -334,38 +296,4 @@ async def display_tags(ctx:discord.ApplicationContext, user:discord.User, public
       inline=False
     )
 
-  await ctx.respond(embed=display_embed, ephemeral=not public)
-
-
-# ________                      .__
-# \_____  \  __ __   ___________|__| ____   ______
-#  /  / \  \|  |  \_/ __ \_  __ \  |/ __ \ /  ___/
-# /   \_/.  \  |  /\  ___/|  | \/  \  ___/ \___ \
-# \_____\ \_/____/  \___  >__|  |__|\___  >____  >
-#        \__>           \/              \/     \/
-async def db_add_user_tag(target_user_id, tagger_user_id, tag):
-  async with AgimusDB() as query:
-    sql = "INSERT INTO user_tags (tagged_user_id, tagger_user_id, tag) VALUES (%s, %s, %s)"
-    vals = (target_user_id, tagger_user_id, tag)
-    await query.execute(sql, vals)
-
-async def db_delete_user_tag(tagged_user_id, tag):
-  async with AgimusDB() as query:
-    sql = "DELETE FROM user_tags WHERE tagged_user_id = %s AND tag = %s"
-    vals = (tagged_user_id, tag)
-    await query.execute(sql, vals)
-
-async def db_clear_all_user_tags(tagged_user_id):
-  async with AgimusDB() as query:
-    sql = "DELETE FROM user_tags WHERE tagged_user_id = %s"
-    vals = (tagged_user_id)
-    await query.execute(sql, vals)
-
-async def db_get_user_tags(user_discord_id):
-  async with AgimusDB(dictionary=True) as query:
-    sql = "SELECT *, u.name AS tagger_name FROM user_tags ut INNER JOIN users u ON u.discord_id = ut.tagger_user_id " \
-          "WHERE tagged_user_id = %s ORDER BY tag ASC"
-    vals = (user_discord_id,)
-    await query.execute(sql, vals)
-    results = await query.fetchall()
-  return results
+  await ctx.followup.send(embed=display_embed, ephemeral=not public)

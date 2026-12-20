@@ -17,6 +17,7 @@ from common.logs import logger
 from queries.jackpot import set_player_score, increase_jackpot
 from utils.show_utils import get_show_embed
 from utils.check_channel_access import access_check
+from views.quiz import hint_view
 
 command_config = config["commands"]["quiz start"]
 
@@ -36,25 +37,6 @@ for show_key in show_keys:
     )
     show_choices.append(show_choice)
 
-class HintButton(discord.ui.Button):
-  def __init__(self, cog):
-    self.cog = cog
-    super().__init__(
-      label="             Hint             ",
-      style=discord.ButtonStyle.primary,
-      row=0
-    )
-
-  async def callback(self, interaction: discord.Interaction):
-    episode_description = self.cog.quiz_episode["description"]
-    embed = discord.Embed(
-      title="Episode Summary",
-      description=episode_description,
-      color=discord.Color.blurple()
-    )
-    embed.set_footer(text="Note that now that you've used a hint, if you get it correct the reward is reduced!")
-    await interaction.response.send_message(embed=embed, ephemeral=True)
-    self.cog.register_hint(interaction)
 
 class Quiz(commands.Cog):
   def __init__(self, bot):
@@ -240,8 +222,7 @@ class Quiz(commands.Cog):
       )
       embed.set_footer(text="Press the button below for a hint, but doing so will reduce your reward!")
       embed.set_image(url="attachment://image.jpg")
-      view = discord.ui.View()
-      view.add_item(HintButton(self))
+      view = hint_view(self)
       self.quiz_response = await ctx.respond(file=file, embed=embed, view=view)
 
       self.quiz_running = True

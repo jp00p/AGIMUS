@@ -6,7 +6,6 @@ import discord
 from discord.ext import commands
 
 from common.logs import logger
-from utils.public_badge_views import AddToWishlist, OpenBadgeHub
 from queries.badge_completion import (
   db_completion_by_affiliation,
   db_completion_by_franchise,
@@ -19,7 +18,7 @@ from queries.badge_info import (
   db_get_all_time_period_badges,
   db_get_all_type_badges,
   db_get_badge_affiliations_by_badge_name,
-  db_get_badge_info_by_name,
+  db_get_badge_info_by_id,
   db_get_badge_types_by_badge_name,
   db_get_badges_user_has_from_affiliation,
   db_get_badges_user_has_from_franchise,
@@ -41,29 +40,27 @@ from queries.badge_instances import (
   db_get_user_badge_instances,
 )
 from queries.crystal_instances import db_get_crystal_by_id
-from queries.wishlists import db_get_simple_wishlist_badges
-from utils.badge_cards import badge_art, report_card
-from utils.badge_hub_views import BadgeConfirmationView
-from utils.badge_hub_views import (
+from views.badges.actions import BadgeActions
+from views.badges.cards import badge_art
+from views.badges.hub import BadgeConfirmationView
+from views.badges.hub import (
   ACTION_NAMES, BadgeHubView, BadgeRequest, BadgeResultView, acknowledge_launch, fresh_private_message,
   destination_for,
 )
-from utils.encode_utils import encode_webp
-from utils.image_utils import (
-  buffer_image_to_discord_file,
+from queries.badge_colors import (
   db_get_user_badge_page_color_preference,
   db_set_user_badge_page_color_preference,
-  generate_badge_collection_images,
-  generate_badge_set_completion_images,
-  generate_singular_badge_slot,
-  get_theme_colors,
 )
-from utils.prestige import (
+from rendering.badges.collection import generate_badge_collection_images
+from rendering.badges.completion import generate_badge_set_completion_images
+from rendering.themes import get_theme_colors
+from services.badges.prestige import (
   PRESTIGE_THEMES,
   PRESTIGE_TIERS,
   unlocked_prestige_tiers,
 )
 from utils.string_utils import remove_emoji
+from views.badges.public import persistent_controls, public_report
 
 # -> cogs.badges
 
@@ -75,9 +72,7 @@ class Badges(commands.Cog):
   @commands.Cog.listener()
   async def on_ready(self):
     if self.public_controls is None:
-      self.public_controls = discord.ui.DesignerView(
-        discord.ui.ActionRow(AddToWishlist(), OpenBadgeHub()), timeout=None
-      )
+      self.public_controls = persistent_controls()
       self.bot.add_view(self.public_controls)
 
   def cog_unload(self):
@@ -133,7 +128,7 @@ class Badges(commands.Cog):
     notice = "" if destination else "You need access to a channel where this badge action is available."
     if public and (not destination or destination.id != request.destination_id):
       notice = "`Post to Channel` is restricted in this channel."
-    if request.action != "lookup" and request.prestige not in tiers:
+    if request.prestige not in tiers:
       notice = "Choose one of your available prestige tiers."
     if notice:
       controls = BadgeConfirmationView(interaction, request.section, discord.Embed(title="Badge Hub", description=notice), prestige=request.prestige)
@@ -150,7 +145,7 @@ class Badges(commands.Cog):
         embed, pages = preview
       else:
         if request.action == "lookup":
-          embed, files = await self._lookup(user, request, public, tiers)
+          embed, files = await self._lookup(user, request, tiers)
         elif request.action == "tagged":
           embed, files = await self.bot.get_cog("BadgeTags").tagged_report(user, request, progress)
         else:
@@ -170,7 +165,11 @@ class Badges(commands.Cog):
       else:
         target = await destination_for(interaction, command, posting=True) if pages else None
         request = replace(request, destination_id=target.id if target else None)
-        controls = (BadgeResultView(self, user.id, request, pages, embed=embed, destination=target) if pages else
+        actions = None
+        if pages and request.action in ("lookup", "spotlight"):
+          instance_id = int(request.badge) if request.action == "spotlight" else None
+          actions = await BadgeActions(user.id, request.info_id, request.prestige, instance_id=instance_id).load()
+        controls = (BadgeResultView(self, user.id, request, pages, embed=embed, destination=target, actions=actions) if pages else
                     BadgeConfirmationView(interaction, request.section, embed, prestige=request.prestige))
         files = controls.current_files() if pages else []
         controls.private_message = await progress.edit(embed=None, attachments=[], files=files, view=controls)
@@ -185,11 +184,9 @@ class Badges(commands.Cog):
     total = ceil(len(pages) / 10)
     for start in range(0, len(pages), 10):
       batch = [discord.File(BytesIO(data), filename=name) for name, data in pages[start:start + 10]]
-      card = report_card(embed, [f.filename for f in batch])
-      card.add_row(OpenBadgeHub())
       try:
         message = await destination.send(
-          view=discord.ui.DesignerView(card, timeout=None, store=False),
+          view=public_report(embed, [f.filename for f in batch]),
           files=batch, allowed_mentions=discord.AllowedMentions.none()
         )
       except discord.HTTPException as error:
@@ -445,12 +442,12 @@ class Badges(commands.Cog):
     instance = next((row for row in owned if row["badge_filename"] == badge["badge_filename"]), badge)
     return await badge_art(user_id, instance, tier)
 
-  async def _lookup(self, user, request, public, tiers):
-    name = request.badge
-    badge = await db_get_badge_info_by_name(name)
+  async def _lookup(self, user, request, tiers):
+    badge = await db_get_badge_info_by_id(request.badge)
     if not badge:
       return discord.Embed(title="Could Not Find This Badge", description="Choose a badge from the catalog.",
                            color=discord.Color.orange()), []
+    name = badge["badge_name"]
     prestige_badge_counts = await db_get_badge_instances_prestige_count_by_filename(badge['badge_filename'])
 
     # Build prestige tier breakdown
@@ -493,48 +490,6 @@ class Badges(commands.Cog):
     )
     discord_image = await self.preview_art(user.id, badge, tier)
     embed.set_image(url=f"attachment://{discord_image.filename}")
-
-    if not public:
-      user_discord_id = user.id
-      badge_info_id = badge['id']
-
-      # Fetch all active instances the user owns
-      user_instances = await db_get_user_badge_instances(user_discord_id, prestige=None)
-
-      # Filter to this badge's instances
-      matching_instances = [
-        i for i in user_instances
-        if i['badge_info_id'] == badge_info_id and i['active']
-      ]
-
-      # Track per-tier ownership and lock status
-      owned_tiers = {i['prestige_level'] for i in matching_instances}
-      locked_tiers = {i['prestige_level'] for i in matching_instances if i['locked']}
-
-      # Get wishlist
-      wishlist_badges = await db_get_simple_wishlist_badges(user_discord_id)
-      wishlisted = badge_info_id in {w['badge_info_id'] for w in wishlist_badges}
-
-      # Build footer showing per-tier status
-      status_lines = []
-      for tier in tiers:
-        if tier in owned_tiers:
-          if tier in locked_tiers:
-            symbol = "🔒"
-            note = "Locked"
-          else:
-            symbol = "🔓"
-            note = "Unlocked"
-        else:
-          if wishlisted:
-            symbol = "📜"
-            note = "Wishlisted"
-          else:
-            symbol = "❌"
-            note = "Not Owned"
-        status_lines.append(f"{PRESTIGE_TIERS[tier]}: {symbol} {note}")
-
-      embed.set_footer(text=f"Badge Status for {user.display_name}\n" + "\n".join(status_lines))
 
     return embed, [discord_image]
 

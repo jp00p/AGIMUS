@@ -3,6 +3,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal
 
+from queries.common import BADGE_INSTANCE_COLUMNS
+from queries.crystal_auto_attach import consume_acquisitions
+from queries.trade_transactions import placeholders
 from queries.orchids import ORCHID_PRICE, credit
 from queries.crystal_instances import (
   db_increment_user_crystal_buffer,
@@ -17,7 +20,7 @@ from queries.tongo import (
   transfer_continuum_badge,
 )
 from queries.wishlists import db_get_active_wants
-from utils.crystal_instances import roll_replicated_crystal
+from services.crystals.replication import roll_replicated_crystal
 from utils.database import AgimusTransactionDB
 
 
@@ -44,9 +47,13 @@ async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: 
   cost = DIVIDEND_REWARDS[reward_type]["cost"]
   uid = str(user_id)
   async with AgimusTransactionDB(dictionary=True) as db:
+    await db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
     await db.begin()
     # Settlements also credit dividends and change badge ownership. Use the same lock order.
     await lock_tongo_table(db)
+    if reward_type in ("wishlist", "replication"):
+      await db.execute("SELECT discord_id FROM users WHERE discord_id = %s FOR UPDATE", (uid,))
+      await db.fetchone()
     await db.execute("SELECT current_balance FROM tongo_dividends WHERE user_discord_id = %s FOR UPDATE", (uid,))
     record = await db.fetchone()
     balance = record["current_balance"] if record else 0
@@ -81,6 +88,11 @@ async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: 
       # Ferengi replication uses Rare+ weights for its ordinary rarity roll.
       crystal_type = await roll_replicated_crystal(uid, {3: 60, 4: 25, 5: 12, 6: 3}, role_ids=role_ids, cursor=db.cursor)
       crystal_id = await db_mint_replicated_crystal(db.cursor, uid, crystal_type["id"])
+
+    if badge_id:
+      await consume_acquisitions(db.cursor, uid, "badge", [badge_id])
+    elif crystal_id:
+      await consume_acquisitions(db.cursor, uid, "crystal", [crystal_id])
 
     await db.execute("UPDATE tongo_dividends SET current_balance = current_balance - %s WHERE user_discord_id = %s", (cost, uid))
     await db.execute("""
@@ -163,6 +175,7 @@ async def _liquidate(db, game_id, players, remaining):
 async def db_settle_tongo_game(game_id: int, *, force: bool = False) -> TongoSettlement | None:
   """Claim this round and commit all awards and its final state before Discord delivery."""
   async with AgimusTransactionDB(dictionary=True) as db:
+    await db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
     await db.begin()
     await lock_tongo_table(db)
     await db.execute("""
@@ -186,6 +199,13 @@ async def db_settle_tongo_game(game_id: int, *, force: bool = False) -> TongoSet
       await db.commit()
       return TongoSettlement("cancelled")
 
+    # Match the inventory worker's user-before-badge lock order.
+    recipients = sorted(map(str, players))
+    await db.execute(f"""
+      SELECT discord_id FROM users WHERE discord_id IN ({placeholders(recipients)})
+      ORDER BY discord_id FOR UPDATE
+    """, recipients)
+    await db.fetchall()
     await db.execute("""
       SELECT b.owner_discord_id, b.badge_info_id, b.prestige_level FROM badge_instances b
       JOIN tongo_game_players p ON p.user_discord_id = b.owner_discord_id
@@ -199,7 +219,7 @@ async def db_settle_tongo_game(game_id: int, *, force: bool = False) -> TongoSet
     await db.execute("""
       SELECT w.user_discord_id, bi.badge_filename FROM badge_instances_wishlists w
       JOIN tongo_game_players p ON p.user_discord_id = w.user_discord_id
-      JOIN badge_info bi ON bi.id = w.badge_info_id WHERE p.game_id = %s
+      JOIN badge_info bi ON bi.id = w.badge_info_id WHERE p.game_id = %s AND bi.special = FALSE
     """, (game_id,))
     wishes = defaultdict(set)
     for row in await db.fetchall():
@@ -211,17 +231,39 @@ async def db_settle_tongo_game(game_id: int, *, force: bool = False) -> TongoSet
     for uid, badges in awards.items():
       for badge in badges:
         bid = badge["source_instance_id"]
-        await transfer_continuum_badge(db, bid, str(uid), "tongo_reward", locked=False)
+        # The draw already excluded copies owned at the awarded prestige tier.
+        wishlisted = badge["badge_filename"] in wishes[uid]
+        await transfer_continuum_badge(db, bid, str(uid), "tongo_reward", locked=wishlisted)
         await db.execute("""
           INSERT INTO tongo_game_rewards (game_id, user_discord_id, badge_instance_id) VALUES (%s, %s, %s)
         """, (game_id, str(uid), bid))
-        badge.update(owner_discord_id=str(uid), locked=False)
+        badge.update(owner_discord_id=str(uid), locked=wishlisted)
         awarded_ids.add(bid)
       if len(badges) < 3:
         await credit_tongo_dividends(db, str(uid), 3 - len(badges))
 
     remaining = [b for b in pot if b["source_instance_id"] not in awarded_ids]
     liquidation = await _liquidate(db, game_id, players, remaining)
+    # Process each recipient's entire draw together, including any endowment.
+    # Keep the draw order and continuum metadata when refreshing displayed effects.
+    refresh = {}
+    for uid, badges in awards.items():
+      ids = [b["source_instance_id"] for b in badges]
+      if liquidation and liquidation["beneficiary_id"] == uid:
+        ids.append(liquidation["beneficiary_reward_id"])
+      if await consume_acquisitions(db.cursor, str(uid), "badge", ids):
+        refresh.update((b["source_instance_id"], b) for b in badges)
+    if refresh:
+      await db.execute(f"""
+        SELECT {BADGE_INSTANCE_COLUMNS}
+        FROM badge_instances b JOIN badge_info b_i ON b_i.id = b.badge_info_id
+        LEFT JOIN badge_crystals c ON c.id = b.active_crystal_id
+        LEFT JOIN crystal_instances ci ON ci.id = c.crystal_instance_id
+        LEFT JOIN crystal_types t ON t.id = ci.crystal_type_id
+        WHERE b.id IN ({placeholders(refresh)})
+      """, tuple(refresh))
+      for row in await db.fetchall():
+        refresh[row["badge_instance_id"]].update(row)
     await db.execute("INSERT INTO tongo_settlements (game_id, settled_at) VALUES (%s, CURRENT_TIMESTAMP)", (game_id,))
     await db.execute("UPDATE tongo_games SET status = 'resolved' WHERE id = %s", (game_id,))
     await db.commit()

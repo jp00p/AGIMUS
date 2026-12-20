@@ -11,7 +11,7 @@ from common.config_utils import config
 from common.discord_bot import bot
 from common.logs import logger
 
-from handlers.echelon_xp import award_xp, handle_user_level_up
+from handlers.echelon_xp import award_xp
 from handlers.auto_promotion import handle_auto_promotions
 from queries.server_settings import db_get_server_settings
 from utils.database import AgimusDB
@@ -50,13 +50,8 @@ async def grant_xp(user: discord.User, amount: int, reason: str, channel = None,
     xp_bonus = await get_xp_bonus()
     if xp_bonus and xp_bonus['enabled']:
       amount *= xp_bonus['amount']
-    # Award XP (This also handles Leveling Up if appropriate)
-    new_level = await award_xp(user, amount, reason, channel)
+    return await award_xp(user, amount, reason, channel, grant_level_rewards=True, source=source)
 
-    if new_level:
-      await handle_user_level_up(user, new_level, source=source)
-
-    return new_level
 
 async def get_xp_bonus() -> dict:
   """Determine if XP is bonused right now (based on weekend, special date, or server setting)."""

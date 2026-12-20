@@ -453,7 +453,7 @@ async def db_unlock_badge_instance(instance_id: int):
 
 # Direct DB Helpers for Badge Instances *If Missing*
 # NOTE: These are primarily used for the v2.0 to v3.0 `badge` to `badge_instances` migration
-# Use utils.badge_instances -> `create_new_badge_instance()` for normal badge_instance creation
+# Use services.badges.instances -> `create_new_badge_instance()` for normal badge_instance creation
 async def db_create_badge_instance_if_missing(user_id: int, badge_filename: str):
   async with AgimusDB(dictionary=True) as query:
     # Get the badge_info.id from the filename
@@ -515,4 +515,3 @@ async def db_create_badge_instance_if_missing(user_id: int, badge_filename: str)
 #     if not result:
 #       return None
 #   return await _db_create_badge_instance_if_missing(user_id, result['badge_filename'])
-
