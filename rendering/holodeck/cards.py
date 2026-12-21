@@ -259,12 +259,19 @@ def card_traits(row):
   return "  •  ".join(sorted(traits, key=lambda value: value == "Civilian")[:3])
 
 
-def catalog_stamp(im, cy):
+def catalog_preview(im, cy):
+  """Keep only the Catalog Preview label and rules in color."""
+  gray = ImageOps.grayscale(im).convert(im.mode)
+  if "A" in im.getbands():
+    gray.putalpha(im.getchannel("A"))
+  im = gray
+  cx = im.width // 2
   pen = ImageDraw.Draw(im)
-  for left in (86, 626):
+  for left in (cx-344, cx+196):
     pen.line((left, cy, left+148, cy), "#a67c38", 2)
-  pen.rounded_rectangle((252, cy-32, 608, cy+32), 31, GOLD)
-  pill_text(im, 430, cy, "Catalog Preview", 46, 295, BLACK)
+  pen.rounded_rectangle((cx-178, cy-32, cx+178, cy+32), 31, GOLD)
+  pill_text(im, cx, cy, "Catalog Preview", 46, 295, BLACK)
+  return im
 
 
 def single(key, owner=None, style="basic"):
@@ -281,9 +288,8 @@ def single(key, owner=None, style="basic"):
   if owner:
     display, data = owner
     header_text(im, 430, 1155, f"Owned by {display}", 25, 706, "#faf4e7", "mm", avatar=data)
-  else:
-    catalog_stamp(im, 1155)
-  return basic.frame(im)
+    return basic.frame(im)
+  return catalog_preview(basic.frame(im), 1155 - 17)
 
 
 def celestial(key, owner=None):
@@ -309,9 +315,8 @@ def celestial(key, owner=None):
     else:
       foil.star(ImageDraw.Draw(im),430,1117,26,GOLD)
     header_text(im,430,1185,"Owned by " + display,25,648,IVORY,"mm")
-  else:
-    catalog_stamp(im, 1155)
-  return im
+    return im
+  return catalog_preview(im, 1155)
 
 
 def results(items, owner=None):
