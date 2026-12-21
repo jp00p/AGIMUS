@@ -4,9 +4,9 @@ import random
 import discord
 
 from common.logs import logger
+from queries import pattern_buffers
 from queries.badge_info import db_get_all_badge_info
 from queries.badge_instances import db_get_badge_instance_by_filename, db_get_user_badge_instances
-from queries.crystal_instances import db_increment_user_crystal_buffer, db_set_user_crystal_buffer
 from queries.echelon_rewards import (
   db_get_full_badge_info_pool,
   db_get_user_badges_at_prestige_level,
@@ -180,12 +180,12 @@ async def select_badge_for_level_up(member: discord.Member) -> tuple[int, int]:
   return selected_id, selected_prestige
 
 
-async def award_possible_crystal_pattern_buffer(member: discord.Member) -> bool:
+async def award_possible_pattern_buffer(member: discord.Member) -> bool:
   """
-  Attempt to grant a crystal pattern buffer to the user based on their buffer failure streak.
+  Attempt to grant a Pattern Buffer to the user based on their buffer failure streak.
 
   Curve behavior:
-    - Starts at a 20% chance to grant a crystal buffer on first level-up.
+    - Starts at a 20% chance to grant a Pattern Buffer on first level-up.
     - Each failure increases the buffer grant chance using a quadratic curve:
         `chance = BASE + (failure_streak^2 * G)`
       where G is dynamically calculated to reach 100% on the final allowed failure.
@@ -216,8 +216,8 @@ async def award_possible_crystal_pattern_buffer(member: discord.Member) -> bool:
   roll = random.uniform(0, 100)
 
   if roll <= chance:
-    # SUCCESS: Grant the crystal pattern buffer
-    await db_increment_user_crystal_buffer(user_discord_id)
+    # SUCCESS: Grant the Pattern Buffer
+    await pattern_buffers.credit(user_discord_id)
     await db_update_buffer_failure_streak(user_discord_id, 0)
     #  logger.info(f"[Crystal Buffer Reward] User {user_discord_id} granted buffer (roll: {roll:.2f} <= {chance:.2f})")
     # Currently they win a single buffer, maybe we'll change this in the future or maybe not
@@ -244,11 +244,7 @@ async def award_initial_welcome_package(member: discord.Member):
   else:
     fod_badge = await create_new_badge_instance_by_filename(user_id, "Friends_Of_DeSoto.png", prestige_level=0, event_type="epoch")
 
-  # Grant initial crystal pattern buffers
-  number_of_buffers_awarded = 3
-  await db_set_user_crystal_buffer(user_id, number_of_buffers_awarded)
-
-  return fod_badge, number_of_buffers_awarded
+  return fod_badge
 
 async def award_special_badge_prestige_echoes(member: discord.Member, prestige_level: int) -> list[dict]:
   """

@@ -5,9 +5,9 @@ from common.discord_bot import bot
 from common.emoji_utils import get_emoji
 from handlers.echelon_xp import get_xp_summary
 
+from queries import pattern_buffers
 from queries.badge_info import db_get_all_badge_info
 from queries.badge_instances import db_get_badge_instances_prestige_counts_for_user
-from queries.crystal_instances import db_get_user_crystal_buffer_count
 from queries.tongo import db_get_tongo_dividends
 from services.badges.prestige import PRESTIGE_TIERS
 
@@ -75,7 +75,7 @@ async def currencies(ctx: discord.ApplicationContext):
   await ctx.defer(ephemeral=True)
   user_id = ctx.author.id
 
-  crystal_pattern_buffers = await db_get_user_crystal_buffer_count(user_id)
+  pattern_buffers_available = await pattern_buffers.balance(user_id)
   record = await db_get_tongo_dividends(user_id)
   tongo_dividends = record['current_balance'] if record else 0
   user_data = await get_user(user_id)
@@ -86,8 +86,8 @@ async def currencies(ctx: discord.ApplicationContext):
     color=discord.Color.teal()
   )
   embed.add_field(
-    name="Crystal Pattern Buffers",
-    value=f"**{crystal_pattern_buffers:,}** Patterns",
+    name="Pattern Buffers",
+    value=f"**{pattern_buffers_available:,}** Buffers",
     inline=False
   )
   embed.add_field(

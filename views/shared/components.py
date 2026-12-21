@@ -65,9 +65,19 @@ class BadgeContainer(discord.ui.Container):
             notes.append(f"-# `{control.label}` {reason}")
     self.add_notices("\n\n".join(notes))
 
+  def add_labeled_select(self, label, select):
+    self.add_separator()
+    self.add_text(f"-# {label}")
+    super().add_item(discord.ui.ActionRow(select))
+
   def add_row_with_separator_below(self, *controls):
     super().add_item(discord.ui.ActionRow(*controls))
     self.add_separator()
+
+  def add_toggle_row(self, *controls):
+    """Keep each toggle in its original slot when its button style changes."""
+    self.add_separator()
+    super().add_item(discord.ui.ActionRow(*controls))
 
   def add_item(self, item):
     if isinstance(item, discord.ui.Separator) and self.items and isinstance(self.items[-1], discord.ui.Separator):

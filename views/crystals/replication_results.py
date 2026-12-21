@@ -96,7 +96,7 @@ def bulk_replication_results(crystals: list[dict], user_mention: str, animation:
 
   header = '# BULK CRYSTAL REPLICATION COMPLETE'
   transaction_text = (
-    f'{user_mention} has redeemed **{len(crystals)} Crystal Pattern Buffers** and '
+    f'{user_mention} has redeemed **{len(crystals)} Pattern Buffers** and '
     f'materialized **{len(crystals)} new Crystals!**'
   )
   summary = '## REPLICATION SUMMARY\n' + '\n'.join(
@@ -236,7 +236,7 @@ def single_replication_result(crystal, user_mention, discord_file, filename):
   panel = BadgeContainer(color=discord.Color.teal().value)
   panel.add_text("# CRYSTAL MATERIALIZATION COMPLETE")
   panel.add_separator()
-  panel.add_text("A fresh Crystal Pattern Buffer shunts into the replicator, the familiar hum fills the air, and the result is...\n\n"
+  panel.add_text("A fresh Pattern Buffer shunts into the replicator, the familiar hum fills the air, and the result is...\n\n"
                  f"> **{crystal['crystal_name']}**!\n\n{success_message}")
   panel.add_text(f"**Rank**\n> {crystal['emoji']} {crystal['rarity_name']}\n"
                  f"**Description**\n> {crystal['description']}")

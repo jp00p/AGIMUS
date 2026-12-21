@@ -99,4 +99,5 @@ async def open_trade(view: CrystalHubView, interaction, value):
   if trade["status"] not in ("pending", "active"):
     await view.return_to(interaction, "trading", notice=trades.closed_reason(trade))
     return
-  await view.swap(interaction, await trade_review.build_review(view.user.id, trade, rows))
+  picks = {"inbox": view.screen} if view.screen.name == "inbox" else None
+  await view.swap(interaction, await trade_review.build_review(view.user.id, trade, rows, picks=picks))

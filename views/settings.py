@@ -41,7 +41,7 @@ SETTINGS_CATEGORIES = [
   ("Notifications", "Enable or Disable DMs from AGIMUS", "notifications"),
   ("Badge Award Mentions", "Enable or Disable pings on Level Ups", "badge_pings"),
   ("Wishlist Tagging DMs", "Enable or Disable DMs on adding/removing Wishlist Items", "wishlist_dms"),
-  ("Crystal Pattern Buffer DMs", "Opt-in or Opt-out of Crystal Pattern Buffer DMs", "pattern_buffer"),
+  ("Pattern Buffer DMs", "Opt-in or Opt-out of Pattern Buffer DMs", "pattern_buffer"),
   ("Crystallization", "Configure Crystal Auto-Harmonization Behavior", "crystallization"),
   ("Wordcloud", "Enable or Disable Wordcloud Logging", "wordcloud"),
   ("Loudbot", "Enable or Disable Loudbot Auto-Responses and Logging", "loudbot"),
@@ -102,11 +102,11 @@ CATEGORY_TEXT = {
     "footer": "Select your preference below."
   },
   "pattern_buffer": {
-    "title": "Crystal Pattern Buffer Notifications",
+    "title": "Pattern Buffer Notifications",
     "body": (
-      "Crystal Pattern Buffers are rewards given by the XP System. This setting will only apply if you have enabled the XP System. "
-      "Opt in if you would like to receive a notification when you receive a Crystal Pattern Buffer.\n\n"
-      "This setting only applies to notifications about Crystal Pattern Buffers. If you would like to receive other notifications, "
+      "Pattern Buffers are rewards given by the XP System. This setting will only apply if you have enabled the XP System. "
+      "Opt in if you would like to receive a notification when you receive a Pattern Buffer.\n\n"
+      "This setting only applies to notifications about Pattern Buffers. If you would like to receive other notifications, "
       "please use the Notifications setting."
     ),
     "footer": "Select your preference below."

@@ -3,12 +3,12 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal
 
+from queries import pattern_buffers
 from queries.common import BADGE_INSTANCE_COLUMNS
 from queries.crystal_auto_attach import consume_acquisitions
 from queries.trade_transactions import placeholders
 from queries.orchids import ORCHID_PRICE, credit
 from queries.crystal_instances import (
-  db_increment_user_crystal_buffer,
   db_mint_replicated_crystal,
 )
 from queries.tongo import (
@@ -28,7 +28,7 @@ MINIMUM_AVARICE_QUOTIENT = 21
 MINIMUM_LIQUIDATION_CONTINUUM = 25
 MINIMUM_LIQUIDATION_PLAYERS = 5
 DIVIDEND_REWARDS = {
-  "buffer": {"cost": 3, "label": "Crystal Pattern Buffer"},
+  "buffer": {"cost": 3, "label": "Pattern Buffer"},
   "orchid": {"cost": ORCHID_PRICE, "label": "Tuvix Orchid"},
   "wishlist": {"cost": 7, "label": "Guaranteed Wishlist Badge"},
   "replication": {"cost": 11, "label": "Ferengi Crystal Replicator Override"},
@@ -68,7 +68,7 @@ async def db_redeem_tongo_dividends(user_id: int, message_id: int, reward_type: 
 
     badge_id = crystal_id = None
     if reward_type == "buffer":
-      await db_increment_user_crystal_buffer(uid, cursor=db.cursor)
+      await pattern_buffers.credit(uid, cursor=db.cursor)
     elif reward_type == "orchid":
       await credit(db, uid, 1)
       await db.execute("""

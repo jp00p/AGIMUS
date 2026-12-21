@@ -13,6 +13,7 @@ from handlers.echelon_xp import (
   xp_required_for_level,
 )
 from handlers.xp import grant_xp
+from queries import pattern_buffers
 from queries.badge_info import db_get_all_badge_info, db_get_badge_info_by_name
 from queries.badge_instances import (
   db_get_badge_instance_by_badge_info_id,
@@ -23,9 +24,6 @@ from queries.crystal_instances import (
   db_get_crystal_by_type_id,
   db_get_crystal_rarity_weights,
   db_get_crystals_by_rarity,
-  db_get_user_crystal_buffer_count,
-  db_increment_user_crystal_buffer,
-  db_set_user_crystal_buffer,
 )
 from queries.debug import db_orphan_badge_instances_by_prestige
 from queries.echelon_rewards import db_update_buffer_failure_streak
@@ -34,7 +32,7 @@ from services.badges.instances import create_new_badge_instance
 from rendering.crystals.crystal_effects import delete_crystal_effects_cache
 from services.crystals.harmonization import attune_crystal_to_badge
 from services.crystals.instances import create_new_crystal_instance
-from services.echelon.rewards import award_possible_crystal_pattern_buffer, is_user_within_pqif
+from services.echelon.rewards import award_possible_pattern_buffer, is_user_within_pqif
 from services.badges.prestige import PRESTIGE_TIERS
 from utils.string_utils import strip_bullshit
 
@@ -165,7 +163,7 @@ class Debug(commands.Cog):
     await ctx.respond(embed=embed, ephemeral=True)
 
 
-  @debug_group.command(name="grant_pattern_buffer", description="Grant Crystal Pattern Buffers to a user.")
+  @debug_group.command(name="grant_pattern_buffer", description="Grant Pattern Buffers to a user.")
   @option(
     "user",
     discord.User,
@@ -184,16 +182,16 @@ class Debug(commands.Cog):
     await ctx.defer(ephemeral=True)
 
     if amount:
-      await db_set_user_crystal_buffer(user.id, amount)
+      await pattern_buffers.set_balance(user.id, amount)
     else:
-      await db_increment_user_crystal_buffer(user.id)
+      await pattern_buffers.credit(user.id)
 
-    new_total = await db_get_user_crystal_buffer_count(user.id)
+    new_total = await pattern_buffers.balance(user.id)
 
     embed = discord.Embed(
       title="Pattern Buffer(s) Granted",
       description=(
-        f"✨ Granted Crystal Pattern Buffers to {user.mention}.\n\n"
+        f"✨ Granted Pattern Buffers to {user.mention}.\n\n"
         f"They now have **{new_total}** total."
       ),
       color=discord.Color.green()
@@ -317,12 +315,12 @@ class Debug(commands.Cog):
     )
     await ctx.respond(embed=embed, ephemeral=True)
 
-  @debug_group.command(name="echelon_force_buffer_roll", description="Force a Crystal buffer roll.")
+  @debug_group.command(name="echelon_force_buffer_roll", description="Force a Pattern Buffer roll.")
   @option("user", discord.User, description="The user.", required=True)
   async def echelon_force_buffer_roll(self, ctx, user: discord.User):
     await ctx.defer(ephemeral=True)
 
-    success = await award_possible_crystal_pattern_buffer(user)
+    success = await award_possible_pattern_buffer(user)
     if success:
       message = f"✨ {user.mention} **successfully** received a Pattern Buffer!"
       color = discord.Color.green()

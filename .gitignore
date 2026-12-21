@@ -148,3 +148,5 @@ videos/wrapped/2024/*.mp4
 database/*
 database
 deploy/
+
+/data/holodeck/stt_portraits.zip

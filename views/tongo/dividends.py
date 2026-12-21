@@ -81,7 +81,7 @@ class TongoDividendsView(discord.ui.DesignerView):
       announcement = await channel.send(view=announcement_card.view(play=True, crystal_hub=True),
         file=discord.File("images/crystal_hub/tuvix_orchid.png"), allowed_mentions=discord.AllowedMentions.none())
     elif reward_id == "buffer":
-      announcement = await self._announce_crystal_buffer(user_id)
+      announcement = await self._announce_pattern_buffer(user_id)
     elif reward_id == "wishlist":
       announcement = await self._announce_wishlist(user_id, purchase.instance_id)
     else:
@@ -89,7 +89,7 @@ class TongoDividendsView(discord.ui.DesignerView):
     confirmation_card.sections.append(("Public Announcement", f"[View redemption]({announcement.jump_url}) in {announcement.channel.mention}"))
     await interaction.edit_original_response(view=confirmation_card.view())
 
-  async def _announce_crystal_buffer(self, user_id):
+  async def _announce_pattern_buffer(self, user_id):
     member = await self.cog.bot.current_guild.fetch_member(user_id)
 
     card = TongoCard(
@@ -97,7 +97,7 @@ class TongoDividendsView(discord.ui.DesignerView):
       description=(
         f"An advantageous transaction has been arranged with Grand Nagus Zek!\n\n"
         f"**{edf(member.display_name)}** has redeemed **{DIVIDEND_REWARDS['buffer']['cost']}** Dividends and received a **{DIVIDEND_REWARDS['buffer']['label']}!**\n\n"
-        "-# They can now use `/crystals` → **Replicator** to materialize a freshly minted Crystal!"
+        "-# Spend it at `/crystals` → **Replicator** or `/holodeck` → **The Arch**."
       ),
       color=discord.Color.gold()
     )

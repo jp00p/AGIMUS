@@ -1,0 +1,209 @@
+"""Message-backed controls remain usable after a bot restart."""
+from io import BytesIO
+
+import discord
+
+from common.channel_utils import get_channel_id
+from queries import holodeck as db
+from queries.trade_transactions import TradeConflict
+from rendering.holodeck import cards as art
+from services.holodeck.catalog import CARDS, CAPTAIN, PROGRAMS, name, rarity_label
+from views.shared.components import BadgeContainer
+
+GOLD = 0xFFCB59
+INDEX = {int(row["archetype_id"]): key for key, row in CARDS.items()}
+
+
+def location(channel):
+  channel_id = get_channel_id(channel)
+  return f"<#{channel_id}>" if channel_id else f"#{channel}"
+
+
+def file(data, filename="holodeck.png"):
+  return discord.File(BytesIO(data), filename=filename)
+
+
+def heading(panel, title):
+  panel.add_text(f"# {title}")
+  panel.add_separator()
+
+
+def gallery(panel, description, filename="holodeck.png"):
+  panel.add_gallery(discord.MediaGalleryItem(url=f"attachment://{filename}", description=description[:1024]))
+
+
+def public(panel):
+  return discord.ui.DesignerView(panel, timeout=None, store=False)
+
+
+class OpenHolodeck(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Open Holodeck", style=discord.ButtonStyle.primary, custom_id="agimus:holodeck:open")
+
+  async def callback(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    await interaction.client.get_cog("Holodeck").open_hub(interaction)
+
+
+class Inspect(discord.ui.Button):
+  def __init__(self, key=None):
+    # Reserve a range separate from numeric badge component IDs on Echelon cards.
+    super().__init__(label="View Holo", custom_id="agimus:holodeck:view",
+                     id=1000000 + int(CARDS[key]["archetype_id"]) if key else None)
+
+  async def callback(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    component = interaction.message.get_component(self.custom_id)
+    number = component.id if component else None
+    await inspect_holo(interaction, INDEX.get((number or 0) - 1000000))
+
+
+class InspectMany(discord.ui.Select):
+  def __init__(self, keys=()):
+    super().__init__(placeholder="View a Holo", custom_id="agimus:holodeck:inspect",
+                     options=[discord.SelectOption(label=name(k), value=k) for k in dict.fromkeys(keys)])
+
+  async def callback(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    await inspect_holo(interaction, interaction.data["values"][0])
+
+
+async def inspect_holo(interaction, key):
+  if key not in CARDS:
+    await interaction.edit_original_response(content="This Holo has been retired. Open `/holodeck` to browse the current catalog.")
+    return
+  await interaction.client.get_cog("Holodeck").open_hub(interaction, key)
+
+
+# Each displayed result carries its own stable catalog reference. Reserve a
+# distinct numeric range per position so duplicate pulls still have unique IDs.
+RESULT_BASE = 2000000
+RESULT_STRIDE = 100000
+
+
+def level_keys(message):
+  keys = []
+  for container in message.components:
+    if not isinstance(container, discord.Container):
+      continue
+    for item in container.walk_components():
+      if isinstance(item, discord.TextDisplay) and (item.id or 0) >= RESULT_BASE:
+        key = INDEX.get((item.id - RESULT_BASE) % RESULT_STRIDE)
+        if key and key != CAPTAIN and key not in keys:
+          keys.append(key)
+  return keys
+
+
+async def add_wish(interaction, key):
+  try:
+    await db.edit(interaction.user.id, "wish", target=key, example=key, remove=False)
+  except TradeConflict as error:
+    notice = str(error)
+  else:
+    notice = f"👥 Added **{name(key)}** to your Holo Wishlist."
+  await interaction.edit_original_response(content=notice, view=None,
+                                           allowed_mentions=discord.AllowedMentions.none())
+
+
+class AddHoloToWishlist(discord.ui.Button):
+  def __init__(self, *, disabled=False):
+    super().__init__(label="Add Holo to Wishlist", emoji="👥", disabled=disabled,
+                     custom_id="agimus:holodeck:wishlist", style=discord.ButtonStyle.secondary)
+
+  async def callback(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    keys = level_keys(interaction.message)
+    if not keys:
+      await interaction.edit_original_response(content="No wishlist-eligible Holos on this card.")
+      return
+    if len(keys) == 1:
+      await add_wish(interaction, keys[0])
+      return
+
+    picker = discord.ui.Select(placeholder="Choose a Holo", options=[
+      discord.SelectOption(label=name(k), value=k, description=rarity_label(CARDS[k]["rarity"])) for k in keys
+    ])
+    view = discord.ui.View(picker, timeout=300)
+
+    async def choose(event):
+      await event.response.defer()
+      key = event.data["values"][0]
+      if event.user.id == interaction.user.id and key in keys:
+        view.stop()
+        await add_wish(event, key)
+
+    picker.callback = choose
+    await interaction.edit_original_response(content="Which Holo would you like to add to your Wishlist?", view=view)
+
+
+def persistent_controls():
+  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist()),
+                                 discord.ui.ActionRow(InspectMany([CAPTAIN])), timeout=None)
+
+
+def summary(item):
+  extra = " • Prime" if item["prime"] else ""
+  if item["matched"]:
+    extra += " • ✨ Wishlist Match"
+  return f'## {name(item["symbol"])}\n`{rarity_label(item["rarity"])}` • {item["label"]}{extra}'
+
+
+async def materialized(panel, files, member, program, items):
+  count = len(items)
+  noun = "Holo" if count == 1 else "Holos"
+  heading(panel, f"{noun} Materialized!")
+  number = tuple(PROGRAMS).index(program) + 1
+  title = PROGRAMS[program][0]
+  panel.add_text(f"<@{member.id}> executed Program #{number} `{title}` and generated {count} new {noun}!")
+  panel.add_separator()
+  gallery(panel, ", ".join(name(item["symbol"]) for item in items))
+  for index, item in enumerate(items):
+    filename = f"holo-{index}.png"
+    files.append(file(await art.render(art.thumbnail, item["symbol"]), filename))
+    panel.add_separator()
+    panel.add_section(discord.ui.TextDisplay(summary(item)),
+                      accessory=discord.ui.Thumbnail(url=f"attachment://{filename}"))
+
+
+async def level_section(panel, items, files, controls):
+  if not items:
+    return
+  key = items[0]["symbol"]
+  files.append(file(await art.render(art.thumbnail, key), "headshot.png"))
+  panel.add_separator()
+  panel.add_text("# 👥 Holo Details")
+  for index, item in enumerate(items[:5]):
+    number = RESULT_BASE + index * RESULT_STRIDE + int(CARDS[item["symbol"]]["archetype_id"])
+    text = summary(item)
+    if index == 0:
+      panel.add_section(discord.ui.TextDisplay(text, id=number),
+                        accessory=discord.ui.Thumbnail(url="attachment://headshot.png"))
+    else:
+      panel.add_text(text, id=number)
+  if len(items) > 5:
+    panel.add_text(f"Plus {len(items) - 5} more in your Roster.")
+  controls.append(AddHoloToWishlist(disabled=all(item["symbol"] == CAPTAIN for item in items[:5])))
+
+
+async def introduce(channel, member, crystals):
+  panel = BadgeContainer(color=GOLD)
+  heading(panel, "Welcome to the Holodeck!")
+  panel.add_text("## A Message from Captain Robert DeSoto")
+  panel.add_separator()
+  panel.add_text("*“Come on in and have a seat, I've taken the liberty of authorizing your access to the Holodeck. "
+                 "Try to leave it in better condition than you found it (especially if you found it after Commander Riker's last visit).”*")
+  gallery(panel, "Captain Robert DeSoto")
+  panel.add_text(f"**{member.mention}**, your first Holo has been added to your collection!")
+  deck, bazaar, lab = map(location, ("holodeck-4", "bahrats-bazaar", "gelrak-v"))
+  panel.add_notices(
+    "### Collect Holos\nEvery time you reach a new Echelon Level, you'll receive a randomly generated Holo featuring a character from across the Star Trek universe.",
+    f"### Run a Program\nVisit {deck} and open **The Arch** through `/holodeck` to generate additional Holos using Pattern Buffers.",
+    "### Assemble Your Crew\nChoose your favorite character variants, build your very own Bridge Crew, and assemble a six-member Dustbuster Club.",
+    f"### Trade with Crewmates\nVisit {bazaar} to exchange Holos with other members of the crew."
+  )
+  panel.add_notices("## 🎁 You've received 3 Pattern Buffers!",
+                    f"Use them to generate Holos in {deck} or replicate Crystals in {lab}. The choice is yours.",
+                    "\n*“Now, if you'll excuse me, I've got some very \"important\" cargo to deliver.”*")
+  panel.add_row(OpenHolodeck(), crystals)
+  await channel.send(view=public(panel), file=file(await art.render(art.single, CAPTAIN, await art.owner_plate(member))),
+                     allowed_mentions=discord.AllowedMentions.none())

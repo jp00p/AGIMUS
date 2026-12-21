@@ -11,7 +11,7 @@ _OVERRIDE = re.compile(
   r"\*\*(.+)\*\* has redeemed \*\*([0-9]+)\*\* Dividends and the use of a \*\*Ferengi Crystal Replicator Override!\*\*"
 )
 _NAMED = re.compile(
-  r"\*\*(.+)\*\* has redeemed \*\*([0-9]+)\*\* Dividends and received a \*\*(Crystal Pattern Buffer|Guaranteed Wishlist Badge)!\*\*"
+  r"\*\*(.+)\*\* has redeemed \*\*([0-9]+)\*\* Dividends and received a \*\*((?:Crystal )?Pattern Buffer|Guaranteed Wishlist Badge)!\*\*"
 )
 
 
@@ -42,7 +42,7 @@ def collect_receipt(message, receipts):
       record_owner(receipts["owners"], override[1], uid)
       add_amount(receipts["overrides"], uid, 1, int(override[2]))
   elif len(parts) >= 2 and (named := _NAMED.fullmatch(parts[1])):
-    reward = "buffer" if named[3] == "Crystal Pattern Buffer" else "wishlist"
+    reward = "buffer" if named[3].endswith("Pattern Buffer") else "wishlist"
     amounts = receipts["named"].setdefault(named[1], {})
     add_amount(amounts, reward, 1, int(named[2]))
 

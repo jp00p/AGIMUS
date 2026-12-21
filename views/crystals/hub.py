@@ -1,5 +1,5 @@
 """Crystals Hub routing, navigation and shared Discord controls."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 
 import discord
@@ -32,6 +32,7 @@ class Screen:
   announcement: str = ""
   result_name: str = ""
   editing_rule: sets.Screen | None = None
+  picks: dict = field(default_factory=dict, compare=False, repr=False)
 
   def child(self, name, **fields):
     return Screen(name, self.prestige, previous=self, **fields)
@@ -187,14 +188,22 @@ class CrystalHubView(PrivateView):
   def link(self, label, screen, style=discord.ButtonStyle.secondary, *, disabled=False):
     return button(label, partial(self.move, screen=screen), style, disabled=disabled)
 
-  def select(self, placeholder, choices, callback, *, disabled=False):
+  def select(self, placeholder, choices, callback, *, disabled=False, identities=None):
+    # Paged pickers submit row offsets, which can point at different items after filtering.
+    screen = self.screen
+    key = (screen.prestige, screen.step, screen.category, placeholder)
+    values = {o.value: identities[i] if identities is not None else o.value for i, o in enumerate(choices)}
+    if not disabled and not any(o.default for o in choices) and key in screen.picks:
+      for option in choices:
+        option.default = values[option.value] == screen.picks[key]
     control = discord.ui.Select(placeholder=placeholder, options=choices, disabled=disabled)
 
     async def selected(interaction):
       value = interaction.data["values"][0]
-      if value not in {choice.value for choice in choices}:
+      if value not in values:
         await self.move(interaction, self.screen, "Choose a current option.")
         return
+      screen.picks[key] = values[value]
       await callback(interaction, value)
 
     control.callback = selected
@@ -257,7 +266,8 @@ class CrystalHubView(PrivateView):
     if self.screen.query:
       noun = placeholder.removeprefix("Choose a ").removeprefix("Choose an ")
       placeholder = f"Choose a Filtered {noun}"
-    self.select(placeholder, choices, picked)
+    identities = [value["crystal_type_id"] if isinstance(value, dict) else value for _, value, _ in subset]
+    self.select(placeholder, choices, picked, identities=identities)
     if not compact or self.screen.query or len(items) > PAGE_SIZE:
       self.pages(len(matches))
 

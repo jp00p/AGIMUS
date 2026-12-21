@@ -99,8 +99,9 @@ def selectable_inventory(inventory, rows, side):
 
 
 class TradeControls(PrivateView):
-  def __init__(self, actor, trade):
+  def __init__(self, actor, trade, picks=None):
     super().__init__(actor, timeout=TRADE_UI_TIMEOUT)
+    self.picks = picks if picks is not None else {}
     self.command = "crystals trade outgoing" if self.actor == trade["requestor_id"] else "crystals trade incoming"
 
   async def interaction_check(self, interaction):
@@ -113,12 +114,16 @@ class TradeControls(PrivateView):
     return True
 
   async def back(self, interaction):
+    if self.command.endswith("incoming") and "inbox" in self.picks:
+      from views.crystals.hub import CrystalHubView
+      await self.swap(interaction, await CrystalHubView.build(interaction, self.picks["inbox"]))
+      return
     await self.return_to(interaction, "inbox" if self.command.endswith("incoming") else "trading")
 
 
 class CrystalTradeView(TradeControls):
-  def __init__(self, actor, trade, rows, page=0, inventory=()):
-    super().__init__(actor, trade)
+  def __init__(self, actor, trade, rows, page=0, inventory=(), picks=None):
+    super().__init__(actor, trade, picks)
     self.trade = trade
     self.signature = trades.terms(rows)
     self.rows = rows
@@ -173,8 +178,8 @@ class CrystalTradeView(TradeControls):
 
     if editing and side == "home":
       select = discord.ui.Select(placeholder="Choose to Offer or Request", options=[
-        discord.SelectOption(label="Offer", value="offer", description="Choose Crystals from your inventory"),
-        discord.SelectOption(label="Request", value="request", description="Choose Crystals from your partner's inventory"),
+        discord.SelectOption(label="Offer", value="offer", default=self.picks.get("side") == "offer", description="Choose Crystals from your inventory"),
+        discord.SelectOption(label="Request", value="request", default=self.picks.get("side") == "request", description="Choose Crystals from your partner's inventory"),
       ])
       select.callback = self.choose_side
       container.add_item(discord.ui.Separator())
@@ -185,7 +190,8 @@ class CrystalTradeView(TradeControls):
       ))
       tiers = {item["rarity_rank"]: item["tier"] for item in selectable_inventory(inventory, rows, side)}
       if tiers:
-        options = [discord.SelectOption(label=rarity_label(tier), value=str(rank)) for rank, tier in sorted(tiers.items())]
+        options = [discord.SelectOption(label=rarity_label(tier), value=str(rank), default=self.picks.get(side) == rank)
+                   for rank, tier in sorted(tiers.items())]
         select = discord.ui.Select(placeholder="Choose a tier…", options=options)
         select.callback = self.choose_tier
         container.add_item(discord.ui.Separator())
@@ -250,12 +256,14 @@ class CrystalTradeView(TradeControls):
     await self.open_side(interaction, side=interaction.data["values"][0])
 
   async def open_side(self, interaction, *, side):
+    self.picks["side"] = side
     trade, rows = await trades.get_trade(self.trade["id"], self.actor)
     await self.replace(interaction, trade, rows, side_page(rows, side))
 
   async def choose_tier(self, interaction):
     rank = int(interaction.data["values"][0])
-    await open_picker(interaction, self.trade["id"], self.side, rank)
+    self.picks[self.side] = rank
+    await open_picker(interaction, self.trade["id"], self.side, rank, picks=self.picks)
     self.stop()
 
   async def navigate(self, interaction, delta):
@@ -263,7 +271,7 @@ class CrystalTradeView(TradeControls):
     await self.replace(interaction, trade, rows, self.page + delta)
 
   async def replace(self, interaction, trade, rows, page=0):
-    view = await build_review(self.actor, trade, rows, page)
+    view = await build_review(self.actor, trade, rows, page, picks=self.picks)
     await self.swap(interaction, view)
 
   async def remove_type(self, interaction):
@@ -323,29 +331,29 @@ class CrystalTradeView(TradeControls):
     await self.apply(interaction, "cancel")
 
 
-async def build_review(actor, trade, rows, page=0):
+async def build_review(actor, trade, rows, page=0, *, picks=None):
   inventory = ()
   if trade["status"] == "pending" and page and str(actor) == trade["requestor_id"]:
     inventory = await trades.draft_inventory(trade["id"], actor)
-  return CrystalTradeView(actor, trade, rows, page, inventory)
+  return CrystalTradeView(actor, trade, rows, page, inventory, picks)
 
 
-async def open_picker(interaction, trade_id, side, rank, type_id=None, page=0):
+async def open_picker(interaction, trade_id, side, rank, type_id=None, page=0, *, picks=None):
   actor = interaction.user.id
   trade, rows = await trades.get_trade(trade_id, actor)
   if trade["status"] != "pending" or trade["requestor_id"] != str(actor):
-    view = await build_review(actor, trade, rows)
+    view = await build_review(actor, trade, rows, picks=picks)
     await view.display(interaction)
     return
   inventory = await trades.draft_inventory(trade_id, actor)
   items = [item for item in selectable_inventory(inventory, rows, side) if item["rarity_rank"] == rank]
-  view = InventoryPicker(actor, trade, rows, side, rank, items, type_id, page)
+  view = InventoryPicker(actor, trade, rows, side, rank, items, type_id, page, picks)
   await view.display(interaction)
 
 
 class InventoryPicker(TradeControls):
-  def __init__(self, actor, trade, rows, side, rank, items, type_id, page):
-    super().__init__(actor, trade)
+  def __init__(self, actor, trade, rows, side, rank, items, type_id, page, picks=None):
+    super().__init__(actor, trade, picks)
     self.trade_id = trade["id"]
     self.side = side
     self.rank = rank
@@ -367,6 +375,7 @@ class InventoryPicker(TradeControls):
     if count:
       if type_id is None:
         options = [discord.SelectOption(label=entry["name"][:100], value=str(entry["id"]),
+                                        default=entry["id"] == self.picks.get((side, rank)),
                                         description=f"{entry['quantity']} available")
                    for entry in items[start:start + 25]]
         select = discord.ui.Select(placeholder="Choose a Crystal…", options=options)
@@ -376,7 +385,7 @@ class InventoryPicker(TradeControls):
           f"**{item['name']}** · {item['quantity']} available · {len(self.reviewed_ids)} in draft\n"
           "Choose how many copies of this Crystal to include."
         ))
-        options = [discord.SelectOption(label=str(n), value=str(n))
+        options = [discord.SelectOption(label=str(n), value=str(n), default=n == len(self.reviewed_ids))
                    for n in range(start + 1, min(count, start + 25) + 1)]
         select = discord.ui.Select(placeholder="Set quantity…", options=options)
         select.callback = self.save
@@ -400,7 +409,7 @@ class InventoryPicker(TradeControls):
     self.add_item(panel)
 
   async def browse(self, interaction, type_id, page=0):
-    await open_picker(interaction, self.trade_id, self.side, self.rank, type_id, page)
+    await open_picker(interaction, self.trade_id, self.side, self.rank, type_id, page, picks=self.picks)
     self.stop()
 
   async def flip(self, interaction, *, page):
@@ -410,14 +419,16 @@ class InventoryPicker(TradeControls):
     await self.browse(interaction, None, self.type_page)
 
   async def choose_type(self, interaction):
-    await self.browse(interaction, int(interaction.data["values"][0]), self.page)
+    selected = int(interaction.data["values"][0])
+    self.picks[self.side, self.rank] = selected
+    await self.browse(interaction, selected, self.page)
 
   async def review(self, interaction, *, home=False):
     await self.show_review(interaction, *await trades.get_trade(self.trade_id, self.actor), home=home)
 
   async def show_review(self, interaction, trade, rows, *, home=False):
     page = 0 if home or trade["status"] != "pending" else side_page(rows, self.side)
-    view = await build_review(self.actor, trade, rows, page)
+    view = await build_review(self.actor, trade, rows, page, picks=self.picks)
     await self.swap(interaction, view)
 
   async def save(self, interaction):
