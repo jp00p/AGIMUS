@@ -3,13 +3,12 @@ import asyncio
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
 
 import discord
 from emoji import emoji_list
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from services.holodeck.catalog import CARDS, ROOT, TEAMS, TITLES, RARITIES, EMOJI, name
+from services.holodeck.catalog import CARDS, TEAMS, TITLES, RARITIES, EMOJI, name
 from . import foil, portrait as basic, ensemble
 from .banners import draw_banner
 from .ground import ground_shadow
@@ -26,17 +25,14 @@ COLORS = dict(zip(RARITIES, (GOLD, "#edf2fc", "#83e490", "#c594ff", PINK, "#75d6
 FONT = "fonts/lcars3.ttf"
 BODY = "fonts/FiraCode-Regular.ttf"
 
-@lru_cache(maxsize=1)
-def archive():
-  path = ROOT / "stt_portraits.zip"
-  return ZipFile(path if path.exists() else Path("stt_portraits.zip"))
+PORTRAITS = Path("images/holodeck/stt_portraits")
+
 
 @lru_cache(maxsize=72)
 def sprite(key, head=False):
   suffix = f"headshots/{key}_headshot.png" if head else f"full_body/{key}_full.png"
-  local = ROOT / "stt_portraits" / suffix
-  data = local.read_bytes() if local.exists() else archive().read("stt_portraits/" + suffix)
-  image = Image.open(BytesIO(data)).convert("RGBA")
+  with Image.open(PORTRAITS / suffix) as source:
+    image = source.convert("RGBA")
   if head:
     return image
   # Ignore barely visible export noise when measuring a body, retaining soft edges.
@@ -384,10 +380,15 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=()):
     text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white")
   return im
 
-def cast(team, keys, title):
+def team_title(team, custom):
+  return f"{TITLES[team]} - {custom}" if custom else TITLES[team]
+
+
+def cast(team, keys, owner, custom=""):
+  title = team_title(team, custom)
   if team=="club":
     width = 270
-    im = canvas(80+6*width,730,TITLES[team],title)
+    im = canvas(80+6*width,730,title,owner)
     grid(im,(40,106,6*width,450))
     targets = stage(keys,width-8,432)
     for i,k in enumerate(keys):
@@ -403,7 +404,7 @@ def cast(team, keys, title):
       else:
         pill_text(im, cx, 679, TEAMS[team][i], 29, width-28, MUTED)
     return im
-  im = canvas(1520, 878, title, TITLES[team])
+  im = canvas(1520, 878, title, owner)
   d = ImageDraw.Draw(im)
   d.rounded_rectangle((507, 116, 1012, 830), 30, "#141922", "#896634", 2)
   stage_img = basic.backdrop().crop((180, 130, 680, 845))
@@ -480,11 +481,11 @@ def bridge_caption(im, cx, stride, role, key, color, divider):
   pill_text(im, cx, 897, role, 32, int(stride)-28, color)
 
 
-def poster(keys, title):
+def poster(keys, owner, custom=""):
   colors = (GOLD, GOLD, PINK, MINT, PINK, MINT, GOLD, PINK, GOLD)
   cast = [(role, k, sprite(k), color)
           for role, k, color in zip(TEAMS["bridge"], keys, colors) if k]
-  return ensemble.render(cast, title, canvas, bridge_caption)
+  return ensemble.render(cast, team_title("bridge", custom), owner, canvas, bridge_caption)
 
 
 def banner(title, style=None):

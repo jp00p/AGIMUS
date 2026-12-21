@@ -15,7 +15,7 @@ from rendering.holodeck import cards as art
 from services.holodeck.catalog import (
   CAPTAIN, CARDS, FAMILIES, PROGRAMS, RARITIES, TEAMS, TITLES, family, memberships, name, program_price, rarity_label
 )
-from views.crystals.components import PrivateView, button, PRIMARY
+from views.crystals.components import PrivateView, button, PRIMARY, defer_component
 from views.shared.components import BadgeContainer
 from views.shared.navigation import hub_links
 from . import public as pub
@@ -152,8 +152,20 @@ class Hub(PrivateView):
     return self
 
   async def on_error(self, error, item, interaction):
+    if isinstance(error, discord.NotFound) and error.code == 10062:
+      self.busy = False
+      return
     self.stop()
     await discord.ui.DesignerView.on_error(self, error, item, interaction)
+    if isinstance(error, discord.NotFound) and error.code == 10015:
+      return
+    try:
+      await self.report_failure(interaction)
+    except discord.NotFound as failure:
+      if failure.code not in (10015, 10062):
+        raise
+
+  async def report_failure(self, interaction):
     if self.running_program:
       panel = BadgeContainer(color=pub.GOLD)
       pub.heading(panel, "Program Interrupted")
@@ -161,11 +173,13 @@ class Hub(PrivateView):
       panel.add_row(pub.OpenHolodeck())
       await interaction.edit_original_response(view=pub.public(panel), attachments=[])
       return
-    await interaction.followup.send("AGIMUS couldn't finish that request. Check Recent and your balance before retrying.", ephemeral=True)
+    send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+    await send("AGIMUS couldn't finish that request. Check Recent and your balance before retrying.", ephemeral=True)
 
   async def change(self, i, target):
-    if not i.response.is_done():
-      await i.response.defer()
+    if not await defer_component(i):
+      self.busy = False
+      return
     try:
       notice = ""
       if callable(target):
@@ -254,25 +268,23 @@ class Hub(PrivateView):
       if self.s.kind == "detail":
         current = await db.read(i.user.id)
         db.require(current.count(self.s.key), "This Holo is no longer in your collection.")
-      if self.s.kind == "crew" and self.s.team == "club":
+      if self.s.kind == "crew":
         current = await db.read(i.user.id)
-        lineup = current.lineup("club")
-        db.require(any(lineup), "Add a Holo to your Dustbuster Club before posting.")
-        club_title = current.titles.get("club") or i.user.display_name
-        image = await art.render(art.cast, "club", lineup, club_title)
-        return await self.publish(i, "", title, image, [key for key in lineup if key])
-      if self.s.kind == "crew" and self.s.team == "bridge":
-        current = await db.read(i.user.id)
-        lineup = current.lineup("bridge")
-        db.require(any(lineup), "Assign at least one crew member before posting your Bridge Crew.")
-        crew_name = current.titles.get("bridge") or i.user.display_name
-        poster = await art.render(art.poster, lineup, crew_name)
-        return await self.publish(i, "", title, poster, [key for key in lineup if key])
+        team = self.s.team
+        lineup = current.lineup(team)
+        custom = current.titles.get(team, "").strip()
+        if team == "club":
+          db.require(any(lineup), "Add a Holo to your Dustbuster Club before posting.")
+          image = await art.render(art.cast, team, lineup, i.user.display_name, custom)
+        else:
+          db.require(any(lineup), "Assign at least one crew member before posting your Bridge Crew.")
+          image = await art.render(art.poster, lineup, i.user.display_name, custom)
+        return await self.publish(i, "", title, image, [key for key in lineup if key], custom=custom)
       return await self.publish(i, "", title, self.image, self.keys)
     empty_crew = self.s.kind == "crew" and not self.keys
     return self.go("Post to Channel", post, PRIMARY, empty_crew or not destination(self.i))
 
-  async def publish(self, i, place, title, image, keys, *, results=None):
+  async def publish(self, i, place, title, image, keys, *, results=None, custom=""):
     channel = destination(i, place)
     db.require(channel, "This channel is unavailable for posting.")
     panel = BadgeContainer(color=pub.GOLD)
@@ -283,7 +295,10 @@ class Hub(PrivateView):
       pub.heading(panel, title)
       if self.s.kind == "crew":
         caption = "Landing Party" if self.s.team == "club" else "Senior Staff"
-        panel.add_text(f"**{i.user.mention}'s {caption}**")
+        if custom:
+          panel.add_text(f"## {discord.utils.escape_markdown(custom)}")
+          panel.add_separator()
+        panel.add_text(f"### {i.user.mention}'s {caption}")
       else:
         panel.add_text(f"**Owned By {i.user.mention}**")
       panel.add_separator()
@@ -551,16 +566,17 @@ class Hub(PrivateView):
     s, p, r = self.s, self.panel, self.r
     team = s.team
     keys = r.lineup(team)
-    title = r.titles.get(team, "") or self.i.user.display_name
+    custom = r.titles.get(team, "").strip()
     await self.section_header(TITLES[team])
     p.add_text("Choose a station to assign, swap, or clear a Holo. Pin a specific variant or follow your Prime. "
                "Post to Channel shares a group portrait of your assigned crew." if team == "bridge"
                else "Choose a position to add, move, or remove a favorite. Different variants of the same character can join the Club.")
     p.add_separator()
-    await self.picture(TITLES[team], art.cast, team, keys, title, keys=keys)
-    self.choose("Choose a position", [option(slot, slot, name(k) if k else "Open") for slot,k in zip(TEAMS[team], keys)],
-                lambda slot: s.child("position", team=team, slot=slot))
-    p.add_row(self.prompt("Rename", "Leave blank to use your display name", r.titles.get(team,""),
+    await self.picture(TITLES[team], art.cast, team, keys, self.i.user.display_name, custom, keys=keys)
+    placeholder = "Choose a Position" if team == "club" else "Choose a position"
+    self.choose(placeholder, [option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[team], keys)],
+                lambda slot: s.child("position", team=team, slot=slot), remember=team != "club")
+    p.add_row(self.prompt("Rename", "Leave blank to remove the custom name", r.titles.get(team,""),
                           lambda t: self.update(s, "title", team=team, title=t), 32), self.share(TITLES[team]))
 
   async def position(self):

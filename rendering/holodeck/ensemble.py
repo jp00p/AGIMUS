@@ -27,14 +27,14 @@ def room(width, height, horizon):
   return im
 
 
-def render(cast, title, canvas, caption):
+def render(cast, title, owner, canvas, caption):
   if not cast:
     raise ValueError("A Bridge Crew portrait requires at least one assigned station.")
   # Rank by station, then alternate sides with the lead closest to the camera.
   count = len(cast)
   order = list(range(1, count, 2))[::-1] + list(range(0, count, 2))
   width = max(1140, 112+count*213)
-  im = canvas(width, 948, "Bridge Crew", title)
+  im = canvas(width, 948, title, owner)
   stage = room(width-88, 667, 422)
   center = stage.width/2
   stride = min(340, (stage.width-48)/count)
