@@ -1,0 +1,506 @@
+"""Render original-resolution Timelines sprites into gold LCARS panels off the event loop."""
+import asyncio
+from functools import lru_cache
+from io import BytesIO
+from pathlib import Path
+
+import discord
+from emoji import emoji_list
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from services.holodeck.catalog import CARDS, TEAMS, TITLES, RARITIES, EMOJI, name
+from . import foil, portrait as basic, ensemble
+from .banners import draw_banner
+from .ground import ground_shadow
+from .scale import hovering, lineup_scale, portrait_target
+
+GOLD = "#ffcb59"
+IVORY = "#ffe9b0"
+PINK = "#ff996a"
+MINT = "#74e6cc"
+MUTED = "#acb9cc"
+BLACK = "#07090e"
+PANEL = "#182333"
+COLORS = dict(zip(RARITIES, (GOLD, "#edf2fc", "#83e490", "#c594ff", PINK, "#75d6ff")))
+FONT = "fonts/lcars3.ttf"
+BODY = "fonts/FiraCode-Regular.ttf"
+
+PORTRAITS = Path("images/holodeck/stt_portraits")
+
+
+@lru_cache(maxsize=72)
+def sprite(key, head=False):
+  suffix = f"headshots/{key}_headshot.png" if head else f"full_body/{key}_full.png"
+  with Image.open(PORTRAITS / suffix) as source:
+    image = source.convert("RGBA")
+  if head:
+    return image
+  # Ignore barely visible export noise when measuring a body, retaining soft edges.
+  box = image.getchannel("A").point(lambda value: 255 if value >= 24 else 0).getbbox()
+  # An exported drop shadow can extend well below the visible footprint.
+  # Preserve soft hair and side edges, but anchor the deck at the solid base.
+  solid = image.getchannel("A").point(lambda value: 255 if value >= 172 else 0).getbbox()
+  if box and solid:
+    box = (*box[:3], min(box[3], solid[3]+2))
+  return image.crop(box) if box else image
+
+@lru_cache(maxsize=100)
+def font(size, face):
+  return ImageFont.truetype(face, size)
+
+def text(im, x, y, value, size, width, color=IVORY, face=FONT, anchor="mm"):
+  value = str(value)
+  if face == FONT:
+    value = value.upper().replace("’", "'").replace("–", "-")
+  pen = ImageDraw.Draw(im)
+  ft = font(size, face)
+  if pen.textlength(value, font=ft) > width:
+    ft = font(max(10, int(size * width / pen.textlength(value, font=ft))), face)
+  pen.text((x, y), value, font=ft, fill=color, anchor=anchor)
+
+def place(im, key, x, y, w, h, target=None):
+  source = sprite(key)
+  art = ImageOps.contain(source, (w, target or h), Image.Resampling.LANCZOS)
+  airborne = hovering(key)
+  top = y + ((h-art.height)//2 if airborne else h-art.height)
+  left = x+(w-art.width)//2
+  ground_shadow(im, art.getchannel("A"), left, top, y+h, airborne)
+  im.paste(art, (left, top), art)
+
+
+def stage(keys, w, h):
+  return lineup_scale(keys, [sprite(k) if k else None for k in keys], w, h)
+
+
+@lru_cache(maxsize=24)
+def icon(rank, size):
+  path = Path("fonts/twemoji") / f"{ord(EMOJI[rank]):x}.png"
+  with Image.open(path) as image:
+    return image.convert("RGBA").resize((size,size), Image.Resampling.LANCZOS)
+
+
+def pill_text(im, cx, cy, value, size, width, color, face=FONT, badge=None):
+  """Align the visible bounds of the lettering and icon independently."""
+  label = value.upper() if face == FONT else value
+  offset = 0
+  if badge is not None:
+    badge = badge.crop(badge.getchannel("A").getbbox())
+    offset = badge.width + 10
+  ft = font(size, face)
+  available = width - offset
+  if ft.getlength(label) > available:
+    ft = font(int(size * available / ft.getlength(label)), face)
+  x0, y0, x1, y1 = ft.getbbox(label)
+  ink = Image.new("L", (x1-x0, y1-y0))
+  ImageDraw.Draw(ink).text((-x0,-y0), label, font=ft, fill=255)
+  ink = ink.crop(ink.getbbox())
+  left = round(cx - (ink.width + offset - 1)/2)
+  if badge is not None:
+    im.paste(badge, (left, round(cy - (badge.height-1)/2)), badge)
+  top = round(cy - (ink.height-1)/2)
+  im.paste(color, (left+offset, top, left+offset+ink.width, top+ink.height), ink)
+
+
+def rarity(im, rank, cx, cy, size, width):
+  pill_text(im, cx, cy, rank, size, width, COLORS[rank], badge=icon(rank, int(size*.72)))
+
+
+def portrait(im, key, x, y, size, *, missing=False):
+  # Mask the entire tile so hair or costume edges cannot cover the gold corners.
+  radius = size//7
+  tile = Image.new("RGB", (size,size), PANEL)
+  if key:
+    face = ImageOps.contain(sprite(key, True), (size-8,size-8), Image.Resampling.LANCZOS)
+    tile.paste(face, ((size-face.width)//2,size-face.height-4), face)
+    if missing:
+      # Dim the composited portrait without modifying the cached source or rarity stripe.
+      tile = ImageOps.grayscale(tile).point(lambda v: round(.8*v)).convert("RGB")
+    d = ImageDraw.Draw(tile)
+    d.rectangle((0,size-15,size,size),BLACK)
+    d.rounded_rectangle((radius,size-13,size-radius,size-7),3,COLORS[CARDS[key]["rarity"]])
+  mask = Image.new("L", tile.size)
+  box = (0,0,size-1,size-1)
+  ImageDraw.Draw(mask).rounded_rectangle(box,radius,255)
+  ImageDraw.Draw(tile).rounded_rectangle(box,radius,outline="#909090" if missing else GOLD,width=4)
+  im.paste(tile,(x,y),mask)
+
+
+def thumbnail(key):
+  """Discord attachment with transparent rounded corners and a gold keyline."""
+  im = Image.new("RGBA", (384, 384))
+  portrait(im, key, 0, 0, 384)
+  d = ImageDraw.Draw(im)
+  d.rectangle((46, 352, 337, 380), BLACK)
+  d.rounded_rectangle((64, 357, 319, 367), 5, COLORS[CARDS[key]["rarity"]])
+  d.rounded_rectangle((0, 0, 383, 383), 54, outline=GOLD, width=12)
+  return im.resize((256, 256), Image.Resampling.LANCZOS)
+
+
+def grid(im, box):
+  x, y, w, h = box
+  area = Image.new("RGB", (w,h), BLACK)
+  pen = ImageDraw.Draw(area)
+  base = int(h*.79)
+  spacing = max(32, w//10)
+  for dx in range(0,w,spacing):
+    for sign in (-1,1):
+      line = w//2 + sign*dx
+      pen.line([(line,0),(line,base),(w//2+sign*dx*2.2,h)], "#62461e", 2)
+  for yy in [*range(base,0,-spacing), *(base+(h-base)*i for i in (.12,.30,.57,.95))]:
+    pen.line((0,yy,w,yy), "#735322", 2)
+  im.paste(area,(x,y))
+
+def header_text(im, x, y, value, size, width, color, anchor, *, avatar=None):
+  """Measure and align mixed LCARS text and Twemoji as a single title."""
+  face = BODY if anchor == "mm" else FONT
+  runs = []
+  start = 0
+  for match in emoji_list(value):
+    seq = match["emoji"]
+    code = "-".join(f"{ord(c):x}" for c in seq)
+    path = Path("fonts/twemoji") / f"{code}.png"
+    if not path.exists():
+      path = path.with_name(code.replace("-fe0f", "") + ".png")
+    if path.exists():
+      runs.extend([value[start:match["match_start"]], path])
+      start = match["match_end"]
+  if not runs and not avatar:
+    text(im, x, y, value, size, width, color, face, anchor)
+    return
+  runs.append(value[start:])
+  if face == FONT:
+    runs = [run.upper() if isinstance(run, str) else run for run in runs]
+  ft = font(size, face)
+  side = int(size * .86)
+  lengths = [round(ft.getlength(run)) if isinstance(run, str) else side for run in runs]
+  height = max(size * 2, 64 if avatar else 0)
+  offset = 81 if avatar else 0
+  layer = Image.new("RGBA", (sum(lengths)+offset, height))
+  pen = ImageDraw.Draw(layer)
+  if avatar:
+    with Image.open(BytesIO(avatar)) as source:
+      photo = ImageOps.fit(source.convert("RGBA"), (58, 58), Image.Resampling.LANCZOS)
+    mask = Image.new("L", (58, 58))
+    ImageDraw.Draw(mask).ellipse((0, 0, 57, 57), 255)
+    pen.ellipse((0, 0, 63, 63), GOLD)
+    layer.paste(photo, (3, 3), mask)
+  pos = offset
+  for run, length in zip(runs, lengths):
+    if isinstance(run, str):
+      pen.text((pos, height//2), run, fill=color, font=ft, anchor="lm")
+    else:
+      with Image.open(run) as source:
+        glyph = source.convert("RGBA").resize((side, side), Image.Resampling.LANCZOS)
+      layer.paste(glyph, (pos, (height-side)//2))
+    pos += length
+  layer.thumbnail((int(width), height), Image.Resampling.LANCZOS)
+  left = x - {"rm": layer.width, "lm": 0, "mm": layer.width//2}[anchor]
+  im.paste(layer, (left, y - layer.height//2), layer)
+
+
+def canvas(w,h,title,detail):
+  im = Image.new("RGB",(w,h),BLACK)
+  d = ImageDraw.Draw(im)
+  d.rounded_rectangle((8,8,w-9,h-9),42,GOLD)
+  d.rounded_rectangle((30,19,w-31,h-20),27,BLACK)
+  d.rectangle((0,87,32,h-87),BLACK)
+  d.rectangle((w-33,87,w,h-87),BLACK)
+  for offset,length,c in [(95,36,PINK),(138,16,IVORY),(161,60,"#ac7834")]:
+    if offset + length > h - 95:
+      continue
+    d.rectangle((8,offset,23,offset+length),c)
+    d.rectangle((w-24,h-offset-length,w-9,h-offset),c)
+  header_text(im,48,55,title,51,w*.56,GOLD,anchor="lm")
+  header_text(im,w-48,54,detail,31,w*.32,IVORY,anchor="rm")
+  d.line((47,89,w-48,89),GOLD,3)
+  return im
+
+async def owner_plate(user):
+  if user is None:
+    return None
+  avatar = getattr(user, "display_avatar", None)
+  data = None
+  if avatar:
+    try:
+      data = await avatar.with_size(128).with_static_format("png").read()
+    except discord.HTTPException:
+      # The name still identifies the owner when the avatar CDN is unavailable.
+      data = None
+  return user.display_name, data
+
+
+def flavor(im, body, center=1003, maximum=36):
+  if not body.strip():
+    pen = ImageDraw.Draw(im)
+    for side in (-1, 1):
+      pen.line((430+side*36, center, 430+side*160, center), "#a67c38", 2)
+    foil.star(pen, 430, center, 19, GOLD)
+    return
+  face = "fonts/holodeck/LiberationSerif-Italic.ttf"
+  for size in range(maximum,19,-1):
+    ft = font(size,face)
+    lines = [""]
+    for word in body.split():
+      candidate = (lines[-1]+" "+word).strip()
+      if lines[-1] and ft.getlength(candidate) > 688:
+        lines.append(word)
+      else:
+        lines[-1] = candidate
+    if len(lines)*(size+6) <= 130:
+      break
+  for i,line in enumerate(lines):
+    y = center + (i-(len(lines)-1)/2)*(size+6)
+    text(im,430,y,line,size,696,"#fff4df",face)
+
+
+def card_traits(row):
+  # Prefer specific traits over a generic status without changing search metadata.
+  traits = row["traits"].split(" | ")
+  return "  •  ".join(sorted(traits, key=lambda value: value == "Civilian")[:3])
+
+
+def catalog_preview(im, cy):
+  """Keep only the Catalog Preview label and rules in color."""
+  gray = ImageOps.grayscale(im).convert(im.mode)
+  if "A" in im.getbands():
+    gray.putalpha(im.getchannel("A"))
+  im = gray
+  cx = im.width // 2
+  pen = ImageDraw.Draw(im)
+  for left in (cx-344, cx+196):
+    pen.line((left, cy, left+148, cy), "#a67c38", 2)
+  pen.rounded_rectangle((cx-178, cy-32, cx+178, cy+32), 31, GOLD)
+  pill_text(im, cx, cy, "Catalog Preview", 46, 295, BLACK)
+  return im
+
+
+def single(key, owner=None, style="basic"):
+  if style == "celestial":
+    return celestial(key, owner)
+  row = CARDS[key]
+  target = portrait_target(key, 596)
+  im = basic.stage(sprite(key), target, airborne=hovering(key))
+  pill_text(im, 430, 69, " ".join(row["series"]), 26, 127, GOLD, BODY)
+  pill_text(im, 430, 139, name(key), 77, 730, "#ffe7aa")
+  rarity(im, row["rarity"], 430, 851, 56, 275)
+  text(im, 430, 917, card_traits(row), 25, 710, IVORY, BODY)
+  flavor(im, row["flavor"], 1019, 32)
+  if owner:
+    display, data = owner
+    header_text(im, 430, 1155, f"Owned by {display}", 25, 706, "#faf4e7", "mm", avatar=data)
+    return basic.frame(im)
+  return catalog_preview(basic.frame(im), 1155 - 17)
+
+
+def celestial(key, owner=None):
+  """Reserved reward style. Activation is independent of rarity."""
+  row = CARDS[key]
+  rank = row["rarity"]
+  im = foil.background(rank)
+  foil.figure(im, sprite(key), hovering(key), portrait_target(key, 630, foil=True))
+  text(im,430,62,"  ".join(row["series"]),23,520,GOLD,BODY)
+  text(im,430,115,name(key),77,706,"#ffe8ad")
+  rarity(im,rank,430,846,52,296)
+  text(im,430,905,card_traits(row),25,710,"#efd5a1",BODY)
+  flavor(im,row["flavor"])
+  if owner:
+    display, data = owner
+    if data:
+      with Image.open(BytesIO(data)) as source:
+        avatar = ImageOps.fit(source.convert("RGBA"),(82,82),Image.Resampling.LANCZOS)
+      mask = Image.new("L",(82,82))
+      ImageDraw.Draw(mask).ellipse((0,0,81,81),fill=255)
+      ImageDraw.Draw(im).ellipse((384,1071,476,1163),fill=BLACK,outline=GOLD,width=3)
+      im.paste(avatar,(389,1076),mask)
+    else:
+      foil.star(ImageDraw.Draw(im),430,1117,26,GOLD)
+    header_text(im,430,1185,"Owned by " + display,25,648,IVORY,"mm")
+    return im
+  return catalog_preview(im, 1155)
+
+
+def results(items, owner=None):
+  if len(items) == 1:
+    return single(items[0]["symbol"], owner)
+  # Short portrait cards retain the series, grid and typography of the single.
+  width, height, gap = 440, 803, 16
+  im = Image.new("RGBA", ((width+gap)*len(items)-gap, height))
+  targets = stage([item["symbol"] for item in items], 438, 596)
+  for i, (item, target) in enumerate(zip(items, targets)):
+    key = item["symbol"]
+    source = sprite(key)
+    panel = basic.stage(source, target, width=438, airborne=hovering(key))
+    panel = panel.crop((170, 17, 690, 966))
+    pen = ImageDraw.Draw(panel)
+    pen.rectangle((0, 800, 519, 948), BLACK)
+    pill_text(panel, 260, 52, " ".join(CARDS[key]["series"]), 28, 142, GOLD, BODY)
+    pill_text(panel, 260, 123, name(key), 67, 460, IVORY)
+    rarity(panel, item["rarity"], 260, 839, 54, 283)
+    for start in (35, 415):
+      pen.line((start, 839, start+70, 839), "#ae8540", 2)
+    status = item["label"] + (" • Prime" if item["prime"] else "")
+    pill_text(panel, 260, 900, status, 27, 455, IVORY, BODY)
+    pen.rounded_rectangle((0, 0, 519, 948), 37, outline=GOLD, width=4)
+    mask = Image.new("L", panel.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, 519, 948), 37, 255)
+    panel.putalpha(mask)
+    panel = panel.resize((width, height), Image.Resampling.LANCZOS)
+    im.paste(panel, (i*(width+gap), 0))
+  return im
+
+
+def grid_detail(display, total, page):
+  return f"{display} / {total:,} Variant{'s' if total != 1 else ''} / Page {page+1}"
+
+
+@lru_cache(maxsize=64)
+def grid_badge(count=None):
+  """Render a copy count or Prime star at triple resolution for smooth edges."""
+  badge = Image.new("RGBA", (144, 144))
+  draw = ImageDraw.Draw(badge)
+  draw.ellipse((0, 0, 143, 143), fill=BLACK)
+  draw.ellipse((8, 8, 135, 135), fill=GOLD)
+  if count is None:
+    draw.ellipse((17, 17, 126, 126), fill=PANEL)
+    draw.polygon([(72, 24), (86, 54), (120, 58), (95, 81), (102, 115),
+                  (72, 98), (42, 115), (49, 81), (24, 58), (58, 54)], fill=GOLD)
+  else:
+    pill_text(badge, 72, 72, str(count), 101, 98, BLACK, face="fonts/starfleet_1.ttf")
+  return badge.resize((48, 48), Image.Resampling.LANCZOS)
+
+
+def roster(keys, captions, title, page, missing=(), counts=None, primes=()):
+  h = 141+((len(keys)+4)//5)*218
+  im = canvas(1140,h,title,page)
+  for i,(k,label) in enumerate(zip(keys,captions)):
+    x,y = 46+(i%5)*210,107+(i//5)*218
+    portrait(im, k, x+20, y, 159, missing=k in missing)
+    copies = counts.get(k, 0) if counts else 0
+    if copies and k not in missing:
+      badge = grid_badge(copies)
+      im.paste(badge, (x+145, y+117), badge)
+      if k in primes:
+        star = grid_badge()
+        im.paste(star, (x+6, y-8), star)
+    text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white")
+  return im
+
+def team_title(team, custom):
+  return f"{TITLES[team]} - {custom}" if custom else TITLES[team]
+
+
+def cast(team, keys, owner, custom=""):
+  title = team_title(team, custom)
+  if team=="club":
+    width = 270
+    im = canvas(80+6*width,730,title,owner)
+    grid(im,(40,106,6*width,450))
+    targets = stage(keys,width-8,432)
+    for i,k in enumerate(keys):
+      x = 40+i*width
+      cx = x+width//2
+      if k:
+        place(im,k,x+4,115,width-8,432,targets[i])
+      else:
+        text(im,cx,317,i+1,100,170,"#806741")
+      crew_caption(im, cx, 629, width, k, i > 0)
+      if k:
+        rarity(im, CARDS[k]["rarity"], cx, 679, 32, width-28)
+      else:
+        pill_text(im, cx, 679, TEAMS[team][i], 29, width-28, MUTED)
+    return im
+  im = canvas(1520, 878, title, owner)
+  d = ImageDraw.Draw(im)
+  d.rounded_rectangle((507, 116, 1012, 830), 30, "#141922", "#896634", 2)
+  stage_img = basic.backdrop().crop((180, 130, 680, 845))
+  ImageDraw.Draw(stage_img).rectangle((0, 600, 499, 714), BLACK)
+  mask = Image.new("L", (500, 710))
+  ImageDraw.Draw(mask).rounded_rectangle((0, 0, 499, 709), 28, 255)
+  im.paste(stage_img.crop((0, 0, 500, 710)), (510, 118), mask)
+  if keys[0]:
+    place(im, keys[0], 522, 138, 476, 565, portrait_target(keys[0], 565))
+  else:
+    d.ellipse((704, 352, 816, 464), "#101923", "#877044", 2)
+    text(im, 760, 407, "01", 44, 97, GOLD, BODY)
+  d.rounded_rectangle((525, 721, 995, 815), 17, "#10141d")
+  for x in (565, 848):
+    d.line((x, 746, x+107, 746), "#a87f46", 2)
+  text(im, 760, 746, "Captain", 34, 145, GOLD)
+  text(im, 760, 789, name(keys[0]) if keys[0] else "Open", 46, 437, "white" if keys[0] else MUTED)
+  for i, k in enumerate(keys[1:]):
+    left = i < 4
+    y = 116 + i%4*184
+    x = 49 if left else 1040
+    px = 338 if left else 1054
+    tx = 317 if left else 1210
+    anchor = "rm" if left else "lm"
+    d.rounded_rectangle((x, y, x+431, y+161), 23, "#101722", "#273547", 2)
+    color = [GOLD, PINK, MINT, PINK, MINT, GOLD, PINK, GOLD][i]
+    edge = x+9 if left else x+422
+    d.rounded_rectangle((edge-3, y+46, edge+3, y+115), 3, color)
+    if k:
+      portrait(im, k, px, y+16, 130)
+    else:
+      d.rounded_rectangle((px, y+16, px+129, y+145), 18, "#151f2c", "#524c40", 2)
+      text(im, px+65, y+81, f"{i+2:02}", 33, 114, "#8091a8", BODY)
+    text(im, tx, y+53, TEAMS[team][i+1], 34, 242, color, anchor=anchor)
+    text(im, tx, y+105, name(k) if k else "Open", 41, 242, "white" if k else MUTED, anchor=anchor)
+  return im
+
+
+def crew_caption(im, cx, cy, stride, key, divider):
+  """Center the series, title and dividers on a crew member's column."""
+  pen = ImageDraw.Draw(im)
+  width = int(stride) - 28
+  if divider:
+    mid = round(cx-stride/2)
+    pen.line((mid, cy-47, mid, cy-9), "#644a27", 1)
+    pen.line((mid, cy+9, mid, cy+47), "#644a27", 1)
+    pen.polygon([(mid, cy-7), (mid+3, cy), (mid, cy+7), (mid-3, cy)], "#d7a74e")
+  half = width//2 - 7
+  if not key:
+    pen.line((cx-half, cy-47, cx+half, cy-47), "#644a27", 2)
+    pill_text(im, cx, cy, "Open", 43, width, MUTED)
+    return
+  series = " ".join(CARDS[key]["series"])
+  gap = min(half-22, round(font(20, BODY).getlength(series)/2)+10)
+  for left, right in [(cx-half, cx-gap), (cx+gap, cx+half)]:
+    pen.line((left, cy-47, right, cy-47), "#a67c38", 2)
+  pill_text(im, cx, cy-47, series, 20, gap*2-18, GOLD, BODY)
+  # Balance longer variant names across two lines before reducing the type size.
+  face = font(31, FONT)
+  label = name(key).upper()
+  words = label.split()
+  if len(words) > 1 and face.getlength(label) > width:
+    breaks = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+    top, bottom = min(breaks, key=lambda pair: max(map(face.getlength, pair)))
+    size = min(34, int(face.size * width / max(face.getlength(top), face.getlength(bottom))))
+    for y, line in [(cy-15, top), (cy+14, bottom)]:
+      pill_text(im, cx, y, line, size, width, "#ffe7aa")
+  else:
+    pill_text(im, cx, cy, label, 43, width, "#ffe7aa")
+
+
+def bridge_caption(im, cx, stride, role, key, color, divider):
+  crew_caption(im, cx, 847, stride, key, divider)
+  pill_text(im, cx, 897, role, 32, int(stride)-28, color)
+
+
+def poster(keys, owner, custom=""):
+  colors = (GOLD, GOLD, PINK, MINT, PINK, MINT, GOLD, PINK, GOLD)
+  cast = [(role, k, sprite(k), color)
+          for role, k, color in zip(TEAMS["bridge"], keys, colors) if k]
+  return ensemble.render(cast, team_title("bridge", custom), owner, canvas, bridge_caption)
+
+
+def banner(title, style=None):
+  return draw_banner(title, text, style)
+
+
+def encode(draw, *args):
+  data = BytesIO()
+  draw(*args).save(data, format="PNG")
+  return data.getvalue()
+
+async def render(draw, *args):
+  return await asyncio.to_thread(encode, draw, *args)

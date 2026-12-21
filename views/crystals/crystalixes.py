@@ -373,7 +373,8 @@ class CrystalixScreens:
       ident, _ = subset[int(index)]
       await self.view.move(interaction, self.stage("inspect", instance=ident))
 
-    self.view.select("Choose a Filtered Crystalix" if screen.query else "Inspect a Crystalix", options, pick)
+    self.view.select("Choose a Filtered Crystalix" if screen.query else "Inspect a Crystalix", options, pick,
+                     identities=[ident for ident, _ in subset])
     if len(entries) > per_page or screen.query:
       self.view.pages(len(entries), per_page)
 

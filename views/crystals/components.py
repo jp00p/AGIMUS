@@ -1,4 +1,5 @@
 """Shared private navigation and channel checks for the Crystals Hub."""
+import logging
 from contextlib import suppress
 from pathlib import Path
 
@@ -103,6 +104,24 @@ async def destination(interaction, command):
   return None
 
 
+async def defer_component(interaction):
+  """Return False when Discord has already invalidated the initial response."""
+  if interaction.response.is_done():
+    return True
+  started = discord.utils.utcnow()
+  try:
+    await interaction.response.defer()
+  except discord.NotFound as error:
+    if error.code != 10062:
+      raise
+    logging.getLogger(__name__).warning(
+      "Discord 10062 on interaction %s (age at defer %.2fs, request %.2fs)",
+      interaction.id, (started - interaction.created_at).total_seconds(),
+      (discord.utils.utcnow() - started).total_seconds())
+    return False
+  return True
+
+
 class PrivateView(discord.ui.DesignerView):
   def __init__(self, actor, *, timeout=600):
     super().__init__(timeout=timeout)
@@ -114,7 +133,7 @@ class PrivateView(discord.ui.DesignerView):
 
   async def interaction_check(self, interaction):
     if str(interaction.user.id) != self.actor or self.busy or self.is_finished():
-      await interaction.response.defer()
+      await defer_component(interaction)
       return False
     self.busy = True
     return True
@@ -150,8 +169,9 @@ class PrivateView(discord.ui.DesignerView):
     self.stop()
 
   async def close(self, interaction):
-    if not interaction.response.is_done():
-      await interaction.response.defer()
+    if not await defer_component(interaction):
+      self.busy = False
+      return
     self.stop()
     with suppress(discord.NotFound):
       await interaction.delete_original_response()

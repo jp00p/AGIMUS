@@ -1,0 +1,318 @@
+"""Owner-serialized inventory, appearance settings and immutable acquisition history."""
+import json
+from dataclasses import dataclass, field
+
+from queries import pattern_buffers
+from queries.echelon_xp import xp_transaction
+from queries.trade_transactions import lock_trade_users, TradeConflict
+from services.holodeck.catalog import CAPTAIN, CARDS, PROGRAMS, TEAMS, FAMILIES, family, name, program_price, roll
+from utils.database import AgimusDB
+
+# Each approved key maps to a predicate over (roster, event, details) and reward metadata.
+MILESTONES = {}
+
+def require(condition, message):
+  if not condition:
+    raise TradeConflict(message)
+
+@dataclass
+class Roster:
+  owner: str
+  last: int = 0
+  copies: dict = field(default_factory=dict)
+  archive: set = field(default_factory=set)
+  prime: dict = field(default_factory=dict)
+  teams: dict = field(default_factory=lambda: {"club": {}, "bridge": {}})
+  titles: dict = field(default_factory=dict)
+  wishes: dict = field(default_factory=dict)
+  flags: dict = field(default_factory=dict)
+
+  def count(self, key):
+    return len(self.copies.get(key, ()))
+
+  def lineup(self, team):
+    return [self.teams[team].get(slot, {}).get("pin") or
+            self.prime.get(self.teams[team].get(slot, {}).get("family")) for slot in TEAMS[team]]
+
+  def wants(self, key):
+    group = family(key)
+    return (key in self.wishes or ("any:" + group in self.wishes and group not in self.prime)
+            or ("missing:" + group in self.wishes and key not in self.copies))
+
+  def available(self, key):
+    if key == CAPTAIN or self.flags.get(key) == "locked":
+      return 0
+    keep = 0 if self.flags.get(key) == "open" else 1
+    return max(0, self.count(key) - keep)
+
+  async def save(self, db):
+    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags")}
+    await db.execute("""
+      INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
+      ON DUPLICATE KEY UPDATE preferences=%s
+    """, (self.owner, json.dumps(prefs), json.dumps(prefs)))
+
+  async def log(self, db, kind, details, receipt=None):
+    await db.execute("INSERT INTO holo_events(owner_id,event_type,details,receipt) VALUES (%s,%s,%s,%s)",
+                     (self.owner, kind, json.dumps(details), receipt))
+    for milestone, (eligible, reward) in MILESTONES.items():
+      if eligible(self, kind, details):
+        await db.execute("""
+          INSERT INTO holo_accomplishments(owner_id,milestone,reward) VALUES (%s,%s,%s)
+          ON DUPLICATE KEY UPDATE milestone=milestone
+        """, (self.owner, milestone, json.dumps(reward)))
+
+  async def receive(self, db, key, source, *, instance=None, **extra):
+    group = family(key)
+    label = ("Additional Copy" if self.count(key) else "Welcome Back!" if key in self.archive
+             else "New Variant!" if any(k in self.archive for k in FAMILIES[group]) else "New Character!")
+    matched = self.wants(key)
+    if instance is None:
+      await db.execute("INSERT INTO holo_instances(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
+      instance = db.lastrowid
+    if key not in self.archive:
+      await db.execute("INSERT INTO holo_archive(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
+      self.archive.add(key)
+    self.copies.setdefault(key, []).append(instance)
+    self.prime.setdefault(group, key)
+    self.wishes.pop(key, None)
+    self.wishes.pop("any:" + group, None)
+    if all(k in self.copies for k in FAMILIES[group]):
+      self.wishes.pop("missing:" + group, None)
+    result = dict(symbol=key, instance=instance, label=label, source=source, matched=matched,
+                  rarity=CARDS[key]["rarity"], character=group, prime=self.prime[group] == key, **extra)
+    await self.log(db, "received", result, f"level:{extra['level']}" if source == "level" else None)
+    return result
+
+async def load(db, owner):
+  owner = str(owner)
+  await db.execute("SELECT preferences,last_level FROM holo_profiles WHERE owner_id=%s", (owner,))
+  profile = await db.fetchone()
+  roster = Roster(owner, (profile or {}).get("last_level") or 0, **(json.loads(profile["preferences"]) if profile else {}))
+  await db.execute("SELECT id,symbol FROM holo_instances WHERE owner_id=%s ORDER BY id", (owner,))
+  for item in await db.fetchall():
+    roster.copies.setdefault(item["symbol"], []).append(item["id"])
+  await db.execute("SELECT symbol FROM holo_archive WHERE owner_id=%s", (owner,))
+  roster.archive = {r["symbol"] for r in await db.fetchall()}
+  # Resolve preferences saved before the two hockey variants were retired.
+  for key, group in (("kim_hockey_crew", "Kim"), ("paris_hockey_crew", "Tom Paris")):
+    roster.flags.pop(key, None)
+    roster.wishes.pop(key, None)
+    if roster.prime.get(group) == key:
+      del roster.prime[group]
+      replacement = next((k for k in roster.copies if k in FAMILIES[group]), None)
+      if replacement:
+        roster.prime[group] = replacement
+    for target in ("any:" + group, "missing:" + group):
+      if roster.wishes.get(target) == key:
+        missing = next((k for k in FAMILIES[group] if not roster.count(k)), None)
+        if missing:
+          roster.wishes[target] = missing
+        else:
+          del roster.wishes[target]
+    for slots in roster.teams.values():
+      for slot, seat in list(slots.items()):
+        if seat["pin"] == key or (seat["family"] == group and group not in roster.prime):
+          del slots[slot]
+  return roster
+
+async def read(owner):
+  async with xp_transaction() as db:
+    return await load(db, owner)
+
+async def recent(owner):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT details FROM holo_events WHERE owner_id=%s AND event_type='received'
+                        AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.symbol')) NOT IN ('kim_hockey_crew','paris_hockey_crew')
+                        ORDER BY id DESC LIMIT 60""", (str(owner),))
+    return [json.loads(r["details"]) for r in await db.fetchall()]
+
+async def levels(db, owner, first, last):
+  """The Echelon transaction already owns the user lock."""
+  if first > last:
+    return []
+  roster = await load(db, owner)
+  first = max(first, roster.last + 1)
+  if first > last:
+    return []
+  # The entire first XP award is the welcome, even across multiple levels.
+  # Record the final level so retries cannot award the skipped levels.
+  if not roster.last:
+    first = last
+  results = []
+  for level in range(first, last + 1):
+    welcome = not roster.last
+    if welcome:
+      await pattern_buffers.credit(roster.owner, 3, cursor=db)
+      await roster.log(db, "welcome", dict(level=level, buffers=3))
+    key = CAPTAIN if welcome else roll("all", roster.archive)
+    results.append(await roster.receive(db, key, "level", level=level, program="welcome" if welcome else "all"))
+    roster.last = level
+  await roster.save(db)
+  await db.execute("""UPDATE holo_profiles SET last_level=%s,welcome_level=COALESCE(welcome_level,%s)
+                      WHERE owner_id=%s""", (last, first, roster.owner))
+  return results
+
+async def generate(owner, program, qty, token):
+  require(program in PROGRAMS and 1 <= qty <= 4, "Choose a Program and one to four Holos.")
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    roster = await load(db, owner)
+    receipt = f"program:{token}"
+    await db.execute("SELECT id FROM holo_events WHERE owner_id=%s AND receipt=%s", (roster.owner, receipt))
+    require(not await db.fetchone(), "This Program already ran. Check Recent for your results.")
+    unit_price = program_price(program)
+    total = qty * unit_price
+    require(await pattern_buffers.spend(db, roster.owner, total), "Not enough Pattern Buffers. No Buffers spent.")
+    results = []
+    for _ in range(qty):
+      key = roll(program, roster.archive)
+      results.append(await roster.receive(db, key, "arch", program=program, batch=str(token)))
+    await roster.save(db)
+    await roster.log(db, "program", dict(program=program, buffers=total, unit_price=unit_price, results=results), receipt)
+    return results
+
+async def edit(owner, action, **params):
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    r = await load(db, owner)
+    key = params.get("key")
+    team = params.get("team")
+    slot = params.get("slot")
+    if key:
+      require(key in r.copies, "That Holo is no longer on your roster.")
+    if action == "prime":
+      r.prime[family(key)] = key
+    elif action == "flag":
+      require(key != CAPTAIN, "Captain DeSoto stays aboard.")
+      r.flags[key] = params["value"]
+    elif action == "wish":
+      target = params["target"]
+      if params["remove"]:
+        r.wishes.pop(target, None)
+      else:
+        example = params["example"]
+        require(example in CARDS and example != CAPTAIN, "Choose a collectible Holo.")
+        group = family(example)
+        if target == "any:" + group:
+          require(group not in r.prime, "You already own a variant of this character.")
+        elif target == "missing:" + group:
+          require(any(not r.count(k) for k in FAMILIES[group]), "You already own every variant.")
+        else:
+          require(target == example, "Choose a valid Holo.")
+          require(target not in r.copies, "You already own this Holo.")
+        require(target not in r.wishes, "This Holo is already on your Wishlist.")
+        r.wishes[target] = params["example"]
+    elif action == "title":
+      r.titles[team] = params["title"]
+    elif action == "seat":
+      require(slot in TEAMS[team], "Choose a valid position.")
+      cast = r.teams[team]
+      cast.pop(slot, None)
+      if key:
+        require(team != "bridge" or all(v["family"] != family(key) for v in cast.values()),
+                "That character already serves on the Bridge.")
+        require(team != "club" or key not in r.lineup(team), "That variant is already in the Club.")
+        cast[slot] = {"family": family(key), "pin": key if team == "club" or params["pin"] else None}
+    elif action == "swap":
+      other = params["other"]
+      cast = r.teams[team]
+      a, b = cast.pop(slot, None), cast.pop(other, None)
+      if a:
+        cast[other] = a
+      if b:
+        cast[slot] = b
+    else:
+      raise ValueError(action)
+    await r.save(db)
+    await r.log(db, action, dict(params, teams=r.teams) if team else params)
+
+def describe(r, quantities, outgoing):
+  """Freeze selected copies, last-copy warnings and the consequences for current assignments."""
+  lines = []
+  require(len(quantities) <= 5, "Use up to five variants per side.")
+  for key, qty in sorted(quantities.items()):
+    limit = r.count(key) if outgoing and r.flags.get(key) != "locked" else r.available(key)
+    require(key != CAPTAIN and 1 <= qty <= min(10, limit), f"{name(key)} is no longer available in that quantity.")
+    last = qty == r.count(key)
+    impacts = []
+    if last:
+      if r.prime[family(key)] == key:
+        impacts.append("Prime")
+      for team, slots in TEAMS.items():
+        impacts.extend(slot for slot, k in zip(slots, r.lineup(team)) if k == key)
+    lines.append(dict(key=key, ids=r.copies[key][-qty:], last=last, impacts=impacts))
+  return lines
+
+def terms(a, b, offer, request):
+  require(a.owner != b.owner and (offer or request), "Choose a crewmate and at least one Holo.")
+  require(not set(offer).intersection(request), "Remove matching variants from one side.")
+  return [describe(a, offer, True), describe(b, request, False)]
+
+async def send_trade(owner, partner, offer, request, reviewed):
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner, partner)
+    a, b = await load(db, owner), await load(db, partner)
+    require(terms(a, b, offer, request) == reviewed, "The trade changed. Review it again.")
+    await db.execute("SELECT id FROM holo_trades WHERE sender=%s AND status='active'", (a.owner,))
+    require(not await db.fetchone(), "Review your outgoing trade first.")
+    await db.execute("INSERT INTO holo_trades(sender,recipient,terms) VALUES (%s,%s,%s)",
+                     (a.owner, b.owner, json.dumps(reviewed)))
+    return db.lastrowid
+
+async def trades(owner):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT * FROM holo_trades WHERE (sender=%s OR recipient=%s)
+                        AND status='active' ORDER BY id DESC""", (str(owner), str(owner)))
+    return list(await db.fetchall())
+
+async def decide(owner, trade, action):
+  sender, recipient = trade["sender"], trade["recipient"]
+  require(action in ("accepted", "declined", "cancelled") and
+          str(owner) == (sender if action == "cancelled" else recipient), "This action belongs to the other trader.")
+  async with xp_transaction() as db:
+    await lock_trade_users(db, sender, recipient)
+    await db.execute("SELECT * FROM holo_trades WHERE id=%s FOR UPDATE", (trade["id"],))
+    current = await db.fetchone()
+    require(current and current["status"] == "active" and current["terms"] == trade["terms"]
+            and (sender, recipient) == (current["sender"], current["recipient"]), "This trade has changed.")
+    if action == "accepted":
+      a, b = await load(db, sender), await load(db, recipient)
+      sides = json.loads(current["terms"])
+      quantities = [{line["key"]: len(line["ids"]) for line in side} for side in sides]
+      require(terms(a, b, *quantities) == sides, "Inventory or assignments changed. Decline and create a new offer.")
+      # Resolve unpinned positions only once both sides have arrived. A swap of
+      # variants of the same character can keep a Prime-following officer seated.
+      for old, new, side in ((a, b, sides[0]), (b, a, sides[1])):
+        for line in side:
+          key = line["key"]
+          for instance in line["ids"]:
+            await db.execute("UPDATE holo_instances SET owner_id=%s WHERE id=%s AND owner_id=%s",
+                             (new.owner, instance, old.owner))
+            require(db.rowcount == 1, "A Holo has already changed hands.")
+            old.copies[key].remove(instance)
+            await new.receive(db, key, "trade", instance=instance, partner=old.owner,
+                              trade=trade["id"], gift=not all(sides))
+          if not old.count(key):
+            del old.copies[key]
+            old.flags.pop(key, None)
+            group = family(key)
+            if old.prime[group] == key:
+              del old.prime[group]
+              replacement = next((k for k in FAMILIES[group] if k in old.copies), None)
+              if replacement:
+                old.prime[group] = replacement
+            for cast in old.teams.values():
+              for slot, seat in list(cast.items()):
+                if seat["pin"] == key:
+                  del cast[slot]
+          await old.log(db, "sent", dict(symbol=key, ids=line["ids"], partner=new.owner,
+                                        trade=trade["id"], gift=not all(sides), teams=old.teams, prime=old.prime.get(family(key))))
+      for roster in (a, b):
+        for cast in roster.teams.values():
+          for slot, seat in list(cast.items()):
+            if seat["family"] not in roster.prime:
+              del cast[slot]
+        await roster.save(db)
+        await roster.log(db, "trade_complete", dict(trade=trade["id"], teams=roster.teams, gift=not all(sides)))
+    await db.execute("UPDATE holo_trades SET status=%s WHERE id=%s", (action, trade["id"]))

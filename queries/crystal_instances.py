@@ -1,3 +1,4 @@
+from queries import pattern_buffers
 # queries.crystal_instances
 from queries.crystal_auto_attach import consume_acquisitions
 from queries.trade_transactions import lock_trade_users
@@ -457,37 +458,6 @@ async def db_get_crystal_by_type_id(crystal_type_id: int) -> dict | None:
     return await db.fetchone()
 
 # Attunement / Harmonization Queries
-# Crystal Pattern Buffer (Credits)
-async def db_get_user_crystal_buffer_count(user_discord_id: str) -> int:
-  sql = 'SELECT buffer_count FROM crystal_pattern_buffers WHERE user_discord_id = %s'
-  async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, (user_discord_id,))
-    row = await db.fetchone()
-    return row['buffer_count'] if row else 0
-
-async def db_increment_user_crystal_buffer(user_discord_id: str, amount: int = 1, *, cursor=None):
-  sql = """
-    INSERT INTO crystal_pattern_buffers (user_discord_id, buffer_count)
-    VALUES (%s, %s)
-    ON DUPLICATE KEY UPDATE buffer_count = buffer_count + %s
-  """
-  params = (user_discord_id, amount, amount)
-  if cursor is not None:
-    await cursor.execute(sql, params)
-    return
-  async with AgimusDB() as db:
-    await db.execute(sql, params)
-
-async def db_decrement_user_crystal_buffer(user_discord_id: str) -> bool:
-  sql = """
-    UPDATE crystal_pattern_buffers
-    SET buffer_count = buffer_count - 1
-    WHERE user_discord_id = %s AND buffer_count > 0
-  """
-  async with AgimusDB() as db:
-    await db.execute(sql, (user_discord_id,))
-    return db.rowcount > 0
-
 async def db_mint_replicated_crystal(cursor, user_discord_id: str, crystal_type_id: int) -> int:
   """Mint a crystal and record its origin in the caller's transaction."""
   await cursor.execute("""
@@ -512,12 +482,7 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
     await db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
     await db.begin()
     await lock_trade_users(db, user_discord_id)
-    await db.execute("""
-      UPDATE crystal_pattern_buffers
-      SET buffer_count = buffer_count - %s
-      WHERE user_discord_id = %s AND buffer_count >= %s
-    """, (quantity, user_discord_id, quantity))
-    if db.cursor.rowcount != 1:
+    if not await pattern_buffers.spend(db.cursor, user_discord_id, quantity):
       await db.rollback()
       return None
 
@@ -537,15 +502,6 @@ async def db_replicate_crystal_instances(user_discord_id: str, crystal_type_ids:
     await db.commit()
     return crystals
 
-
-async def db_set_user_crystal_buffer(user_discord_id: str, amount: int):
-  sql = """
-    INSERT INTO crystal_pattern_buffers (user_discord_id, buffer_count)
-    VALUES (%s, %s)
-    ON DUPLICATE KEY UPDATE buffer_count = %s
-  """
-  async with AgimusDB() as db:
-    await db.execute(sql, (user_discord_id, amount, amount))
 
 # Replicator Helpers
 async def db_get_user_unattuned_crystal_count(user_discord_id: str) -> int:

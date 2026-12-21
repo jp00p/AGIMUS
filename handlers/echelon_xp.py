@@ -10,12 +10,13 @@ from common.discord_bot import bot
 from common.emoji_utils import get_emoji
 from common.logs import logger
 
+from queries.holodeck import levels as holo_levels
 from queries.orchids import level_rolls
 from views.echelon.orchid import orchid_card
 from queries.trade_transactions import lock_trade_users
 from queries.echelon_xp import xp_transaction, db_get_echelon_progress, db_update_echelon_progress, db_insert_echelon_history
 from services.echelon.rewards import get_user_prestige_level, award_initial_welcome_package, award_level_up_badge, \
-  award_possible_crystal_pattern_buffer, award_special_badge_prestige_echoes
+  award_possible_pattern_buffer, award_special_badge_prestige_echoes
 from services.badges.prestige import PRESTIGE_TIERS, PRESTIGE_THEMES
 from rendering.badges.slots import generate_badge_preview
 from views.badges.public import badge_launcher
@@ -47,23 +48,27 @@ async def award_xp(user: discord.User, amount: int, reason: str, channel=None, *
   Award XP to a user, check if they level up, update their record, and log the award.
   NOTE: Use `grant_xp` from `handlers.xp` if you want to give user's xp publically! It handles double xp and level ups, etc!
   """
-  user_discord_id = user.id
+  user_discord_id = str(user.id)
   async with xp_transaction() as db:
-    await lock_trade_users(db, user_discord_id)
+    accounts = await lock_trade_users(db, user_discord_id)
+    if reason == "intro_message":
+      grant_level_rewards = bool(accounts[str(user_discord_id)]["xp_enabled"])
     await db.execute("SELECT current_xp,current_level FROM echelon_progress WHERE user_discord_id=%s FOR UPDATE", (user_discord_id,))
     current = await db.fetchone()
     new_total_xp = (current["current_xp"] if current else 0) + amount
     new_level = level_for_total_xp(new_total_xp)
     await db_update_echelon_progress(user_discord_id, new_total_xp, new_level, cursor=db)
     await db_insert_echelon_history(user_discord_id, amount, new_level, channel.id if channel else None, reason, cursor=db)
-    orchid_levels = await level_rolls(db, str(user_discord_id), current["current_level"] + 1 if current else 1, new_level)
+    first = current["current_level"] + 1 if current else 1
+    orchid_levels = await level_rolls(db, str(user_discord_id), first, new_level)
+    holos = await holo_levels(db, user_discord_id, first, new_level) if grant_level_rewards else []
   console_log_xp_history(user, amount, reason)
   if current and current["current_level"] >= new_level:
     return False
 
   console_log_level_up(user, new_level)
   if grant_level_rewards and new_level:
-    await handle_user_level_up(user, new_level, source=source)
+    await handle_user_level_up(user, new_level, source=source, holos=holos)
 
   if orchid_levels:
     view, art = orchid_card(_reward_username(user), orchid_levels)
@@ -107,7 +112,7 @@ async def force_set_xp(user_discord_id: str, new_xp: int, reason: str):
 # |    |__\  ___/\   /\  ___/|  |__ |    |  / |  |_> >|
 # |_______ \___  >\_/  \___  >____/ |______/  |   __/__
 #         \/   \/          \/                 |__|   \/
-async def handle_user_level_up(member: discord.User, level: int, source = None):
+async def handle_user_level_up(member: discord.User, level: int, source=None, holos=()):
   # logger.info(f"[DEBUG] Handling user level up: {member.display_name} to level {level}")
 
   prestige_before = await get_user_prestige_level(member)
@@ -117,13 +122,12 @@ async def handle_user_level_up(member: discord.User, level: int, source = None):
   awarded_buffer_pattern = None
   source_details = determine_level_up_source_details(member, source)
   if level == 1:
-    badge_data, awarded_buffer_pattern = await award_initial_welcome_package(member)
-    await post_first_level_welcome_embed(member, badge_data, source_details)
-    await post_buffer_pattern_acquired_embed(member, level, awarded_buffer_pattern)
+    badge_data = await award_initial_welcome_package(member)
+    await post_first_level_welcome_embed(member, badge_data, source_details, holos=holos)
     return
   else:
     badge_data = await award_level_up_badge(member)
-    awarded_buffer_pattern = await award_possible_crystal_pattern_buffer(member)
+    awarded_buffer_pattern = await award_possible_pattern_buffer(member)
 
   prestige_after = await get_user_prestige_level(member)
   # logger.info(f"prestige_after: {prestige_after}")
@@ -131,10 +135,10 @@ async def handle_user_level_up(member: discord.User, level: int, source = None):
   # Handle Prestige Advancement
   if prestige_after > prestige_before:
     await award_special_badge_prestige_echoes(member, prestige_after)
-    await post_prestige_advancement_embed(member, level, prestige_after, badge_data, source_details)
+    await post_prestige_advancement_embed(member, level, prestige_after, badge_data, source_details, holos=holos)
   # Handle Standard Level Ups
   else:
-    await post_level_up_embed(member, level, badge_data, source_details)
+    await post_level_up_embed(member, level, badge_data, source_details, holos=holos)
 
   if awarded_buffer_pattern:
     await post_buffer_pattern_acquired_embed(member, level, awarded_buffer_pattern)

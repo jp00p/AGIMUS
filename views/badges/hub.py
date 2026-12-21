@@ -73,6 +73,8 @@ class BadgeRequest:
   auto_lock: bool = False
   start: str = "resume"
   destination_id: int | None = None
+  last_category: str = ""
+  last_pick: str = ""
 
 
 def close_button(view):
@@ -165,6 +167,8 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
 
   def field(self, key, placeholder, values, *, default_label=None):
     current = getattr(self.request, key)
+    if key == "category" and not current:
+      current = self.request.last_category
     choices = [discord.SelectOption(label=label_for(v), value=v, default=v == current) for v in values]
     if default_label:
       choices.insert(0, discord.SelectOption(label=default_label, value="default", default=current is None))
@@ -261,8 +265,8 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     if self.choices:
       label = f"Choose a Filtered {noun.title()}" if self.query else f"Choose a {noun.title()}"
       self.select(label, [
-        discord.SelectOption(label=name[:100], value=str(index))
-        for index, (name, _) in enumerate(self.choices)
+        discord.SelectOption(label=name[:100], value=str(index), default=ident == self.request.last_pick)
+        for index, (name, ident) in enumerate(self.choices)
       ], partial(self.pick, selection=selection))
     else:
       self.card.add_text("No matches for this filter." if self.query else f"No {noun}s available here.")
@@ -313,7 +317,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
   async def change_tier(self, interaction):
     value = interaction.data["values"][0]
     tier = next((t for t in self.tiers if str(t) == value), self.request.prestige)
-    await self.go(interaction, request=replace(self.request, prestige=tier))
+    await self.go(interaction, request=replace(self.request, prestige=tier, last_pick="", last_category=""))
 
   async def open_action(self, interaction, *, action):
     await self.go(interaction, request=BadgeRequest(section=self.request.section, action=action, prestige=self.request.prestige),
@@ -321,8 +325,10 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
 
   async def set_field(self, interaction, *, key):
     value = interaction.data["values"][0]
-    await self.go(interaction, request=replace(self.request, **{key: None if value == "default" else value}),
-                  query="", page=0)
+    request = replace(self.request, **{key: None if value == "default" else value})
+    if key == "category" and value != request.last_category:
+      request = replace(request, last_pick="")
+    await self.go(interaction, request=request, query="", page=0)
 
   async def pick(self, interaction, *, selection=False):
     value = interaction.data["values"][0]
@@ -339,9 +345,10 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
   async def back(self, interaction):
     request = self.request
     if request.badge or request.selection:
-      await self.go(interaction, request=replace(request, badge="", badge_name="", info_id=None, selection=""))
+      await self.go(interaction, request=replace(request, last_pick=request.badge or request.selection,
+                                                 badge="", badge_name="", info_id=None, selection=""))
     elif request.category:
-      await self.go(interaction, request=replace(request, category=""), page=0, query="")
+      await self.go(interaction, request=replace(request, category="", last_category=request.category), page=0, query="")
     else:
       await self.open_section(interaction, section=request.section if request.action else "hub")
 

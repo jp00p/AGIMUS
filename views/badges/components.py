@@ -56,7 +56,7 @@ async def tag_picker(view: BadgeHubView):
     view.card.add_row(button("Create Tag", partial(view.open_action, action="create")))
     return
   view.choices = [(tag["tag_name"], tag["tag_name"]) for tag in tags[:25]]
-  view.select("Choose One of Your Tags", [discord.SelectOption(label=name, value=str(i))
+  view.select("Choose One of Your Tags", [discord.SelectOption(label=name, value=str(i), default=name == view.request.last_pick)
               for i, (name, _) in enumerate(view.choices)], partial(view.pick, selection=True))
 
 

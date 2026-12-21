@@ -530,8 +530,8 @@ INSERT INTO crystal_types (name, rarity_rank, icon, effect, description) VALUES
   ('Anaphasic Flame', 6, 'anaphasic_flame.png', 'horny_smoke', "Housed in a curious-looking candle holder. It's beeaaauuutiful!"),
   ('Cronchy Crystal', 6, 'cronchy_crystal.png', 'cronchy_crystal', 'Very blessed, it''s like catnip!');
 
--- Crystal Pattern Buffers (Credits to redeem for Crystals)
-CREATE TABLE IF NOT EXISTS crystal_pattern_buffers (
+-- Shared Pattern Buffers
+CREATE TABLE IF NOT EXISTS pattern_buffer_credits (
   user_discord_id VARCHAR(64) PRIMARY KEY,
   buffer_count INT NOT NULL DEFAULT 0 CHECK (buffer_count >= 0),
   FOREIGN KEY (user_discord_id) REFERENCES users(discord_id)
@@ -50563,3 +50563,55 @@ DELIMITER ;
 CALL publish_crystalix_410();
 DROP PROCEDURE publish_crystalix_410;
 DROP TEMPORARY TABLE tmp_cx410_resolved, tmp_cx410_recipes, tmp_cx410_types;
+
+-- Holodeck. Character variants use stable source symbols from the local catalog.
+CREATE TABLE IF NOT EXISTS holo_profiles (
+  owner_id VARCHAR(64) PRIMARY KEY,
+  welcome_level INT NULL,
+  last_level INT NULL,
+  preferences JSON NOT NULL,
+  FOREIGN KEY (owner_id) REFERENCES users(discord_id)
+);
+CREATE TABLE IF NOT EXISTS holo_instances (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_id VARCHAR(64) NOT NULL,
+  symbol VARCHAR(128) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX holo_owner (owner_id, symbol),
+  FOREIGN KEY (owner_id) REFERENCES users(discord_id)
+);
+CREATE TABLE IF NOT EXISTS holo_archive (
+  owner_id VARCHAR(64) NOT NULL,
+  symbol VARCHAR(128) NOT NULL,
+  discovered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (owner_id, symbol)
+);
+CREATE TABLE IF NOT EXISTS holo_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_id VARCHAR(64) NOT NULL,
+  event_type VARCHAR(32) NOT NULL,
+  details JSON NOT NULL,
+  receipt VARCHAR(96) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY holo_receipt (owner_id, receipt),
+  INDEX holo_history (owner_id, event_type, id),
+  INDEX holo_year (created_at)
+);
+CREATE TABLE IF NOT EXISTS holo_trades (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  sender VARCHAR(64) NOT NULL,
+  recipient VARCHAR(64) NOT NULL,
+  terms JSON NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX holo_inbox (recipient, status),
+  INDEX holo_outbox (sender, status)
+);
+CREATE TABLE IF NOT EXISTS holo_accomplishments (
+  owner_id VARCHAR(64) NOT NULL,
+  milestone VARCHAR(96) NOT NULL,
+  reward JSON NOT NULL,
+  earned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  announced_at TIMESTAMP NULL,
+  PRIMARY KEY (owner_id, milestone)
+);

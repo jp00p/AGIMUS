@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -53,6 +53,7 @@ class Screen:
   existing: bool = False
   rule_id: int | None = None
   editing: dict | None = None
+  picks: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 class AutoAttachView(PrivateView):
@@ -115,10 +116,16 @@ class AutoAttachView(PrivateView):
     add_button(row, label, partial(self.go, **changes), style)
 
   def select(self, placeholder, options, field, **changes):
+    key = (self.screen.name, field)
+    if not any(o.default for o in options) and key in self.screen.picks:
+      for option in options:
+        option.default = option.value == self.screen.picks[key]
     select = discord.ui.Select(placeholder=placeholder, options=options)
 
     async def picked(interaction):
-      await self.go(interaction, **{field: int(interaction.data["values"][0]), **changes})
+      value = interaction.data["values"][0]
+      self.screen.picks[key] = value
+      await self.go(interaction, **{field: int(value), **changes})
 
     select.callback = picked
     self.row().add_item(select)
@@ -161,7 +168,7 @@ class AutoAttachView(PrivateView):
       mode = "Attach + Harmonize" if r["harmonize"] else "Attach only"
       options.append(discord.SelectOption(label=f"{r['name']} · {state}"[:100], value=str(r["id"]),
                                           description=f"{scope_label(BadgeSet.from_rule(r))} · {mode}"[:100]))
-    self.text("Choose a rule to view its set, change the Crystal, destination or Harmonization setting, or stop it.")
+    self.text("Choose a rule to view its set, change the Crystal, destination, or Harmonization setting, or stop it.")
     self.select("Choose a Rule…", options, "rule_id", name="open_rule", page=0)
     self.pages(page, last, "page")
 

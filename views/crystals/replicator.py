@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from queries import pattern_buffers
 from queries import crystal_instances as crystals
 from views.crystals.components import PRIMARY, button, destination, directions
 from .common import REPLICATE
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 
 async def render(view: CrystalHubView, interaction, notice):
   view.heading("Replicator", "replicate")
-  count = await crystals.db_get_user_crystal_buffer_count(view.user.id)
+  count = await pattern_buffers.balance(view.user.id)
   available = await crystals.db_get_user_unattuned_crystal_count(view.user.id)
   attached = await crystals.db_get_user_attuned_badge_count(view.user.id)
   view.panel.add_text(f"**{count:,}** Pattern Buffers available\n**{available:,}** Crystals in inventory · **{attached:,}** Badges with Crystals")

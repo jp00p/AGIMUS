@@ -10,6 +10,7 @@ from discord.ext import commands
 from common.config_utils import config
 from common.logs import logger
 from handlers.echelon_xp import post_badge_grant_embed
+from queries import pattern_buffers
 from queries.badge_info import db_get_all_badge_info, db_get_badge_info_by_id
 from queries.badge_instances import (
   db_get_badge_instance_by_badge_info_id,
@@ -17,8 +18,6 @@ from queries.badge_instances import (
 )
 from queries.crystal_instances import (
   db_get_crystal_rank_by_rarity_rank,
-  db_get_user_crystal_buffer_count,
-  db_increment_user_crystal_buffer,
   db_select_random_crystal_type_by_rarity_rank,
 )
 from queries.echelon_xp import db_get_echelon_progress
@@ -403,7 +402,7 @@ class Admin(commands.Cog):
         color=discord.Color.orange()
       ), ephemeral=True)
 
-  @admin_group.command(name='grant_crystal_buffer_patterns', description='(ADMIN RESTRICTED) Grant Crystal pattern buffers to a user.')
+  @admin_group.command(name='grant_crystal_buffer_patterns', description='(ADMIN RESTRICTED) Grant Pattern Buffers to a user.')
   @option('user', discord.User, description='The user to receive buffers.', required=True)
   @option('amount', int, description='How many to grant.', required=True, min_value=1, max_value=50)
   @commands.check(user_check)
@@ -411,14 +410,14 @@ class Admin(commands.Cog):
     await ctx.defer(ephemeral=True)
 
     user_discord_id = str(user.id)
-    await db_increment_user_crystal_buffer(user_discord_id, amount)
+    await pattern_buffers.credit(user_discord_id, amount)
 
-    new_total = await db_get_user_crystal_buffer_count(user_discord_id)
+    new_total = await pattern_buffers.balance(user_discord_id)
 
     embed = discord.Embed(
       title='Pattern Buffer(s) Granted',
       description=(
-        f'Granted {amount} Crystal Pattern Buffer(s) to {user.mention}.\n\n'
+        f'Granted {amount} Pattern Buffer(s) to {user.mention}.\n\n'
         f'They now have **{new_total}** total.'
       ),
       color=discord.Color.blue()
