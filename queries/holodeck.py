@@ -38,6 +38,23 @@ class Roster:
     return [self.teams[team].get(slot, {}).get("pin") or
             self.prime.get(self.teams[team].get(slot, {}).get("family")) for slot in TEAMS[team]]
 
+  def assigned_slot(self, team, key):
+    return next((slot for slot, current in zip(TEAMS[team], self.lineup(team)) if current == key), None)
+
+  def prime_conflict(self, key):
+    group = family(key)
+    return self.assigned_slot("bridge", key) and any(
+      seat["family"] == group and not seat["pin"] for seat in self.teams["bridge"].values()
+    ) and self.prime.get(group) != key
+
+  def clear_overlapping_followers(self):
+    # A replacement Prime after a trade may already occupy a pinned station.
+    bridge = self.teams["bridge"]
+    pinned = {seat["pin"] for seat in bridge.values() if seat["pin"]}
+    for slot, seat in list(bridge.items()):
+      if not seat["pin"] and self.prime.get(seat["family"]) in pinned:
+        del bridge[slot]
+
   def wants(self, key):
     group = family(key)
     return (key in self.wishes or ("any:" + group in self.wishes and group not in self.prime)
@@ -115,6 +132,7 @@ async def load(db, owner):
       for slot, seat in list(slots.items()):
         if seat["pin"] == key or (seat["family"] == group and group not in roster.prime):
           del slots[slot]
+  roster.clear_overlapping_followers()
   return roster
 
 async def read(owner):
@@ -196,6 +214,8 @@ async def edit(owner, action, **params):
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
     elif action == "prime":
+      require(not r.prime_conflict(key),
+              "This variant is pinned on the Bridge. Pin the station following this character's Prime or clear one of the two stations first.")
       r.prime[family(key)] = key
     elif action == "flag":
       require(key != CAPTAIN, "Captain DeSoto stays aboard.")
@@ -222,12 +242,20 @@ async def edit(owner, action, **params):
     elif action == "seat":
       require(slot in TEAMS[team], "Choose a valid position.")
       cast = r.teams[team]
-      cast.pop(slot, None)
       if key:
-        require(team != "bridge" or all(v["family"] != family(key) for v in cast.values()),
-                "That character already serves on the Bridge.")
-        require(team != "club" or key not in r.lineup(team), "That variant is already in the Club.")
-        cast[slot] = {"family": family(key), "pin": key if team == "club" or params["pin"] else None}
+        pin = team == "club" or params["pin"]
+        target = key if pin else r.prime.get(family(key))
+        require(target and r.count(target), "Choose an owned variant.")
+        if "expected" in params:
+          require(params.pop("expected") == (cast, target), "The lineup or Prime changed. Review the assignment again.")
+        source = r.assigned_slot(team, target)
+        if source and source != slot:
+          cast.pop(source)
+          if slot in cast:
+            cast[source] = cast[slot]
+        cast[slot] = {"family": family(key), "pin": target if pin else None}
+      else:
+        cast.pop(slot, None)
     elif action == "swap":
       other = params["other"]
       cast = r.teams[team]
@@ -394,6 +422,7 @@ async def decide(owner, trade, action):
           for slot, seat in list(cast.items()):
             if seat["family"] not in roster.prime:
               del cast[slot]
+        roster.clear_overlapping_followers()
         await roster.save(db)
         await roster.log(db, "trade_complete", dict(trade=trade["id"], teams=roster.teams, gift=not all(sides)))
     await db.execute("UPDATE holo_trades SET status=%s WHERE id=%s", (action, trade["id"]))
