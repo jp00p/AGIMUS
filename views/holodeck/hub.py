@@ -526,7 +526,7 @@ class Hub(PrivateView):
       }[s.mode]
     mark_primes = bool(s.group) or (roster and (characters or s.mode in ("owned", "catalog")))
     if mark_primes:
-      help_text += " A gold star marks your Prime."
+      help_text += " ⭐ marks your Prime."
     if roster or s.group:
       help_text += " ✨ marks missing Wishlist matches."
     if s.side:

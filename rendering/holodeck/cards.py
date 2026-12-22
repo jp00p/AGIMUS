@@ -21,7 +21,7 @@ MINT = "#74e6cc"
 MUTED = "#acb9cc"
 BLACK = "#07090e"
 PANEL = "#182333"
-COLORS = dict(zip(RARITIES, (GOLD, "#edf2fc", "#83e490", "#c594ff", PINK, "#75d6ff")))
+COLORS = dict(zip(RARITIES, (GOLD, "#edf2fc", "#83e490", "#c594ff", PINK, "#75d6ff", "#ff78d9")))
 FONT = "fonts/lcars3.ttf"
 BODY = "fonts/FiraCode-Regular.ttf"
 

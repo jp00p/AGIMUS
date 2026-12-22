@@ -28,7 +28,7 @@ def strip(keys):
   return image
 
 
-async def notice(owner, awards):
+async def notice(owner, awards, *, ping_on_badge):
   panel = BadgeContainer(color=pub.GOLD)
   pub.heading(panel, "Holodeck Achievement Unlocked!" if len(awards)==1 else "Holodeck Achievements Unlocked!")
   count = len(awards)
@@ -46,7 +46,7 @@ async def notice(owner, awards):
       pub.gallery(panel, ", ".join(map(name, keys)), filename)
   panel.add_row(pub.OpenHolodeck())
   mentions = discord.AllowedMentions.none()
-  if any(not a["historical"] for a in awards):
+  if ping_on_badge and any(not a["historical"] for a in awards):
     mentions.users = [discord.Object(id=int(owner))]
   payload = dict(view=pub.public(panel), allowed_mentions=mentions)
   if files:
@@ -60,9 +60,11 @@ async def deliver(cursor, channel):
   if not (await cursor.fetchone())["acquired"]:
     return
   try:
-    await cursor.execute("""SELECT owner_id,milestone,reward FROM holo_accomplishments
-                            WHERE announced_at IS NULL AND JSON_EXTRACT(reward,'$.historical') IS NOT NULL
-                            ORDER BY earned_at,owner_id,milestone LIMIT 120""")
+    await cursor.execute("""SELECT a.owner_id,a.milestone,a.reward,u.ping_on_badge
+                            FROM holo_accomplishments a
+                            LEFT JOIN users u ON u.discord_id=a.owner_id
+                            WHERE a.announced_at IS NULL AND JSON_EXTRACT(a.reward,'$.historical') IS NOT NULL
+                            ORDER BY a.earned_at,a.owner_id,a.milestone LIMIT 120""")
     pending = [r for r in await cursor.fetchall() if r["milestone"] in ACTIVE]
     if not pending:
       return
@@ -72,7 +74,7 @@ async def deliver(cursor, channel):
     for item,award in zip(batch,awards):
       definition = ACTIVE[item["milestone"]]
       award.update(title=definition["title"], description=definition["description"])
-    await channel.send(**await notice(owner, awards))
+    await channel.send(**await notice(owner, awards, ping_on_badge=batch[0]["ping_on_badge"]))
     slots = ",".join(["%s"]*len(batch))
     await cursor.execute(f"""UPDATE holo_accomplishments SET announced_at=CURRENT_TIMESTAMP
                              WHERE owner_id=%s AND milestone IN ({slots}) AND announced_at IS NULL""",

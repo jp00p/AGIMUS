@@ -34,7 +34,9 @@ def badge_launcher():
 
 
 def persistent_controls():
-  return discord.ui.DesignerView(discord.ui.ActionRow(AddToWishlist(), OpenBadgeHub()), timeout=None)
+  from views.echelon.level_up import RewardPage
+  return discord.ui.DesignerView(discord.ui.ActionRow(AddToWishlist(), OpenBadgeHub()),
+                                 discord.ui.ActionRow(RewardPage("buffer"), RewardPage("orchid")), timeout=None)
 
 
 def public_report(embed, filenames):
