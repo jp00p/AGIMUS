@@ -32,7 +32,7 @@ CHARACTER_MODES = {
 DECK = "holodeck-4"
 BAZAAR = "bahrats-bazaar"
 PROGRAM_GIFS = (
-  "https://i.imgur.com/adnlvL9.gif",
+  "https://i.imgur.com/REAq5Kw.gif",
 )
 PROGRAM_DISPLAY_SECONDS = 2.0
 
