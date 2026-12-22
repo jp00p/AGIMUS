@@ -1,0 +1,214 @@
+"""Once-per-owner Holodeck achievements. Only reviewed definitions participate."""
+import hashlib
+import json
+from collections import Counter
+from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, ROOT, family
+
+DEFINITIONS = json.loads((ROOT / "achievements.json").read_text(encoding="utf-8"))
+ACTIVE = {r["id"]: r for r in DEFINITIONS if r["approved"] is True}
+# A changed approval list or rule requires another history pass. Copy edits do not.
+RULES = sorted((key, row["kind"], row["value"]) for key, row in ACTIVE.items())
+HISTORY_RECEIPT = "public-achievements:" + hashlib.sha256(json.dumps(RULES).encode()).hexdigest()
+TOTALS = {"program": {"runs", "programs"}, "trade_complete": {"trades", "partners"}, "received": {"matches"}}
+
+
+def collection(roster):
+  keys = (roster.archive & CARDS.keys()) - {CAPTAIN}
+  counts = Counter(family(k) for k in keys)
+  return {
+    "variants": len(keys), "characters": len(counts), "depth": max(counts.values(), default=0),
+    "complete": sum(n > 1 and n == len(FAMILIES[f]) for f, n in counts.items()),
+    "keys": keys, "families": counts.keys(),
+    "series": {CARDS[k]["series"] for k in keys}, "rarity": {CARDS[k]["rarity"] for k in keys},
+  }
+
+
+def snapshot(roster):
+  bridge = [k for k in roster.lineup("bridge") if k in CARDS]
+  club = [k for k in roster.lineup("club") if k in CARDS]
+  series = {CARDS[k]["series"] for k in bridge}
+  facts = dict(owned=sum(k in CARDS and k != CAPTAIN and bool(v) for k,v in roster.copies.items()),
+               chair=roster.lineup("bridge")[0] == CAPTAIN, teams=len(bridge)==9 and len(club)==6,
+               mixed=len(series)==9, same=len(bridge)==9 and len(series)==1,
+               clones=len(club)==6 and len(set(map(family,club)))==1,
+               uniform=len(club)==6 and len({CARDS[k]["rarity"] for k in club})==1)
+  for team, lineup, size in (("bridge",bridge,9),("club",club,6)):
+    facts["seat",team] = bool(lineup)
+    facts["full",team] = len(lineup)==size
+    facts["title",team] = bool(roster.titles.get(team,"").strip())
+  return facts
+
+
+def event(kind, d):
+  facts = {}
+  if kind == "program":
+    results = d["results"]
+    ranks = {r["rarity"] for r in results}
+    facts.update(program=True, four=len(results)==4, rainbow=len(ranks)==4,
+                 double=len({r["symbol"] for r in results})<len(results),
+                 fresh=len(results)==4 and all(r["label"]=="New Character!" for r in results),
+                 legend="Legendary" in ranks, myth="Mythic" in ranks, both={"Legendary","Mythic"} <= ranks)
+    facts["run",d["program"]] = True
+  elif kind == "received":
+    facts.update(matched=d["matched"], delivery=d["matched"] and d["source"]=="trade",
+                 returning=d["label"]=="Welcome Back!", duplicate=d["label"]=="Additional Copy",
+                 gift=d.get("gift",False))
+  elif kind == "sent":
+    facts["give"] = d.get("gift",False)
+  elif kind == "trade_complete":
+    facts["swap_trade"] = not d["gift"]
+  elif kind == "wish":
+    facts["wish"] = not d["remove"]
+  elif kind in ("welcome","prime"):
+    facts[kind] = True
+  elif kind == "title":
+    facts["title",d["team"]] = bool(d["title"].strip())
+  if "teams" in d:
+    for team, size in (("bridge",9),("club",6)):
+      slots = d["teams"].get(team,{})
+      facts["seat",team] = bool(slots)
+      facts["full",team] = len(slots)==size
+  return facts
+
+
+def qualifies(row, facts):
+  kind, value = row["kind"], row["value"]
+  if kind == "set":
+    return "keys" in facts and facts["keys"].issuperset(value)
+  if kind == "subset":
+    return "keys" in facts and len(facts["keys"].intersection(value[1])) >= value[0]
+  if kind == "coverage":
+    return value[0] in facts and facts[value[0]].issuperset(value[1])
+  if kind == "group":
+    return "families" in facts and facts["families"] >= set(value)
+  if isinstance(value,str):
+    return facts.get((kind,value),False)
+  return facts.get(kind,0) >= value
+
+
+async def totals(db, owner, kinds):
+  facts = {}
+  for kind, metrics in TOTALS.items():
+    if not metrics.intersection(kinds):
+      continue
+    field = {"program":"program","received":"matched","trade_complete":"gift"}[kind]
+    await db.execute("""SELECT JSON_UNQUOTE(JSON_EXTRACT(details,%s)) AS bucket, COUNT(*) AS n
+                        FROM holo_events WHERE owner_id=%s AND event_type=%s GROUP BY bucket""",
+                     ("$."+field,owner,kind))
+    counts = {r["bucket"]:r["n"] for r in await db.fetchall()}
+    if kind == "program":
+      facts.update(runs=sum(counts.values()), programs=len(counts))
+    elif kind == "received":
+      facts["matches"] = counts.get("true",0)
+    else:
+      facts["trades"] = counts.get("false",0)
+      if "partners" in kinds:
+        await db.execute("""SELECT COUNT(DISTINCT JSON_UNQUOTE(JSON_EXTRACT(details,'$.partner'))) AS n
+                            FROM holo_events WHERE owner_id=%s AND event_type='sent'
+                            AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.gift'))='false'""",(owner,))
+        facts["partners"] = (await db.fetchone())["n"]
+  return facts
+
+
+def replay(roster, events, facts):
+  """Recover historical inventory peaks and completed lineups from the ordered audit trail."""
+  past = type(roster)(roster.owner)
+  pictures = {}
+  for entry in events:
+    kind = entry["event_type"]
+    d = json.loads(entry["details"])
+    hits = event(kind,d)
+    key = d.get("symbol") or d.get("key")
+    if kind == "received" and key in CARDS:
+      past.copies.setdefault(key,[]).append(d["instance"])
+      if d.get("prime"):
+        past.prime[family(key)] = key
+      if d.get("source") != "trade":
+        facts["owned"] = max(facts["owned"], len(past.copies) - int(CAPTAIN in past.copies))
+    elif kind == "sent" and key in CARDS:
+      remaining = [i for i in past.copies.get(key,[]) if i not in d["ids"]]
+      if remaining:
+        past.copies[key] = remaining
+      else:
+        past.copies.pop(key,None)
+      past.prime[family(key)] = d.get("prime")
+    elif kind == "prime" and key in CARDS:
+      past.prime[family(key)] = key
+    if kind in ("seat","swap","title","prime","trade_complete"):
+      past.teams = d.get("teams",past.teams)
+      state = snapshot(past)
+      facts["owned"] = max(facts["owned"], state.pop("owned"))
+      for metric,hit in state.items():
+        if hit and not facts.get(metric):
+          team = metric[1] if isinstance(metric,tuple) else "club" if metric in ("clones","uniform") else "bridge"
+          pictures[metric] = [k for k in past.lineup(team) if k in CARDS]
+        if hit:
+          hits[metric] = True
+    for metric,hit in hits.items():
+      if hit:
+        facts[metric] = True
+  return pictures
+
+
+async def record(db, roster, kind=None, details=None):
+  """A missing event requests a history scan under the caller's owner lock."""
+  if not ACTIVE:
+    return
+  await db.execute("SELECT milestone FROM holo_accomplishments WHERE owner_id=%s",(roster.owner,))
+  earned = {r["milestone"] for r in await db.fetchall()}
+  pending = [r for k,r in ACTIVE.items() if k not in earned]
+  if not pending:
+    return
+  facts = {}
+  if kind is None or kind == "received":
+    facts.update(collection(roster))
+  if kind is None or kind in ("seat","swap","title","prime","trade_complete") or (
+      kind == "received" and details["source"] != "trade"):
+    facts.update(snapshot(roster))
+  pictures = {}
+  metrics = {r["kind"] for r in pending}
+  if kind is None:
+    await db.execute("SELECT event_type,details FROM holo_events WHERE owner_id=%s ORDER BY id",(roster.owner,))
+    pictures = replay(roster, await db.fetchall(), facts)
+  else:
+    facts.update(event(kind,details))
+    metrics &= TOTALS.get(kind,set())
+  facts.update(await totals(db,roster.owner,metrics))
+  for row in pending:
+    if qualifies(row,facts):
+      metric = (row["kind"],row["value"]) if isinstance(row["value"],str) else row["kind"]
+      metadata = {"title":row["title"], "description":row["description"], "historical":kind is None,
+                  "art":pictures.get(metric) or artwork(row, roster, kind, details)}
+      await db.execute("""INSERT INTO holo_accomplishments(owner_id,milestone,reward)
+                          VALUES (%s,%s,%s)
+                          ON DUPLICATE KEY UPDATE milestone=milestone""",
+                       (roster.owner,row["id"],json.dumps(metadata)))
+
+
+def artwork(row, roster, kind=None, details=None):
+  """Prefer relevant collected variants, including those traded away."""
+  rule, value = row["kind"], row["value"]
+  if rule == "group":
+    keys = []
+    for group in value:
+      prime = roster.prime.get(group)
+      variants = [k for k in FAMILIES[group] if k in roster.archive]
+      if variants:
+        keys.append(prime if prime in variants else variants[0])
+    return keys[:9]
+  if rule in ("set","subset"):
+    pool = value if rule == "set" else value[1]
+    keys = [k for k in pool if k in roster.archive and k in CARDS]
+    if len(keys) > 9:
+      return [keys[i*len(keys)//5] for i in range(5)]
+    return keys
+  if rule == "welcome":
+    return [CAPTAIN]
+  if rule in ("chair","mixed","same","teams","clones","uniform","seat","full","title"):
+    team = value if isinstance(value,str) else "club" if rule in ("clones","uniform") else "bridge"
+    return [k for k in roster.lineup(team) if k in CARDS]
+  if kind == "program":
+    return [x["symbol"] for x in details["results"] if x["symbol"] in CARDS]
+  if kind == "received" and details["symbol"] in CARDS:
+    return [details["symbol"]]
+  return []

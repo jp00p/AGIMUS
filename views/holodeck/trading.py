@@ -107,7 +107,7 @@ async def trade(v):
   p.add_text("Choose a crewmate to start a trade or select an offer under **Active Trades**.")
   p.add_text("Each side can include up to `5` variants and `10` copies per variant. "
              "Leave your request empty to send a gift. Your crewmate still needs to accept it.")
-  p.add_text("You can offer your last unlocked copy. By default, crewmates can only request your duplicates.")
+  p.add_text("You can offer your last unlocked copy. Manage requests and automatic locks in **Wishlist → Wishlist Settings**.")
   partner_id = s.picks.get("partner")
   defaults = []
   if partner_id and not outgoing and v.i.guild.get_member(partner_id):

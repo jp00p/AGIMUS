@@ -369,19 +369,46 @@ def grid_badge(count=None):
   return badge.resize((48, 48), Image.Resampling.LANCZOS)
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=()):
+@lru_cache(maxsize=1)
+def wishlist_marker():
+  tile = Image.new("RGBA", (144,144))
+  draw = ImageDraw.Draw(tile)
+  draw.ellipse((0,0,143,143), fill=BLACK)
+  draw.ellipse((8,8,135,135), fill=PANEL, outline=GOLD, width=6)
+  with Image.open("fonts/twemoji/2728.png") as source:
+    tile.alpha_composite(source.convert("RGBA").resize((86,86),Image.Resampling.LANCZOS),(29,29))
+  return tile.resize((48,48), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=64)
+def variant_badge(total):
+  tile = Image.new("RGBA", (168,168))
+  draw = ImageDraw.Draw(tile)
+  draw.ellipse((0,0,167,167), fill=BLACK)
+  draw.ellipse((8,8,159,159), fill=MINT)
+  pill_text(tile,84,84,str(total),110,118,BLACK,face="fonts/starfleet_1.ttf")
+  return tile.resize((56,56), Image.Resampling.LANCZOS)
+
+
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None):
   h = 141+((len(keys)+4)//5)*218
   im = canvas(1140,h,title,page)
   for i,(k,label) in enumerate(zip(keys,captions)):
     x,y = 46+(i%5)*210,107+(i//5)*218
     portrait(im, k, x+20, y, 159, missing=k in missing)
     copies = counts.get(k, 0) if counts else 0
-    if copies and k not in missing:
+    if variants is not None and variants.get(k,0):
+      badge = variant_badge(variants[k])
+      im.paste(badge, (x+138,y+111), badge)
+    elif variants is None and copies and k not in missing:
       badge = grid_badge(copies)
       im.paste(badge, (x+145, y+117), badge)
-      if k in primes:
-        star = grid_badge()
-        im.paste(star, (x+6, y-8), star)
+    if k in missing and k in wishes:
+      marker = wishlist_marker()
+      im.paste(marker, (x+6,y-8), marker)
+    elif k in primes and copies and k not in missing:
+      star = grid_badge()
+      im.paste(star, (x+6,y-8), star)
     text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white")
   return im
 
