@@ -32,7 +32,7 @@ CHARACTER_MODES = {
 DECK = "holodeck-4"
 BAZAAR = "bahrats-bazaar"
 PROGRAM_GIFS = (
-  "https://i.imgur.com/adnlvL9.gif",
+  "https://i.imgur.com/REAq5Kw.gif",
 )
 PROGRAM_DISPLAY_SECONDS = 2.0
 
@@ -439,11 +439,11 @@ class Hub(PrivateView):
       p.add_text(f"## {PROGRAMS[s.program][0]}")
     p.add_text("**By Character**\nSee one portrait per character, then choose a character to explore their variants.")
     p.add_text("**By Variant**\nBrowse individual Holos and go straight to a specific version.")
-    characters = s.child("grid", by_character=True, mode="catalog", program=s.program, wish_browse=s.wish_browse)
+    mode = "catalog" if s.wish_browse or s.mode == "catalog" else "owned"
+    characters = s.child("grid", by_character=True, mode=mode, program=s.program, wish_browse=s.wish_browse)
     if s.wish_browse:
       variants = s.child("wish_find")
     else:
-      mode = "owned" if s.mode != "catalog" and self.r.copies else "catalog"
       variants = s.child("grid", mode=mode, program=s.program)
     p.add_row(self.go("By Character", characters, PRIMARY), self.go("By Variant", variants, PRIMARY))
 
@@ -526,7 +526,7 @@ class Hub(PrivateView):
       }[s.mode]
     mark_primes = bool(s.group) or (roster and (characters or s.mode in ("owned", "catalog")))
     if mark_primes:
-      help_text += " A gold star marks your Prime."
+      help_text += " ⭐ marks your Prime."
     if roster or s.group:
       help_text += " ✨ marks missing Wishlist matches."
     if s.side:

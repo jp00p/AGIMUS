@@ -50,6 +50,7 @@ HEIGHTS = {
   "West": 182, "William Boimler": 175, "Zimmerman": 179,
 }
 VARIANTS = {
+  "moopsy_crew": 39,
   "nog_teenager_crew": 146, "nog_cadet_crew": 150,
   "wesley_acting_ensign_crew": 168, "wesley_sweater_crew": 165,
   "jake_writer_crew": 178, "dsc_saru_human_crew": 191,
@@ -163,6 +164,8 @@ DEVICE_HEIGHTS = {
 def portrait_target(key, height, *, foil=False):
   if key in DEVICE_HEIGHTS:
     return round(height * DEVICE_HEIGHTS[key] / 120)
+  if key == "moopsy_crew":
+    return round(height * VARIANTS[key] / 176)
   if key == "tribble_captain_crew":
     return round(height * .8)
   if key in {"borg_queen_la_sirena_crew", "ransom_power_crew"}:
@@ -182,6 +185,8 @@ def hovering(key):
 
 
 def standing_height(key, image):
+  if key == "moopsy_crew":
+    return VARIANTS[key]
   if key in DEVICE_HEIGHTS:
     return DEVICE_HEIGHTS[key]
   height = VARIANTS.get(key, HEIGHTS.get(family(key), 176))

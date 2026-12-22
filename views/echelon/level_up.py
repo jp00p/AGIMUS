@@ -14,6 +14,7 @@ from rendering.badges.slots import generate_badge_preview
 from views.shared.components import BadgeContainer, badge_metadata
 from views.crystals.components import OpenCrystalHub
 from views.holodeck.public import OpenHolodeck, location, level_section, introduce
+from views.echelon.orchid import orchid_details, orchid_note
 from views.badges.public import AddToWishlist, OpenBadgeHub
 
 
@@ -33,11 +34,7 @@ async def _resolve_badge_ping_target(member: discord.abc.User) -> str:
   return discord.utils.escape_markdown(discord.utils.escape_mentions(member.display_name))
 
 
-def _award_mentions(member, mention):
-  return discord.AllowedMentions(everyone=False, roles=False, users=[member] if mention == member.mention else False)
-
-
-async def _send_level_card(member, mention, title, flavor, badge_data, source_details, *, color, holos=(), details="", footer=""):
+async def _send_level_card(member, title, flavor, badge_data, source_details, *, color, level, buffers, orchid_levels, holos=(), details="", footer=""):
   card = BadgeContainer(color=color)
   card.add_text(f"# {title}")
   card.add_separator()
@@ -72,6 +69,19 @@ async def _send_level_card(member, mention, title, flavor, badge_data, source_de
   if source_details:
     card.add_separator()
     card.add_text(f"**Echelon Level Source:** {source_details}")
+  if buffers or orchid_levels:
+    card.add_separator()
+    pages = []
+    username = _reward_username(member)
+    if buffers:
+      page = RewardPage("buffer")
+      card.add_text(f"{username} received **{buffers} Pattern Buffer** at Echelon {level}!", id=page.note_id)
+      pages.append(page)
+    if orchid_levels:
+      page = RewardPage("orchid")
+      card.add_text(orchid_note(username, orchid_levels), id=page.note_id)
+      pages.append(page)
+    card.add_row(*pages)
   card.add_notices(footer, "-# Manage XP and notifications with `/settings`.")
   if controls:
     card.add_row(*controls)
@@ -80,33 +90,34 @@ async def _send_level_card(member, mention, title, flavor, badge_data, source_de
     hubs.append(OpenHolodeck())
   card.add_row(*hubs)
   channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
+  mentions = discord.AllowedMentions.none()
+  if (await get_user(member.id)).get("ping_on_badge", True):
+    mentions.users = [member]
   await channel.send(
     view=discord.ui.DesignerView(card, timeout=None, store=False),
-    files=files, allowed_mentions=_award_mentions(member, mention)
+    files=files, allowed_mentions=mentions
   )
   if any(item["program"] == "welcome" for item in holos):
     await introduce(channel, member, OpenCrystalHub())
     await buffer_dm(member, 3)
 
 
-async def post_level_up_embed(member: discord.User, level: int, badge_data: dict, source_details=None, *, holos=()):
-  mention = await _resolve_badge_ping_target(member)
+async def post_level_up_embed(member: discord.User, level: int, badge_data: dict, source_details=None, *, holos=(), buffers=0, orchid_levels=()):
   flavor = random.choice(random_level_up_messages["messages"]).format(
-    user=mention, level=level, prev_level=level - 1
+    user=member.mention, level=level, prev_level=level - 1
   )
   tier = badge_data["prestige_level"]
   color = discord.Color.from_rgb(*PRESTIGE_THEMES[tier]["primary"][:3]) if tier else discord.Color.teal()
-  await _send_level_card(member, mention, "Echelon Level Up!", flavor, badge_data, source_details, holos=holos, color=color)
+  await _send_level_card(member, "Echelon Level Up!", flavor, badge_data, source_details, holos=holos, buffers=buffers, orchid_levels=orchid_levels, level=level, color=color)
 
 
-async def post_prestige_advancement_embed(member: discord.Member, level: int, new_prestige: int, badge_data: dict, source_details=None, *, holos=()):
-  mention = await _resolve_badge_ping_target(member)
+async def post_prestige_advancement_embed(member: discord.Member, level: int, new_prestige: int, badge_data: dict, source_details=None, *, holos=(), buffers=0, orchid_levels=()):
   tier = PRESTIGE_TIERS[new_prestige]
   previous = PRESTIGE_TIERS[new_prestige - 1]
   await _send_level_card(
-    member, mention, f"Echelon {level} and {tier} Tier Unlocked!",
-    f"**STRANGE ENERGIES AFOOT!** {mention} has entered boundary-space and earned their first **{tier}** Badge!",
-    badge_data, source_details, holos=holos, color=discord.Color.from_rgb(*PRESTIGE_THEMES[new_prestige]["primary"][:3]),
+    member, f"Echelon {level} and {tier} Tier Unlocked!",
+    f"**STRANGE ENERGIES AFOOT!** {member.mention} has entered boundary-space and earned their first **{tier}** Badge!",
+    badge_data, source_details, holos=holos, buffers=buffers, orchid_levels=orchid_levels, level=level, color=discord.Color.from_rgb(*PRESTIGE_THEMES[new_prestige]["primary"][:3]),
     details=(
       f"Inside the *Prestige Quantum Improbability Field*, every level makes **{tier}** badges more likely "
       f"and **{previous}** badges less likely."
@@ -115,40 +126,52 @@ async def post_prestige_advancement_embed(member: discord.Member, level: int, ne
   )
 
 
-async def post_first_level_welcome_embed(member, badge_data, source_details=None, *, holos=()):
-  mention = await _resolve_badge_ping_target(member)
+async def post_first_level_welcome_embed(member, badge_data, source_details=None, *, holos=(), buffers=0, orchid_levels=()):
   if badge_data:
-    flavor = f"**TRANSPORTER SIGNAL INBOUND!** Welcome aboard The Hood, {mention}!"
+    flavor = f"**TRANSPORTER SIGNAL INBOUND!** Welcome aboard The Hood, {member.mention}!"
     details = "Your activity aboard The Hood earns you XP and Badges you can collect and trade with other crew members."
   else:
     channel = bot.get_channel(get_channel_id(config["agimus_announcement_channel"]))
-    flavor = f"**TRANSPORTER SIGNAL CONVERSION COMPLETE!** Welcome to the Echelon System, {mention}!"
+    flavor = f"**TRANSPORTER SIGNAL CONVERSION COMPLETE!** Welcome to the Echelon System, {member.mention}!"
     details = (
       "Your Legacy XP is still available in `/profile` for bragging rights. Your existing badges remain at the "
       f"Standard Prestige Tier. Read about the new system in {channel.mention}."
     )
   await _send_level_card(
-    member, mention, "Echelon 1!", flavor, badge_data, source_details, holos=holos, color=discord.Color.green(),
+    member, "Echelon 1!", flavor, badge_data, source_details, holos=holos, buffers=buffers, orchid_levels=orchid_levels, level=1, color=discord.Color.green(),
     details=details, footer="-# Participation in the Echelon System is optional."
   )
 
 
-async def post_buffer_pattern_acquired_embed(member: discord.Member, level: int, number_of_patterns: int = 1):
-  username = _reward_username(member)
-  card = BadgeContainer(color=discord.Color.teal())
-  card.add_text("# Pattern Buffer Acquired!")
-  card.add_separator()
-  card.add_text(f"{username} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Pattern Buffer** "
-                f"when they reached Echelon {level}!")
-  card.add_gallery(discord.MediaGalleryItem(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS)))
-  card.add_notices(buffer_help())
-  card.add_row(OpenCrystalHub(), OpenHolodeck())
-  notification_channel = bot.get_channel(get_channel_id(config['handlers']['xp']['notification_channel']))
-  await notification_channel.send(
-    view=discord.ui.DesignerView(card, timeout=None, store=False),
-    allowed_mentions=discord.AllowedMentions.none()
-  )
-  await buffer_dm(member, number_of_patterns)
+class RewardPage(discord.ui.Button):
+  """Read the original reward note from the public card, including after a restart."""
+  def __init__(self, kind):
+    self.kind = kind
+    self.note_id = 4000001 if kind == "buffer" else 4000002
+    label = "View Pattern Buffer" if kind == "buffer" else "View Tuvix Orchids"
+    super().__init__(label=label, custom_id=f"agimus:echelon:{kind}")
+
+  async def callback(self, interaction):
+    note = interaction.message.get_component(self.note_id).content
+    if self.kind == "orchid":
+      view, art = orchid_details(note)
+      files = [art] if art else []
+    else:
+      card = BadgeContainer(color=discord.Color.teal())
+      card.add_text("# Pattern Buffer Acquired!")
+      card.add_separator()
+      username, _, reward = note.rpartition(" received ")
+      if reward.startswith("**1 Pattern Buffer**"):
+        reward = reward.removeprefix("**1 Pattern Buffer**")
+        note = f"{username} {random.choice(BUFFER_PATTERN_AQUISITION_REASONS)} **Pattern Buffer**{reward}"
+      card.add_text(note)
+      card.add_gallery(discord.MediaGalleryItem(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS)))
+      card.add_notices(buffer_help())
+      card.add_row(OpenCrystalHub(), OpenHolodeck())
+      view = discord.ui.DesignerView(card, timeout=None, store=False)
+      files = []
+    await interaction.response.send_message(view=view, files=files, ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
 
 
 def buffer_help():

@@ -6,15 +6,17 @@ from pathlib import Path
 
 ROOT = Path("data/holodeck")
 CAPTAIN = "desoto_captain_crew"
-RARITIES = ("Special", "Common", "Uncommon", "Rare", "Legendary", "Mythic")
-EMOJI = dict(zip(RARITIES, ("✨", "⚪", "🟢", "🟣", "🔥", "💎")))
+RARITIES = ("Special", "Common", "Uncommon", "Rare", "Legendary", "Mythic", "Unobtanium")
+EMOJI = dict(zip(RARITIES, ("✨", "⚪", "🟢", "🟣", "🔥", "💎", "💥")))
 
 
 def rarity_label(rank):
   return f"{EMOJI[rank]} {rank}"
 
 
-WEIGHTS = (46, 28, 16, 8, 2)
+# Weights in basis points. Programs without Unobtanium retain the original Common odds.
+WEIGHTS = (4575, 2800, 1600, 800, 200, 25)
+BASE_WEIGHTS = (WEIGHTS[0] + WEIGHTS[-1], *WEIGHTS[1:-1])
 PROGRAMS = {
   "all": ("To Boldly Go", "Space. The final frontier. Seek out new life and explore strange new forms.", "All ordinary Holos across all Programs."),
   "table": ("The Captain's Table", "It's a big chair. Somebody has to sit in it.", "Command officers, captains, first officers, and fleet leaders."),
@@ -47,7 +49,7 @@ with (ROOT / "catalog.csv").open(encoding="utf-8-sig", newline="") as stream:
       for program in {"all", row["primary"], row["secondary"]} - {""}:
         POOLS[program][row["rarity"]].append(key)
 
-if CAPTAIN not in CARDS or not all(pool for tiers in POOLS.values() for pool in tiers.values()):
+if CAPTAIN not in CARDS or not all(pool for tiers in POOLS.values() for rank, pool in tiers.items() if rank != "Unobtanium"):
   raise ValueError("Holodeck catalog incomplete")
 
 
@@ -64,7 +66,11 @@ def program_price(program):
 
 
 def roll(program, discovered):
-  rank = random.choices(RARITIES[1:], weights=WEIGHTS)[0]
+  # Reserve 25 basis points from Common only in Programs with eligible variants.
+  if POOLS[program]["Unobtanium"]:
+    rank = random.choices(RARITIES[1:], weights=WEIGHTS)[0]
+  else:
+    rank = random.choices(RARITIES[1:-1], weights=BASE_WEIGHTS)[0]
   pool = POOLS[program][rank]
   return random.choices(pool, weights=[1 if k in discovered else 3 for k in pool])[0]
 

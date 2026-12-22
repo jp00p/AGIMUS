@@ -26,7 +26,7 @@ from views.echelon.level_up import (
   post_level_up_embed,
   post_prestige_advancement_embed,
   post_first_level_welcome_embed,
-  post_buffer_pattern_acquired_embed,
+  buffer_dm,
 )
 
 
@@ -68,13 +68,13 @@ async def award_xp(user: discord.User, amount: int, reason: str, channel=None, *
 
   console_log_level_up(user, new_level)
   if grant_level_rewards and new_level:
-    await handle_user_level_up(user, new_level, source=source, holos=holos)
+    await handle_user_level_up(user, new_level, source=source, holos=holos, orchid_levels=orchid_levels)
 
-  if orchid_levels:
+  elif orchid_levels:
     view, art = orchid_card(_reward_username(user), orchid_levels)
     notification_channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
     try:
-      await notification_channel.send(view=view, file=art, allowed_mentions=discord.AllowedMentions.none())
+      await notification_channel.send(view=view, files=[art] if art else [], allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       logger.exception("Orchid credited but announcement failed for %s", user.id)
   return new_level
@@ -112,18 +112,17 @@ async def force_set_xp(user_discord_id: str, new_xp: int, reason: str):
 # |    |__\  ___/\   /\  ___/|  |__ |    |  / |  |_> >|
 # |_______ \___  >\_/  \___  >____/ |______/  |   __/__
 #         \/   \/          \/                 |__|   \/
-async def handle_user_level_up(member: discord.User, level: int, source=None, holos=()):
+async def handle_user_level_up(member: discord.User, level: int, source=None, holos=(), orchid_levels=()):
   # logger.info(f"[DEBUG] Handling user level up: {member.display_name} to level {level}")
 
   prestige_before = await get_user_prestige_level(member)
   # logger.info(f"prestige_before: {prestige_before}")
 
   badge_data = None
-  awarded_buffer_pattern = None
   source_details = determine_level_up_source_details(member, source)
   if level == 1:
     badge_data = await award_initial_welcome_package(member)
-    await post_first_level_welcome_embed(member, badge_data, source_details, holos=holos)
+    await post_first_level_welcome_embed(member, badge_data, source_details, holos=holos, orchid_levels=orchid_levels)
     return
   else:
     badge_data = await award_level_up_badge(member)
@@ -132,16 +131,17 @@ async def handle_user_level_up(member: discord.User, level: int, source=None, ho
   prestige_after = await get_user_prestige_level(member)
   # logger.info(f"prestige_after: {prestige_after}")
 
+  rewards = dict(holos=holos, orchid_levels=orchid_levels, buffers=int(awarded_buffer_pattern))
   # Handle Prestige Advancement
   if prestige_after > prestige_before:
     await award_special_badge_prestige_echoes(member, prestige_after)
-    await post_prestige_advancement_embed(member, level, prestige_after, badge_data, source_details, holos=holos)
+    await post_prestige_advancement_embed(member, level, prestige_after, badge_data, source_details, **rewards)
   # Handle Standard Level Ups
   else:
-    await post_level_up_embed(member, level, badge_data, source_details, holos=holos)
+    await post_level_up_embed(member, level, badge_data, source_details, **rewards)
 
   if awarded_buffer_pattern:
-    await post_buffer_pattern_acquired_embed(member, level, awarded_buffer_pattern)
+    await buffer_dm(member, awarded_buffer_pattern)
 
 
 async def post_badge_repair_embed(member: discord.User, badge_data: dict, reason: str = None):
