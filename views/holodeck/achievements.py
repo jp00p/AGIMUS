@@ -70,7 +70,8 @@ async def deliver(cursor, channel):
     batch = [r for r in pending if r["owner_id"] == owner][:6]
     awards = [json.loads(r["reward"]) for r in batch]
     for item,award in zip(batch,awards):
-      award["description"] = ACTIVE[item["milestone"]]["description"]
+      definition = ACTIVE[item["milestone"]]
+      award.update(title=definition["title"], description=definition["description"])
     await channel.send(**await notice(owner, awards))
     slots = ",".join(["%s"]*len(batch))
     await cursor.execute(f"""UPDATE holo_accomplishments SET announced_at=CURRENT_TIMESTAMP

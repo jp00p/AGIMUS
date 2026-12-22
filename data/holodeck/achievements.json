@@ -32312,8 +32312,8 @@
   {
     "id": "subset_4b1c1396fad2",
     "category": "Program collections",
-    "title": "The Captain's Table • First Watch",
-    "description": "Collect 10 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • First Watch",
+    "description": "Collect 10 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       10,
@@ -32629,8 +32629,8 @@
   {
     "id": "subset_08c943ca8e61",
     "category": "Program collections",
-    "title": "The Captain's Table • 25 Collected",
-    "description": "Collect 25 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       25,
@@ -32946,8 +32946,8 @@
   {
     "id": "subset_cdb82e1f188c",
     "category": "Program collections",
-    "title": "The Captain's Table • 50 Collected",
-    "description": "Collect 50 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       50,
@@ -33263,8 +33263,8 @@
   {
     "id": "subset_0baef3f3543d",
     "category": "Program collections",
-    "title": "The Captain's Table • 100 Collected",
-    "description": "Collect 100 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       100,
@@ -33580,8 +33580,8 @@
   {
     "id": "subset_24e9e9b55fc6",
     "category": "Program collections",
-    "title": "The Captain's Table • 200 Collected",
-    "description": "Collect 200 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       200,
@@ -33897,8 +33897,8 @@
   {
     "id": "subset_ed0bf0e0d1d9",
     "category": "Program collections",
-    "title": "The Captain's Table • 300 Collected",
-    "description": "Collect 300 distinct Holos from The Captain's Table.",
+    "title": "`The Captain's Table` • 300 Collected",
+    "description": "Collect 300 distinct Holos from `The Captain's Table`.",
     "kind": "subset",
     "value": [
       300,
@@ -34214,8 +34214,8 @@
   {
     "id": "set_bc4d3e8483e1",
     "category": "Program collections",
-    "title": "The Captain's Table • Complete",
-    "description": "Collect all 301 regular The Captain's Table Holos in the launch catalog.",
+    "title": "`The Captain's Table` • Complete",
+    "description": "Collect all 301 regular `The Captain's Table` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "angel_captain_crew",
@@ -34528,8 +34528,8 @@
   {
     "id": "subset_c58bbd0962ab",
     "category": "Program collections",
-    "title": "Warp Corps • First Watch",
-    "description": "Collect 10 distinct Holos from Warp Corps.",
+    "title": "`Warp Corps` • First Watch",
+    "description": "Collect 10 distinct Holos from `Warp Corps`.",
     "kind": "subset",
     "value": [
       10,
@@ -34760,8 +34760,8 @@
   {
     "id": "subset_0f060014e57c",
     "category": "Program collections",
-    "title": "Warp Corps • 25 Collected",
-    "description": "Collect 25 distinct Holos from Warp Corps.",
+    "title": "`Warp Corps` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Warp Corps`.",
     "kind": "subset",
     "value": [
       25,
@@ -34992,8 +34992,8 @@
   {
     "id": "subset_2312c5f01083",
     "category": "Program collections",
-    "title": "Warp Corps • 50 Collected",
-    "description": "Collect 50 distinct Holos from Warp Corps.",
+    "title": "`Warp Corps` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Warp Corps`.",
     "kind": "subset",
     "value": [
       50,
@@ -35224,8 +35224,8 @@
   {
     "id": "subset_b8925e74fd59",
     "category": "Program collections",
-    "title": "Warp Corps • 100 Collected",
-    "description": "Collect 100 distinct Holos from Warp Corps.",
+    "title": "`Warp Corps` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Warp Corps`.",
     "kind": "subset",
     "value": [
       100,
@@ -35456,8 +35456,8 @@
   {
     "id": "subset_e83d20a6c128",
     "category": "Program collections",
-    "title": "Warp Corps • 200 Collected",
-    "description": "Collect 200 distinct Holos from Warp Corps.",
+    "title": "`Warp Corps` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `Warp Corps`.",
     "kind": "subset",
     "value": [
       200,
@@ -35688,8 +35688,8 @@
   {
     "id": "set_59c49b0aa839",
     "category": "Program collections",
-    "title": "Warp Corps • Complete",
-    "description": "Collect all 216 regular Warp Corps Holos in the launch catalog.",
+    "title": "`Warp Corps` • Complete",
+    "description": "Collect all 216 regular `Warp Corps` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "airiam_human_crew",
@@ -35917,8 +35917,8 @@
   {
     "id": "subset_0da36689dd44",
     "category": "Program collections",
-    "title": "Tricorders Out • First Watch",
-    "description": "Collect 10 distinct Holos from Tricorders Out.",
+    "title": "`Tricorders Out` • First Watch",
+    "description": "Collect 10 distinct Holos from `Tricorders Out`.",
     "kind": "subset",
     "value": [
       10,
@@ -36181,8 +36181,8 @@
   {
     "id": "subset_3ddb6c2c12a0",
     "category": "Program collections",
-    "title": "Tricorders Out • 25 Collected",
-    "description": "Collect 25 distinct Holos from Tricorders Out.",
+    "title": "`Tricorders Out` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Tricorders Out`.",
     "kind": "subset",
     "value": [
       25,
@@ -36445,8 +36445,8 @@
   {
     "id": "subset_4557186cf1a6",
     "category": "Program collections",
-    "title": "Tricorders Out • 50 Collected",
-    "description": "Collect 50 distinct Holos from Tricorders Out.",
+    "title": "`Tricorders Out` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Tricorders Out`.",
     "kind": "subset",
     "value": [
       50,
@@ -36709,8 +36709,8 @@
   {
     "id": "subset_16fc6f6022b0",
     "category": "Program collections",
-    "title": "Tricorders Out • 100 Collected",
-    "description": "Collect 100 distinct Holos from Tricorders Out.",
+    "title": "`Tricorders Out` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Tricorders Out`.",
     "kind": "subset",
     "value": [
       100,
@@ -36973,8 +36973,8 @@
   {
     "id": "subset_85dbb2715b5e",
     "category": "Program collections",
-    "title": "Tricorders Out • 200 Collected",
-    "description": "Collect 200 distinct Holos from Tricorders Out.",
+    "title": "`Tricorders Out` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `Tricorders Out`.",
     "kind": "subset",
     "value": [
       200,
@@ -37237,8 +37237,8 @@
   {
     "id": "set_636ba8aea987",
     "category": "Program collections",
-    "title": "Tricorders Out • Complete",
-    "description": "Collect all 248 regular Tricorders Out Holos in the launch catalog.",
+    "title": "`Tricorders Out` • Complete",
+    "description": "Collect all 248 regular `Tricorders Out` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "adam_soong_crew",
@@ -37498,8 +37498,8 @@
   {
     "id": "subset_dc5992661918",
     "category": "Program collections",
-    "title": "Red Alert • First Watch",
-    "description": "Collect 10 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • First Watch",
+    "description": "Collect 10 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       10,
@@ -37902,8 +37902,8 @@
   {
     "id": "subset_8eff314b78d4",
     "category": "Program collections",
-    "title": "Red Alert • 25 Collected",
-    "description": "Collect 25 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       25,
@@ -38306,8 +38306,8 @@
   {
     "id": "subset_0e92f8979328",
     "category": "Program collections",
-    "title": "Red Alert • 50 Collected",
-    "description": "Collect 50 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       50,
@@ -38710,8 +38710,8 @@
   {
     "id": "subset_b472e17f3f1e",
     "category": "Program collections",
-    "title": "Red Alert • 100 Collected",
-    "description": "Collect 100 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       100,
@@ -39114,8 +39114,8 @@
   {
     "id": "subset_6964eabadbd8",
     "category": "Program collections",
-    "title": "Red Alert • 200 Collected",
-    "description": "Collect 200 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       200,
@@ -39518,8 +39518,8 @@
   {
     "id": "subset_8a23cda4ab93",
     "category": "Program collections",
-    "title": "Red Alert • 300 Collected",
-    "description": "Collect 300 distinct Holos from Red Alert.",
+    "title": "`Red Alert` • 300 Collected",
+    "description": "Collect 300 distinct Holos from `Red Alert`.",
     "kind": "subset",
     "value": [
       300,
@@ -39922,8 +39922,8 @@
   {
     "id": "set_c82da004b374",
     "category": "Program collections",
-    "title": "Red Alert • Complete",
-    "description": "Collect all 388 regular Red Alert Holos in the launch catalog.",
+    "title": "`Red Alert` • Complete",
+    "description": "Collect all 388 regular `Red Alert` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "adam_soong_crew",
@@ -40323,8 +40323,8 @@
   {
     "id": "subset_2e0684693e3d",
     "category": "Program collections",
-    "title": "After Hours • First Watch",
-    "description": "Collect 10 distinct Holos from After Hours.",
+    "title": "`After Hours` • First Watch",
+    "description": "Collect 10 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       10,
@@ -40797,8 +40797,8 @@
   {
     "id": "subset_f81fa0e9c172",
     "category": "Program collections",
-    "title": "After Hours • 25 Collected",
-    "description": "Collect 25 distinct Holos from After Hours.",
+    "title": "`After Hours` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       25,
@@ -41271,8 +41271,8 @@
   {
     "id": "subset_209a51959a90",
     "category": "Program collections",
-    "title": "After Hours • 50 Collected",
-    "description": "Collect 50 distinct Holos from After Hours.",
+    "title": "`After Hours` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       50,
@@ -41745,8 +41745,8 @@
   {
     "id": "subset_3ce35854de3b",
     "category": "Program collections",
-    "title": "After Hours • 100 Collected",
-    "description": "Collect 100 distinct Holos from After Hours.",
+    "title": "`After Hours` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       100,
@@ -42219,8 +42219,8 @@
   {
     "id": "subset_5d2389ea79a5",
     "category": "Program collections",
-    "title": "After Hours • 200 Collected",
-    "description": "Collect 200 distinct Holos from After Hours.",
+    "title": "`After Hours` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       200,
@@ -42693,8 +42693,8 @@
   {
     "id": "subset_cce023886030",
     "category": "Program collections",
-    "title": "After Hours • 300 Collected",
-    "description": "Collect 300 distinct Holos from After Hours.",
+    "title": "`After Hours` • 300 Collected",
+    "description": "Collect 300 distinct Holos from `After Hours`.",
     "kind": "subset",
     "value": [
       300,
@@ -43167,8 +43167,8 @@
   {
     "id": "set_ebe07a5192d3",
     "category": "Program collections",
-    "title": "After Hours • Complete",
-    "description": "Collect all 458 regular After Hours Holos in the launch catalog.",
+    "title": "`After Hours` • Complete",
+    "description": "Collect all 458 regular `After Hours` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "alexander_kalhyah_crew",
@@ -43638,8 +43638,8 @@
   {
     "id": "subset_93a4b9fb92be",
     "category": "Program collections",
-    "title": "Meanwhile... • First Watch",
-    "description": "Collect 10 distinct Holos from Meanwhile....",
+    "title": "`Meanwhile...` • First Watch",
+    "description": "Collect 10 distinct Holos from `Meanwhile...`.",
     "kind": "subset",
     "value": [
       10,
@@ -43933,8 +43933,8 @@
   {
     "id": "subset_3d854255f437",
     "category": "Program collections",
-    "title": "Meanwhile... • 25 Collected",
-    "description": "Collect 25 distinct Holos from Meanwhile....",
+    "title": "`Meanwhile...` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Meanwhile...`.",
     "kind": "subset",
     "value": [
       25,
@@ -44228,8 +44228,8 @@
   {
     "id": "subset_fe2e8d192f45",
     "category": "Program collections",
-    "title": "Meanwhile... • 50 Collected",
-    "description": "Collect 50 distinct Holos from Meanwhile....",
+    "title": "`Meanwhile...` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Meanwhile...`.",
     "kind": "subset",
     "value": [
       50,
@@ -44523,8 +44523,8 @@
   {
     "id": "subset_cc3536c3f0db",
     "category": "Program collections",
-    "title": "Meanwhile... • 100 Collected",
-    "description": "Collect 100 distinct Holos from Meanwhile....",
+    "title": "`Meanwhile...` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Meanwhile...`.",
     "kind": "subset",
     "value": [
       100,
@@ -44818,8 +44818,8 @@
   {
     "id": "subset_1741b0d36ce3",
     "category": "Program collections",
-    "title": "Meanwhile... • 200 Collected",
-    "description": "Collect 200 distinct Holos from Meanwhile....",
+    "title": "`Meanwhile...` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `Meanwhile...`.",
     "kind": "subset",
     "value": [
       200,
@@ -45113,8 +45113,8 @@
   {
     "id": "set_003c377b0a08",
     "category": "Program collections",
-    "title": "Meanwhile... • Complete",
-    "description": "Collect all 279 regular Meanwhile... Holos in the launch catalog.",
+    "title": "`Meanwhile...` • Complete",
+    "description": "Collect all 279 regular `Meanwhile...` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "abe_lincoln_crew",
@@ -45405,8 +45405,8 @@
   {
     "id": "subset_bace95890235",
     "category": "Program collections",
-    "title": "Fully Functional • First Watch",
-    "description": "Collect 10 distinct Holos from Fully Functional.",
+    "title": "`Fully Functional` • First Watch",
+    "description": "Collect 10 distinct Holos from `Fully Functional`.",
     "kind": "subset",
     "value": [
       10,
@@ -45549,8 +45549,8 @@
   {
     "id": "subset_22eadcbbda4e",
     "category": "Program collections",
-    "title": "Fully Functional • 25 Collected",
-    "description": "Collect 25 distinct Holos from Fully Functional.",
+    "title": "`Fully Functional` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Fully Functional`.",
     "kind": "subset",
     "value": [
       25,
@@ -45693,8 +45693,8 @@
   {
     "id": "subset_a1cf57e3d413",
     "category": "Program collections",
-    "title": "Fully Functional • 50 Collected",
-    "description": "Collect 50 distinct Holos from Fully Functional.",
+    "title": "`Fully Functional` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Fully Functional`.",
     "kind": "subset",
     "value": [
       50,
@@ -45837,8 +45837,8 @@
   {
     "id": "subset_e83cbb1d3884",
     "category": "Program collections",
-    "title": "Fully Functional • 100 Collected",
-    "description": "Collect 100 distinct Holos from Fully Functional.",
+    "title": "`Fully Functional` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Fully Functional`.",
     "kind": "subset",
     "value": [
       100,
@@ -45981,8 +45981,8 @@
   {
     "id": "set_b86cd3e45974",
     "category": "Program collections",
-    "title": "Fully Functional • Complete",
-    "description": "Collect all 128 regular Fully Functional Holos in the launch catalog.",
+    "title": "`Fully Functional` • Complete",
+    "description": "Collect all 128 regular `Fully Functional` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "agimus_crew",
@@ -46122,8 +46122,8 @@
   {
     "id": "subset_80f22e8f6782",
     "category": "Program collections",
-    "title": "Through the Looking Glass • First Watch",
-    "description": "Collect 10 distinct Holos from Through the Looking Glass.",
+    "title": "`Through the Looking Glass` • First Watch",
+    "description": "Collect 10 distinct Holos from `Through the Looking Glass`.",
     "kind": "subset",
     "value": [
       10,
@@ -46311,8 +46311,8 @@
   {
     "id": "subset_1caef324569f",
     "category": "Program collections",
-    "title": "Through the Looking Glass • 25 Collected",
-    "description": "Collect 25 distinct Holos from Through the Looking Glass.",
+    "title": "`Through the Looking Glass` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Through the Looking Glass`.",
     "kind": "subset",
     "value": [
       25,
@@ -46500,8 +46500,8 @@
   {
     "id": "subset_0e4018e1f2e3",
     "category": "Program collections",
-    "title": "Through the Looking Glass • 50 Collected",
-    "description": "Collect 50 distinct Holos from Through the Looking Glass.",
+    "title": "`Through the Looking Glass` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Through the Looking Glass`.",
     "kind": "subset",
     "value": [
       50,
@@ -46689,8 +46689,8 @@
   {
     "id": "subset_1e16766650cf",
     "category": "Program collections",
-    "title": "Through the Looking Glass • 100 Collected",
-    "description": "Collect 100 distinct Holos from Through the Looking Glass.",
+    "title": "`Through the Looking Glass` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Through the Looking Glass`.",
     "kind": "subset",
     "value": [
       100,
@@ -46878,8 +46878,8 @@
   {
     "id": "set_b79dbe946ec5",
     "category": "Program collections",
-    "title": "Through the Looking Glass • Complete",
-    "description": "Collect all 173 regular Through the Looking Glass Holos in the launch catalog.",
+    "title": "`Through the Looking Glass` • Complete",
+    "description": "Collect all 173 regular `Through the Looking Glass` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "alexander_kmtar_crew",
@@ -47064,8 +47064,8 @@
   {
     "id": "subset_a0cbfc239ee9",
     "category": "Program collections",
-    "title": "Strange Energies • First Watch",
-    "description": "Collect 10 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • First Watch",
+    "description": "Collect 10 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       10,
@@ -47389,8 +47389,8 @@
   {
     "id": "subset_1f5b5cf038c9",
     "category": "Program collections",
-    "title": "Strange Energies • 25 Collected",
-    "description": "Collect 25 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • 25 Collected",
+    "description": "Collect 25 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       25,
@@ -47714,8 +47714,8 @@
   {
     "id": "subset_50908b5f1add",
     "category": "Program collections",
-    "title": "Strange Energies • 50 Collected",
-    "description": "Collect 50 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • 50 Collected",
+    "description": "Collect 50 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       50,
@@ -48039,8 +48039,8 @@
   {
     "id": "subset_f05a61c66602",
     "category": "Program collections",
-    "title": "Strange Energies • 100 Collected",
-    "description": "Collect 100 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • 100 Collected",
+    "description": "Collect 100 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       100,
@@ -48364,8 +48364,8 @@
   {
     "id": "subset_68496986eb9a",
     "category": "Program collections",
-    "title": "Strange Energies • 200 Collected",
-    "description": "Collect 200 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • 200 Collected",
+    "description": "Collect 200 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       200,
@@ -48689,8 +48689,8 @@
   {
     "id": "subset_debf0b79b534",
     "category": "Program collections",
-    "title": "Strange Energies • 300 Collected",
-    "description": "Collect 300 distinct Holos from Strange Energies.",
+    "title": "`Strange Energies` • 300 Collected",
+    "description": "Collect 300 distinct Holos from `Strange Energies`.",
     "kind": "subset",
     "value": [
       300,
@@ -49014,8 +49014,8 @@
   {
     "id": "set_7f9502a8bfd0",
     "category": "Program collections",
-    "title": "Strange Energies • Complete",
-    "description": "Collect all 309 regular Strange Energies Holos in the launch catalog.",
+    "title": "`Strange Energies` • Complete",
+    "description": "Collect all 309 regular `Strange Energies` Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "abe_lincoln_crew",
@@ -150290,8 +150290,8 @@
   {
     "id": "run_a7269f961b30",
     "category": "Program runs",
-    "title": "To Boldly Go • First Run",
-    "description": "Run To Boldly Go at The Arch once.",
+    "title": "`To Boldly Go` • First Run",
+    "description": "Run `To Boldly Go` at The Arch once.",
     "kind": "run",
     "value": "all",
     "tier": "Optional",
@@ -150302,8 +150302,8 @@
   {
     "id": "run_dfd5631561f7",
     "category": "Program runs",
-    "title": "The Captain's Table • First Run",
-    "description": "Run The Captain's Table at The Arch once.",
+    "title": "`The Captain's Table` • First Run",
+    "description": "Run `The Captain's Table` at The Arch once.",
     "kind": "run",
     "value": "table",
     "tier": "Optional",
@@ -150314,8 +150314,8 @@
   {
     "id": "run_483850c27567",
     "category": "Program runs",
-    "title": "Warp Corps • First Run",
-    "description": "Run Warp Corps at The Arch once.",
+    "title": "`Warp Corps` • First Run",
+    "description": "Run `Warp Corps` at The Arch once.",
     "kind": "run",
     "value": "ops",
     "tier": "Optional",
@@ -150326,8 +150326,8 @@
   {
     "id": "run_a76ba5654520",
     "category": "Program runs",
-    "title": "Tricorders Out • First Run",
-    "description": "Run Tricorders Out at The Arch once.",
+    "title": "`Tricorders Out` • First Run",
+    "description": "Run `Tricorders Out` at The Arch once.",
     "kind": "run",
     "value": "science",
     "tier": "Optional",
@@ -150338,8 +150338,8 @@
   {
     "id": "run_60cf3bc4b35a",
     "category": "Program runs",
-    "title": "Red Alert • First Run",
-    "description": "Run Red Alert at The Arch once.",
+    "title": "`Red Alert` • First Run",
+    "description": "Run `Red Alert` at The Arch once.",
     "kind": "run",
     "value": "alert",
     "tier": "Optional",
@@ -150350,8 +150350,8 @@
   {
     "id": "run_500507787129",
     "category": "Program runs",
-    "title": "After Hours • First Run",
-    "description": "Run After Hours at The Arch once.",
+    "title": "`After Hours` • First Run",
+    "description": "Run `After Hours` at The Arch once.",
     "kind": "run",
     "value": "hours",
     "tier": "Optional",
@@ -150362,8 +150362,8 @@
   {
     "id": "run_ca5f745a2a88",
     "category": "Program runs",
-    "title": "Meanwhile... • First Run",
-    "description": "Run Meanwhile... at The Arch once.",
+    "title": "`Meanwhile...` • First Run",
+    "description": "Run `Meanwhile...` at The Arch once.",
     "kind": "run",
     "value": "promenade",
     "tier": "Optional",
@@ -150374,8 +150374,8 @@
   {
     "id": "run_ca7ee3830db3",
     "category": "Program runs",
-    "title": "Fully Functional • First Run",
-    "description": "Run Fully Functional at The Arch once.",
+    "title": "`Fully Functional` • First Run",
+    "description": "Run `Fully Functional` at The Arch once.",
     "kind": "run",
     "value": "fully",
     "tier": "Optional",
@@ -150386,8 +150386,8 @@
   {
     "id": "run_aa2a4859e55a",
     "category": "Program runs",
-    "title": "Through the Looking Glass • First Run",
-    "description": "Run Through the Looking Glass at The Arch once.",
+    "title": "`Through the Looking Glass` • First Run",
+    "description": "Run `Through the Looking Glass` at The Arch once.",
     "kind": "run",
     "value": "glass",
     "tier": "Optional",
@@ -150398,8 +150398,8 @@
   {
     "id": "run_4645a0497300",
     "category": "Program runs",
-    "title": "Strange Energies • First Run",
-    "description": "Run Strange Energies at The Arch once.",
+    "title": "`Strange Energies` • First Run",
+    "description": "Run `Strange Energies` at The Arch once.",
     "kind": "run",
     "value": "strange",
     "tier": "Optional",
