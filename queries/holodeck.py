@@ -3,13 +3,11 @@ import json
 from dataclasses import dataclass, field
 
 from queries import pattern_buffers
+from services.holodeck import achievements
 from queries.echelon_xp import xp_transaction
 from queries.trade_transactions import lock_trade_users, TradeConflict
 from services.holodeck.catalog import CAPTAIN, CARDS, PROGRAMS, TEAMS, FAMILIES, family, name, program_price, roll
 from utils.database import AgimusDB
-
-# Each approved key maps to a predicate over (roster, event, details) and reward metadata.
-MILESTONES = {}
 
 def require(condition, message):
   if not condition:
@@ -26,6 +24,12 @@ class Roster:
   titles: dict = field(default_factory=dict)
   wishes: dict = field(default_factory=dict)
   flags: dict = field(default_factory=dict)
+  auto_lock: bool = True
+  new_trade: str = "spares"
+
+  def bulk_targets(self, include_locked=False):
+    return {k:self.flags.get(k,"spares") for k in self.copies
+            if k != CAPTAIN and self.count(k) and (include_locked or self.flags.get(k) != "locked")}
 
   def count(self, key):
     return len(self.copies.get(key, ()))
@@ -46,7 +50,7 @@ class Roster:
     return max(0, self.count(key) - keep)
 
   async def save(self, db):
-    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags")}
+    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade")}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
       ON DUPLICATE KEY UPDATE preferences=%s
@@ -55,12 +59,7 @@ class Roster:
   async def log(self, db, kind, details, receipt=None):
     await db.execute("INSERT INTO holo_events(owner_id,event_type,details,receipt) VALUES (%s,%s,%s,%s)",
                      (self.owner, kind, json.dumps(details), receipt))
-    for milestone, (eligible, reward) in MILESTONES.items():
-      if eligible(self, kind, details):
-        await db.execute("""
-          INSERT INTO holo_accomplishments(owner_id,milestone,reward) VALUES (%s,%s,%s)
-          ON DUPLICATE KEY UPDATE milestone=milestone
-        """, (self.owner, milestone, json.dumps(reward)))
+    await achievements.record(db, self, kind, details)
 
   async def receive(self, db, key, source, *, instance=None, **extra):
     group = family(key)
@@ -73,6 +72,11 @@ class Roster:
     if key not in self.archive:
       await db.execute("INSERT INTO holo_archive(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
       self.archive.add(key)
+    if key != CAPTAIN and not self.count(key):
+      if matched and self.auto_lock:
+        self.flags[key] = "locked"
+      elif self.new_trade != "spares":
+        self.flags[key] = self.new_trade
     self.copies.setdefault(key, []).append(instance)
     self.prime.setdefault(group, key)
     self.wishes.pop(key, None)
@@ -119,6 +123,7 @@ async def load(db, owner):
 async def read(owner):
   async with xp_transaction() as db:
     return await load(db, owner)
+
 
 async def recent(owner):
   async with AgimusDB(dictionary=True) as db:
@@ -181,7 +186,19 @@ async def edit(owner, action, **params):
     slot = params.get("slot")
     if key:
       require(key in r.copies, "That Holo is no longer on your roster.")
-    if action == "prime":
+    if action in ("flag", "bulk_trade", "new_trade"):
+      require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
+    if action == "auto_lock":
+      require(type(params["value"]) is bool, "Choose a Wishlist setting.")
+      r.auto_lock = params["value"]
+    elif action == "new_trade":
+      r.new_trade = params["value"]
+    elif action == "bulk_trade":
+      targets = r.bulk_targets(params["include_locked"])
+      require(targets and targets == params.pop("expected"), "Your collection changed. Review your trade settings again.")
+      r.flags.update(dict.fromkeys(targets, params["value"]))
+      params["count"] = len(targets)
+    elif action == "prime":
       r.prime[family(key)] = key
     elif action == "flag":
       require(key != CAPTAIN, "Captain DeSoto stays aboard.")
@@ -316,3 +333,40 @@ async def decide(owner, trade, action):
         await roster.save(db)
         await roster.log(db, "trade_complete", dict(trade=trade["id"], teams=roster.teams, gift=not all(sides)))
     await db.execute("UPDATE holo_trades SET status=%s WHERE id=%s", (action, trade["id"]))
+
+async def history_owners():
+  """Include existing accounts with Holodeck activity, even without a profile."""
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT h.owner_id FROM (
+                          SELECT owner_id FROM holo_profiles UNION SELECT owner_id FROM holo_archive
+                          UNION SELECT owner_id FROM holo_events UNION SELECT owner_id FROM holo_instances
+                          UNION SELECT owner_id FROM holo_accomplishments
+                        ) h JOIN users u ON u.discord_id=h.owner_id
+                        WHERE NOT EXISTS (SELECT 1 FROM holo_events e
+                          WHERE e.owner_id=h.owner_id AND e.receipt=%s)
+                        ORDER BY h.owner_id""", (achievements.HISTORY_RECEIPT,))
+    return [r["owner_id"] for r in await db.fetchall()]
+
+
+async def backfill_achievements(owner):
+  """Commit the history receipt and queued awards in the same transaction."""
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    receipt = (str(owner), achievements.HISTORY_RECEIPT)
+    await db.execute("SELECT id FROM holo_events WHERE owner_id=%s AND receipt=%s FOR UPDATE", receipt)
+    if await db.fetchone():
+      return
+    roster = await load(db, owner)
+    # The review build recorded silent unlocks with a timestamp and no delivery metadata.
+    await db.execute("SELECT milestone,reward FROM holo_accomplishments WHERE owner_id=%s", (owner,))
+    for item in await db.fetchall():
+      rule = achievements.ACTIVE.get(item["milestone"])
+      meta = json.loads(item["reward"])
+      if rule and "historical" not in meta and set(meta) == {"title","description"}:
+        meta.update(title=rule["title"], description=rule["description"], historical=True,
+                    art=achievements.artwork(rule, roster))
+        await db.execute("""UPDATE holo_accomplishments SET reward=%s,announced_at=NULL
+                            WHERE owner_id=%s AND milestone=%s""", (json.dumps(meta),owner,rule["id"]))
+    await achievements.record(db, roster)
+    await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
+                        VALUES (%s,'achievement_scan','{}',%s)""", receipt)

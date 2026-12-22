@@ -33,7 +33,7 @@ async def home(view):
   s, r, p = view.s, view.r, view.panel
   await view.picture("Wishlist", art.banner, "Wishlist")
   p.add_text("Keep track of the Holos you're looking for. Entries clear automatically as you complete them. "
-             "When you request a trade, matching Holos appear first.")
+             "✨ marks missing Wishlist matches. Use Wishlist Settings to manage automatic locks and trade availability.")
   p.add_text("**This Variant**: Only the exact Holo counts.\n"
              "**Any Variant**: The first version of a character you don't own counts.\n"
              "**All Missing**: Keep tracking the character until you own every variant.")
@@ -57,20 +57,29 @@ async def home(view):
       view.pages(len(entries))
   else:
     p.add_notices("### My Wishlist\nYour Wishlist is empty. Try Find a Holo and search for a favorite like Tasha Yar.")
+  p.add_row(view.go("Wishlist Settings", s.child("wish_settings"), PRIMARY))
   find = s.child("wish_find")
-  p.add_row(search(view, find), view.go("Browse Missing", find, PRIMARY),
+  p.add_row(search(view, find), view.go("Browse Missing", s.child("browse", wish_browse=True), PRIMARY),
             view.go("Program Guide", s.child("wish_programs"), disabled=not entries))
+
+
+def wishlist_home(screen):
+  from .hub import Screen
+  while screen and screen.kind != "wishlist":
+    screen = screen.back
+  return screen or Screen().child("wishlist")
 
 
 async def find(view):
   from .hub import matches, option, programs
   s, r, p = view.s, view.r, view.panel
-  pub.heading(p, "Wishlist: Find a Holo")
+  await view.section_header("Wishlist", f"{s.group} • Missing Variants" if s.group else "Browsing By: Variant")
   p.add_text("Only missing Holos appear here. Select a variant to track it or its character. "
              "✨ marks Holos that match your Wishlist.")
-  keys = sorted((k for k in CARDS if k != CAPTAIN and not r.count(k)
+  keys = [k for k in (FAMILIES[s.group] if s.group else CARDS) if k != CAPTAIN and not r.count(k)
                  and (s.program == "all" or s.program in memberships(k))
-                 and (not s.query or matches(k, s.query))), key=lambda k: (family(k).casefold(), name(k)))
+                 and (not s.query or matches(k, s.query))]
+  view.sort_grid(keys)
   if s.query:
     p.add_text(f"**Search**: **{discord.utils.escape_markdown(s.query)}**")
   page = min(s.page, max(0, (len(keys)-1)//20))
@@ -78,19 +87,19 @@ async def find(view):
   if here:
     captions = [name(k) for k in here]
     await view.picture(", ".join(captions), art.roster, here, captions, "Wishlist",
-                       art.grid_detail(view.i.user.display_name, len(keys), page), set(here))
+                       art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (), {k for k in here if r.wants(k)})
   else:
     p.add_notices("No missing Holos match. Try another search or clear your filters.")
   view.choose("Filter by Program", programs(s.program), lambda program: replace(s, program=program, page=0))
+  view.sort_menu()
   view.choose("Choose a Holo", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                for k in here], lambda k: s.child("wish_edit", key=k))
   view.pages(len(keys), search(view, s), view.go("Clear", replace(s, query="", program="all", page=0, picks={}),
                                                 disabled=not s.query and s.program == "all"))
-  p.add_row(view.go("My Wishlist", s.back, PRIMARY))
+  p.add_row(view.go("My Wishlist", wishlist_home(s), PRIMARY))
 
 
 async def edit(view):
-  from .hub import Screen
   s, r, p = view.s, view.r, view.panel
   group = family(s.key)
   unowned = missing(r, group)
@@ -103,8 +112,7 @@ async def edit(view):
     p.add_text("**Available in**: " + " • ".join(PROGRAMS[k][0] for k in ["all", *memberships(s.key)]))
   else:
     p.add_text(f"You already own **{name(s.key)}**.")
-  home_screen = (s.back if s.back.kind == "wishlist" else s.back.back if s.back.kind == "wish_find"
-                 else Screen().child("wishlist"))
+  home_screen = wishlist_home(s)
   options = [(s.key, "This Variant", f"Only {name(s.key)} counts.", s.key in unowned),
              ("any:"+group, "Any Variant", f"The first {group} you collect counts.", len(unowned) == len(keys)),
              ("missing:"+group, "All Missing", f"Track every missing {group} until your set is complete.", bool(unowned))]
@@ -153,4 +161,68 @@ async def guide(view):
     p.add_notices(f"Open `/holodeck` in {pub.location(DECK)} to run Programs and generate new Holos!")
 
 
-SCREENS = {"wishlist": home, "wish_find": find, "wish_edit": edit, "wish_programs": guide}
+TRADE_OPTIONS = {
+  "spares": ("Duplicates Only", "Keep one copy. You can still offer your last copy."),
+  "open": ("Any Copy", "Allow requests for your last copy, including a Prime."),
+  "locked": ("Locked", "Prevent offers and requests for every copy."),
+}
+
+
+async def settings(view):
+  from .hub import option
+  s, r, p = view.s, view.r, view.panel
+  pub.heading(p, "Wishlist Settings")
+  state = "On" if r.auto_lock else "Off"
+  p.add_text(f"### Auto-Lock Wishlist Matches • {state}\nWhen enabled, a new Wishlist match locks automatically. "
+             "Locked variants cannot be offered or requested. Turning this off leaves existing locks in place.")
+  p.add_row(view.go("Turn Auto-Lock Off" if r.auto_lock else "Turn Auto-Lock On",
+                    view.update(s, "auto_lock", value=not r.auto_lock), PRIMARY))
+  p.add_separator()
+  p.add_text("### New Variants\nChoose the default for future acquisitions. Existing variants keep their settings. "
+             "Auto-Lock takes priority when enabled.")
+  view.choose("Default trade availability", [option(k,label,desc,k == r.new_trade)
+              for k,(label,desc) in TRADE_OPTIONS.items()],
+              lambda value: view.update(s,"new_trade",value=value), remember=False)
+  all_flags = r.bulk_targets(True)
+  p.add_notices("### Bulk Trade Settings\n" +
+                " • ".join(f"**{label}** {list(all_flags.values()).count(k)}" for k,(label,_) in TRADE_OPTIONS.items()) +
+                "\n\nChoose how crewmates can request your current Holos. Review how many variants will change before applying.")
+  if all_flags:
+    view.choose("Change trade availability", [option(k,label,desc) for k,(label,desc) in TRADE_OPTIONS.items()],
+                lambda value: s.child("wish_confirm", key=value), remember=False)
+  else:
+    p.add_text("No tradable variants yet.")
+
+
+async def confirm_trade(view):
+  s, r, p = view.s, view.r, view.panel
+  label, desc = TRADE_OPTIONS[s.key]
+  pub.heading(p, "Review Trade Settings")
+  all_flags = r.bulk_targets(True)
+  unlocked = r.bulk_targets()
+  locked = len(all_flags)-len(unlocked)
+  p.add_text(f"## {label}\n{desc}\n\n**{len(unlocked)}** unlocked variants • **{locked}** locked variants. "
+             "This only changes your current collection. Pending trades are checked again at acceptance.")
+
+  def apply(include_locked):
+    targets = all_flags if include_locked else unlocked
+    changed = sum(v != s.key for v in targets.values())
+
+    async def save(i):
+      await db.edit(i.user.id, "bulk_trade", value=s.key, include_locked=include_locked, expected=targets)
+      return s.back, f"Updated **{changed}** variant{'s' if changed != 1 else ''} to **{label}**."
+
+    button = "Apply to Unlocked" if not include_locked else "Apply to All"
+    return view.go(f"{button} ({changed})", save, discord.ButtonStyle.danger if include_locked else PRIMARY,
+                   disabled=not changed)
+
+  if s.key == "locked":
+    p.add_row(apply(False))
+  elif locked:
+    p.add_notices("⚠️ **Apply to All** removes every existing lock, including automatic Wishlist locks.")
+    p.add_row(apply(False),apply(True))
+  else:
+    p.add_row(apply(False))
+
+
+SCREENS = {"wish_settings": settings, "wish_confirm": confirm_trade, "wishlist": home, "wish_find": find, "wish_edit": edit, "wish_programs": guide}

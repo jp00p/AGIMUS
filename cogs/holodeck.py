@@ -1,3 +1,6 @@
+import asyncio
+import logging
+
 import discord
 from discord.ext import commands, tasks
 
@@ -5,8 +8,8 @@ from common.channel_utils import get_channel_id
 from queries import holodeck as db
 from utils.database import AgimusDB
 from views.holodeck.hub import Hub, Screen
-from views.holodeck.public import heading, persistent_controls, public, GOLD, OpenHolodeck
-from views.shared.components import BadgeContainer
+from views.holodeck.public import persistent_controls
+from views.holodeck.achievements import deliver
 
 
 class Holodeck(commands.Cog):
@@ -31,34 +34,31 @@ class Holodeck(commands.Cog):
     if self.launcher is None:
       self.launcher = persistent_controls()
       self.bot.add_view(self.launcher)
-    if db.MILESTONES and not self.announcements.is_running():
+    if not self.history.is_running():
+      self.history.start()
+    if not self.announcements.is_running():
       self.announcements.start()
 
   def cog_unload(self):
+    self.history.cancel()
     self.announcements.cancel()
     if self.launcher:
       self.launcher.stop()
 
-  @tasks.loop(minutes=1)
+  @tasks.loop(hours=24)
+  async def history(self):
+    """Resume unfinished historical scans after a restart."""
+    for owner in await db.history_owners():
+      await db.backfill_achievements(owner)
+      await asyncio.sleep(0.25)
+
+  @tasks.loop(seconds=15)
   async def announcements(self):
-    """Only approved milestones can produce a public notice."""
     channel = self.bot.get_channel(get_channel_id("holodeck-4"))
-    if not channel:
+    if channel is None:
       return
     async with AgimusDB(dictionary=True) as cursor:
-      await cursor.execute("""SELECT owner_id, milestone FROM holo_accomplishments
-                              WHERE announced_at IS NULL ORDER BY earned_at LIMIT 10""")
-      pending = await cursor.fetchall()
-    for row in pending:
-      key = row["milestone"]
-      if key not in db.MILESTONES:
-        continue
-      owner = discord.Object(id=int(row["owner_id"]))
-      card = BadgeContainer(color=GOLD)
-      heading(card, "Holodeck Accomplishment!")
-      card.add_text(f"<@{owner.id}> unlocked **{db.MILESTONES[key][1]['title']}**!")
-      card.add_row(OpenHolodeck())
-      await channel.send(view=public(card), allowed_mentions=discord.AllowedMentions(users=[owner], roles=False, everyone=False))
-      async with AgimusDB() as cursor:
-        await cursor.execute("""UPDATE holo_accomplishments SET announced_at=CURRENT_TIMESTAMP
-                                WHERE owner_id=%s AND milestone=%s""", (row["owner_id"], key))
+      try:
+        await deliver(cursor, channel)
+      except discord.HTTPException:
+        logging.exception("Holodeck achievement delivery failed. The batch remains queued.")
