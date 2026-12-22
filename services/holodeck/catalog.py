@@ -15,7 +15,7 @@ def rarity_label(rank):
 
 
 # Weights in basis points. Programs without Unobtanium retain the original Common odds.
-WEIGHTS = (4595, 2800, 1600, 800, 200, 5)
+WEIGHTS = (4575, 2800, 1600, 800, 200, 25)
 BASE_WEIGHTS = (WEIGHTS[0] + WEIGHTS[-1], *WEIGHTS[1:-1])
 PROGRAMS = {
   "all": ("To Boldly Go", "Space. The final frontier. Seek out new life and explore strange new forms.", "All ordinary Holos across all Programs."),
@@ -66,7 +66,7 @@ def program_price(program):
 
 
 def roll(program, discovered):
-  # Reserve five basis points from Common only in Programs with eligible variants.
+  # Reserve 25 basis points from Common only in Programs with eligible variants.
   if POOLS[program]["Unobtanium"]:
     rank = random.choices(RARITIES[1:], weights=WEIGHTS)[0]
   else:
