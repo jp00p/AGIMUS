@@ -44,10 +44,7 @@ class Roster:
             or ("missing:" + group in self.wishes and key not in self.copies))
 
   def available(self, key):
-    if key == CAPTAIN or self.flags.get(key) == "locked":
-      return 0
-    keep = 0 if self.flags.get(key) == "open" else 1
-    return max(0, self.count(key) - keep)
+    return requestable(key, self.count(key), self.flags.get(key))
 
   async def save(self, db):
     prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade")}
@@ -244,10 +241,13 @@ async def edit(owner, action, **params):
     await r.save(db)
     await r.log(db, action, dict(params, teams=r.teams) if team else params)
 
+MAX_VARIANTS = 5
+
+
 def describe(r, quantities, outgoing):
   """Freeze selected copies, last-copy warnings and the consequences for current assignments."""
   lines = []
-  require(len(quantities) <= 5, "Use up to five variants per side.")
+  require(len(quantities) <= MAX_VARIANTS, "Use up to five variants per side.")
   for key, qty in sorted(quantities.items()):
     limit = r.count(key) if outgoing and r.flags.get(key) != "locked" else r.available(key)
     require(key != CAPTAIN and 1 <= qty <= min(10, limit), f"{name(key)} is no longer available in that quantity.")
@@ -266,16 +266,80 @@ def terms(a, b, offer, request):
   require(not set(offer).intersection(request), "Remove matching variants from one side.")
   return [describe(a, offer, True), describe(b, request, False)]
 
-async def send_trade(owner, partner, offer, request, reviewed):
+async def send_trade(owner, partner, offer, request, reviewed, *, mutual=False):
   async with xp_transaction() as db:
     await lock_trade_users(db, owner, partner)
     a, b = await load(db, owner), await load(db, partner)
+    if mutual:
+      require_mutual(a, b, offer, request)
     require(terms(a, b, offer, request) == reviewed, "The trade changed. Review it again.")
     await db.execute("SELECT id FROM holo_trades WHERE sender=%s AND status='active'", (a.owner,))
     require(not await db.fetchone(), "Review your outgoing trade first.")
     await db.execute("INSERT INTO holo_trades(sender,recipient,terms) VALUES (%s,%s,%s)",
                      (a.owner, b.owner, json.dumps(reviewed)))
     return db.lastrowid
+
+def requestable(key, copies, setting):
+  if key == CAPTAIN or setting == "locked":
+    return 0
+  return max(0, copies - (0 if setting == "open" else 1))
+
+
+def matches_wish(giver, receiver, key, quantity=1):
+  return giver.available(key) >= quantity and not receiver.count(key) and receiver.wants(key)
+
+
+def require_mutual(a, b, offer, request):
+  require(any(matches_wish(a, b, k, n) for k,n in offer.items()) and
+          any(matches_wish(b, a, k, n) for k,n in request.items()),
+          "Both sides need an available Wishlist match. Refresh matches or start a regular trade.")
+
+
+def matched_variants(giver, receiver):
+  keys = (k for k in giver.copies if k in CARDS and matches_wish(giver, receiver, k))
+  return sorted(keys, key=lambda k: (name(k).casefold(), k))
+
+
+async def wishlist_matches(roster):
+  """Group reciprocal matches by owner using the same request limits in both directions."""
+  offered = [k for k in roster.copies if k in CARDS and roster.available(k)]
+  if not roster.wishes or not offered:
+    return []
+  wanted = [k for k in CARDS if k != CAPTAIN and not roster.count(k) and roster.wants(k)]
+  if not wanted:
+    return []
+  slots = ",".join(["%s"] * len(wanted))
+  async with AgimusDB(dictionary=True) as cursor:
+    await cursor.execute(f"""
+      SELECT p.owner_id, p.preferences FROM holo_profiles p
+      WHERE p.owner_id <> %s AND EXISTS (
+        SELECT 1 FROM holo_instances i WHERE i.owner_id=p.owner_id AND i.symbol IN ({slots})
+      )
+    """, (roster.owner, *wanted))
+    partners = {}
+    for row in await cursor.fetchall():
+      prefs = json.loads(row["preferences"])
+      if prefs.get("wishes"):
+        owner = str(row["owner_id"])
+        partners[owner] = Roster(owner, **prefs)
+    if not partners:
+      return []
+    owners = ",".join(["%s"] * len(partners))
+    symbols = ",".join(["%s"] * (len(wanted) + len(offered)))
+    await cursor.execute(f"""SELECT owner_id, symbol, COUNT(*) AS copies FROM holo_instances
+                             WHERE owner_id IN ({owners}) AND symbol IN ({symbols})
+                             GROUP BY owner_id, symbol""", (*partners, *wanted, *offered))
+    for row in await cursor.fetchall():
+      partners[str(row["owner_id"])].copies[row["symbol"]] = range(row["copies"])
+  matches = []
+  for owner, other in partners.items():
+    give = matched_variants(roster, other)
+    if give:
+      get = matched_variants(other, roster)
+      if get:
+        matches.append((owner, give, get))
+  return matches
+
 
 async def trades(owner):
   async with AgimusDB(dictionary=True) as db:
