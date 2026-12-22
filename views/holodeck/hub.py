@@ -12,6 +12,7 @@ from common.config_utils import config
 from queries import holodeck as db, pattern_buffers
 from queries.trade_transactions import TradeConflict
 from rendering.holodeck import cards as art
+from services.holodeck.portraits import default_portrait
 from services.holodeck.catalog import (
   CAPTAIN, CARDS, FAMILIES, PROGRAMS, RARITIES, TEAMS, TITLES, family, memberships, name, program_price, rarity_label
 )
@@ -124,10 +125,7 @@ def owned_variants(roster, key):
 
 def representatives(roster, keys):
   """Filter by matching variants first, then choose a stable portrait for each character."""
-  def rank(key):
-    return RARITIES.index(CARDS[key]["rarity"]), name(key).casefold(), key
-
-  return [roster.prime.get(group) or min(FAMILIES[group], key=rank)
+  return [roster.prime.get(group) or default_portrait(group)
           for group in dict.fromkeys(map(family, keys))]
 
 
@@ -528,7 +526,7 @@ class Hub(PrivateView):
       }[s.mode]
     mark_primes = bool(s.group) or (roster and (characters or s.mode in ("owned", "catalog")))
     if mark_primes:
-      help_text += " ⭐ marks your Prime."
+      help_text += " A gold star marks your Prime."
     if roster or s.group:
       help_text += " ✨ marks missing Wishlist matches."
     if s.side:
@@ -711,7 +709,7 @@ class Hub(PrivateView):
         p.add_notices("Assign a crew member to preview your Bridge Crew.")
       return
     await self.section_header(TITLES[team])
-    p.add_text("Choose a station to assign, swap, or clear a Holo. Pin a specific variant or follow your Prime. "
+    p.add_text("Different variants of a character can serve together. Each variant can occupy one station. "
                "Use View Layout to preview your group portrait before posting." if team == "bridge"
                else "Choose a position to add, move, or remove a favorite. Different variants of the same character can join the Club.")
     p.add_separator()
@@ -758,13 +756,30 @@ class Hub(PrivateView):
     p.add_text(name(s.key))
     await self.picture(name(s.key), art.single, s.key, await art.owner_plate(self.i.user))
     assign = partial(self.update, s.back.back.back, "seat", team=s.team, slot=s.slot, key=s.key)
-    controls = [self.go("Pin This Variant", assign(pin=True), PRIMARY)]
+    choices = [("Pin This Variant", True, s.key)]
     if s.team == "bridge":
       p.add_text("**Pin This Variant** keeps this exact Holo at the station. **Follow Prime** updates the assignment when you change this character's Prime.")
       prime = self.r.prime.get(family(s.key))
       if prime:
         p.add_text(f"**Current Prime:** {name(prime)}")
-        controls.append(self.go("Follow Prime", assign(pin=False), PRIMARY))
+        choices.append(("Follow Prime", False, prime))
     else:
       p.add_text("Pin this variant to keep it in the Club even if your Prime changes.")
+
+    controls = []
+    current = self.r.lineup(s.team)[TEAMS[s.team].index(s.slot)]
+    warned = set()
+    for label, pin, target in choices:
+      expected = (self.r.teams[s.team].copy(), target)
+      controls.append(self.go(label, assign(pin=pin, expected=expected), PRIMARY))
+      source = self.r.assigned_slot(s.team, target)
+      if source and source != s.slot and target not in warned:
+        warned.add(target)
+        action = f"**{label}**" if len({k for _, _, k in choices}) > 1 else "This assignment"
+        notice = f"⚠️ {action} will move **{name(target)}** from **{source}** to **{s.slot}**."
+        if current:
+          notice += f" **{name(current)}** will take **{source}**."
+        else:
+          notice += f" **{source}** will be open."
+        p.add_notices(notice)
     p.add_row(*controls)

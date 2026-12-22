@@ -38,16 +38,30 @@ class Roster:
     return [self.teams[team].get(slot, {}).get("pin") or
             self.prime.get(self.teams[team].get(slot, {}).get("family")) for slot in TEAMS[team]]
 
+  def assigned_slot(self, team, key):
+    return next((slot for slot, current in zip(TEAMS[team], self.lineup(team)) if current == key), None)
+
+  def prime_conflict(self, key):
+    group = family(key)
+    return self.assigned_slot("bridge", key) and any(
+      seat["family"] == group and not seat["pin"] for seat in self.teams["bridge"].values()
+    ) and self.prime.get(group) != key
+
+  def clear_overlapping_followers(self):
+    # A replacement Prime after a trade may already occupy a pinned station.
+    bridge = self.teams["bridge"]
+    pinned = {seat["pin"] for seat in bridge.values() if seat["pin"]}
+    for slot, seat in list(bridge.items()):
+      if not seat["pin"] and self.prime.get(seat["family"]) in pinned:
+        del bridge[slot]
+
   def wants(self, key):
     group = family(key)
     return (key in self.wishes or ("any:" + group in self.wishes and group not in self.prime)
             or ("missing:" + group in self.wishes and key not in self.copies))
 
   def available(self, key):
-    if key == CAPTAIN or self.flags.get(key) == "locked":
-      return 0
-    keep = 0 if self.flags.get(key) == "open" else 1
-    return max(0, self.count(key) - keep)
+    return requestable(key, self.count(key), self.flags.get(key))
 
   async def save(self, db):
     prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade")}
@@ -118,6 +132,7 @@ async def load(db, owner):
       for slot, seat in list(slots.items()):
         if seat["pin"] == key or (seat["family"] == group and group not in roster.prime):
           del slots[slot]
+  roster.clear_overlapping_followers()
   return roster
 
 async def read(owner):
@@ -199,6 +214,8 @@ async def edit(owner, action, **params):
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
     elif action == "prime":
+      require(not r.prime_conflict(key),
+              "This variant is pinned on the Bridge. Pin the station following this character's Prime or clear one of the two stations first.")
       r.prime[family(key)] = key
     elif action == "flag":
       require(key != CAPTAIN, "Captain DeSoto stays aboard.")
@@ -225,12 +242,20 @@ async def edit(owner, action, **params):
     elif action == "seat":
       require(slot in TEAMS[team], "Choose a valid position.")
       cast = r.teams[team]
-      cast.pop(slot, None)
       if key:
-        require(team != "bridge" or all(v["family"] != family(key) for v in cast.values()),
-                "That character already serves on the Bridge.")
-        require(team != "club" or key not in r.lineup(team), "That variant is already in the Club.")
-        cast[slot] = {"family": family(key), "pin": key if team == "club" or params["pin"] else None}
+        pin = team == "club" or params["pin"]
+        target = key if pin else r.prime.get(family(key))
+        require(target and r.count(target), "Choose an owned variant.")
+        if "expected" in params:
+          require(params.pop("expected") == (cast, target), "The lineup or Prime changed. Review the assignment again.")
+        source = r.assigned_slot(team, target)
+        if source and source != slot:
+          cast.pop(source)
+          if slot in cast:
+            cast[source] = cast[slot]
+        cast[slot] = {"family": family(key), "pin": target if pin else None}
+      else:
+        cast.pop(slot, None)
     elif action == "swap":
       other = params["other"]
       cast = r.teams[team]
@@ -244,10 +269,13 @@ async def edit(owner, action, **params):
     await r.save(db)
     await r.log(db, action, dict(params, teams=r.teams) if team else params)
 
+MAX_VARIANTS = 5
+
+
 def describe(r, quantities, outgoing):
   """Freeze selected copies, last-copy warnings and the consequences for current assignments."""
   lines = []
-  require(len(quantities) <= 5, "Use up to five variants per side.")
+  require(len(quantities) <= MAX_VARIANTS, "Use up to five variants per side.")
   for key, qty in sorted(quantities.items()):
     limit = r.count(key) if outgoing and r.flags.get(key) != "locked" else r.available(key)
     require(key != CAPTAIN and 1 <= qty <= min(10, limit), f"{name(key)} is no longer available in that quantity.")
@@ -266,16 +294,80 @@ def terms(a, b, offer, request):
   require(not set(offer).intersection(request), "Remove matching variants from one side.")
   return [describe(a, offer, True), describe(b, request, False)]
 
-async def send_trade(owner, partner, offer, request, reviewed):
+async def send_trade(owner, partner, offer, request, reviewed, *, mutual=False):
   async with xp_transaction() as db:
     await lock_trade_users(db, owner, partner)
     a, b = await load(db, owner), await load(db, partner)
+    if mutual:
+      require_mutual(a, b, offer, request)
     require(terms(a, b, offer, request) == reviewed, "The trade changed. Review it again.")
     await db.execute("SELECT id FROM holo_trades WHERE sender=%s AND status='active'", (a.owner,))
     require(not await db.fetchone(), "Review your outgoing trade first.")
     await db.execute("INSERT INTO holo_trades(sender,recipient,terms) VALUES (%s,%s,%s)",
                      (a.owner, b.owner, json.dumps(reviewed)))
     return db.lastrowid
+
+def requestable(key, copies, setting):
+  if key == CAPTAIN or setting == "locked":
+    return 0
+  return max(0, copies - (0 if setting == "open" else 1))
+
+
+def matches_wish(giver, receiver, key, quantity=1):
+  return giver.available(key) >= quantity and not receiver.count(key) and receiver.wants(key)
+
+
+def require_mutual(a, b, offer, request):
+  require(any(matches_wish(a, b, k, n) for k,n in offer.items()) and
+          any(matches_wish(b, a, k, n) for k,n in request.items()),
+          "Both sides need an available Wishlist match. Refresh matches or start a regular trade.")
+
+
+def matched_variants(giver, receiver):
+  keys = (k for k in giver.copies if k in CARDS and matches_wish(giver, receiver, k))
+  return sorted(keys, key=lambda k: (name(k).casefold(), k))
+
+
+async def wishlist_matches(roster):
+  """Group reciprocal matches by owner using the same request limits in both directions."""
+  offered = [k for k in roster.copies if k in CARDS and roster.available(k)]
+  if not roster.wishes or not offered:
+    return []
+  wanted = [k for k in CARDS if k != CAPTAIN and not roster.count(k) and roster.wants(k)]
+  if not wanted:
+    return []
+  slots = ",".join(["%s"] * len(wanted))
+  async with AgimusDB(dictionary=True) as cursor:
+    await cursor.execute(f"""
+      SELECT p.owner_id, p.preferences FROM holo_profiles p
+      WHERE p.owner_id <> %s AND EXISTS (
+        SELECT 1 FROM holo_instances i WHERE i.owner_id=p.owner_id AND i.symbol IN ({slots})
+      )
+    """, (roster.owner, *wanted))
+    partners = {}
+    for row in await cursor.fetchall():
+      prefs = json.loads(row["preferences"])
+      if prefs.get("wishes"):
+        owner = str(row["owner_id"])
+        partners[owner] = Roster(owner, **prefs)
+    if not partners:
+      return []
+    owners = ",".join(["%s"] * len(partners))
+    symbols = ",".join(["%s"] * (len(wanted) + len(offered)))
+    await cursor.execute(f"""SELECT owner_id, symbol, COUNT(*) AS copies FROM holo_instances
+                             WHERE owner_id IN ({owners}) AND symbol IN ({symbols})
+                             GROUP BY owner_id, symbol""", (*partners, *wanted, *offered))
+    for row in await cursor.fetchall():
+      partners[str(row["owner_id"])].copies[row["symbol"]] = range(row["copies"])
+  matches = []
+  for owner, other in partners.items():
+    give = matched_variants(roster, other)
+    if give:
+      get = matched_variants(other, roster)
+      if get:
+        matches.append((owner, give, get))
+  return matches
+
 
 async def trades(owner):
   async with AgimusDB(dictionary=True) as db:
@@ -330,6 +422,7 @@ async def decide(owner, trade, action):
           for slot, seat in list(cast.items()):
             if seat["family"] not in roster.prime:
               del cast[slot]
+        roster.clear_overlapping_followers()
         await roster.save(db)
         await roster.log(db, "trade_complete", dict(trade=trade["id"], teams=roster.teams, gift=not all(sides)))
     await db.execute("UPDATE holo_trades SET status=%s WHERE id=%s", (action, trade["id"]))

@@ -20,6 +20,7 @@ class Draft:
   partner: str
   offer: dict = field(default_factory=dict)
   request: dict = field(default_factory=dict)
+  mutual: bool = False
 
 
 def limit(roster, key, side):
@@ -125,6 +126,9 @@ async def trade(v):
 
   select.callback = start
   p.add_labeled_select("New Trade", select)
+  matches = await member_matches(v)
+  p.add_text("Wishlist matches appear when you each have a Holo the other wants and can request.")
+  p.add_row(v.go("View Wishlists Matches", s.child("trade_matches"), PRIMARY, disabled=not matches))
   if outgoing:
     p.add_text("Review or cancel your outgoing trade before starting another.")
   if pending:
@@ -149,10 +153,73 @@ async def trade(v):
     p.add_notices("## Active Trades\nYou have no active offers.")
 
 
+async def member_matches(v):
+  matches = []
+  for owner, give, get in await db.wishlist_matches(v.r):
+    member = v.i.guild.get_member(int(owner))
+    if member and not member.bot and owner != v.actor:
+      matches.append((member, give, get))
+  return sorted(matches, key=lambda row: (row[0].display_name.casefold(), row[0].id))
+
+
+async def trade_matches(v):
+  from .hub import option
+  channel(v.i)
+  s, p = v.s, v.panel
+  await v.section_header(TITLE, "Wishlist Matches")
+  matches = await member_matches(v)
+  if not matches:
+    p.add_text("No mutual Wishlist matches are available right now.")
+    p.add_row(v.go("Refresh", replace(s, page=0)))
+    return
+  outgoing = any(t["sender"] == v.actor for t in await db.trades(v.actor))
+  page = min(s.page, (len(matches)-1)//20)
+  here = matches[page*20:page*20+20]
+  p.add_text("Review or cancel your outgoing trade before starting another." if outgoing else
+             "Choose a crewmate to include one copy of each matching variant. Each side takes up to five, "
+             "in alphabetical order. You can edit the draft before sending.")
+  lines, options = [], []
+  for index, (member, give, get) in enumerate(here, 1):
+    counts = f"Give {len(give)} • Get {len(get)}"
+    lines.append(f"{index}. {member.mention} • {counts}")
+    options.append(option(index, f"{index}. {member.display_name}", counts))
+  for offset in range(0, len(lines), 10):
+    p.add_notices("\n".join(lines[offset:offset+10]))
+
+  def select(value):
+    member = here[int(value)-1][0]
+
+    async def start(i):
+      channel(i)
+      partner = i.guild.get_member(member.id)
+      db.require(partner and not partner.bot, "This crewmate is no longer available.")
+      db.require(not any(t["sender"] == v.actor for t in await db.trades(v.actor)),
+                 "Review your outgoing trade before starting another.")
+      current = await db.read(v.actor)
+      other = await db.read(member.id)
+      give = db.matched_variants(current, other)
+      get = db.matched_variants(other, current)
+      d = Draft(str(member.id), offer=dict.fromkeys(give[:db.MAX_VARIANTS], 1),
+                request=dict.fromkeys(get[:db.MAX_VARIANTS], 1), mutual=True)
+      db.require_mutual(current, other, d.offer, d.request)
+      note = ""
+      if len(give) > db.MAX_VARIANTS or len(get) > db.MAX_VARIANTS:
+        note = f"Included {len(d.offer)} of {len(give)} offers and {len(d.request)} of {len(get)} requests."
+      return s.child("draft", draft=d), note
+
+    return start
+
+  if not outgoing:
+    v.choose("Choose a Wishlist Match", options, select, remember=False)
+  v.pages(len(matches), v.go("Refresh", replace(s, page=0)))
+
+
 async def draft(v):
   from .hub import option
   s, d, p = v.s, v.s.draft, v.panel
   await v.section_header(TITLE, f"Trade with <@{d.partner}>")
+  if d.mutual:
+    p.add_text("Keep at least one available Wishlist match on each side.")
   p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
   # Both removal menus and four thumbnail sections would require 42 components.
   compact = len(d.offer) + len(d.request) > 3
@@ -170,7 +237,7 @@ async def draft(v):
                remove, label=f"Edit {label}", remember=False)
     buttons.append(v.go(f"Add to {label}", s.child("grid", mode="owned", draft=d, side=side), PRIMARY))
   p.add_row(*buttons)
-  p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer or d.request)))
+  p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
 
 async def quantity(v):
@@ -205,7 +272,10 @@ async def review(v):
   channel(v.i)
   if d:
     sender, recipient = v.actor, d.partner
-    sides = db.terms(v.r, await db.read(recipient), d.offer, d.request)
+    other = await db.read(recipient)
+    if d.mutual:
+      db.require_mutual(v.r, other, d.offer, d.request)
+    sides = db.terms(v.r, other, d.offer, d.request)
   else:
     current = next((t for t in await db.trades(v.actor) if str(t["id"]) == s.key), None)
     db.require(current, "That trade is no longer active.")
@@ -235,7 +305,7 @@ async def review(v):
 
   async def send(i):
     channel(i)
-    await db.send_trade(sender, recipient, d.offer, d.request, sides)
+    await db.send_trade(sender, recipient, d.offer, d.request, sides, mutual=d.mutual)
     return await announce(i, sender, recipient, sides, "Holo Gift Offered" if gift else "Holo Trade Offered", True)
 
   def decide(action):
@@ -255,4 +325,4 @@ async def review(v):
     p.add_row(v.go("Decline", decide("declined"), DANGER), v.go(f"Accept {noun}", decide("accepted"), PRIMARY))
 
 
-SCREENS = {"trade": trade, "draft": draft, "review": review, "pending": review, "quantity": quantity}
+SCREENS = {"trade_matches": trade_matches, "trade": trade, "draft": draft, "review": review, "pending": review, "quantity": quantity}
