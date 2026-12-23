@@ -196,7 +196,7 @@ async def level_section(panel, items, files, controls):
       setting = {"locked": "Locked", "spares": "Duplicates Only", "open": "Any Copy"}[item["trade_setting"]]
       if item["auto_locked"]:
         setting = "Auto-locked from Wishlist"
-      text += f"\n\n-# {setting} • {item['requestable']} requestable"
+      text += f"\n\n-# Tradability: {setting} • {item['requestable']} requestable"
     if index == 4 and len(items) > 5:
       text += f"\nPlus {len(items) - 5} more in your Roster."
     if index == 0 and not compact:
@@ -206,8 +206,6 @@ async def level_section(panel, items, files, controls):
       panel.add_text(text, id=number)
   eligible = any(item["symbol"] != CAPTAIN for item in items[:5])
   controls.append(AddHoloToWishlist(disabled=not eligible))
-  if eligible:
-    controls.append(ManageHolo())
 
 
 async def introduce(channel, member, crystals):
