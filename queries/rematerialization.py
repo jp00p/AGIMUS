@@ -1,6 +1,7 @@
 """Inventory and saved selections for the Crystal Rematerializer."""
 from contextlib import asynccontextmanager
 
+from queries import pattern_buffers
 from queries.crystal_instances import db_select_random_crystal_type_by_rarity_rank
 from queries.crystal_trades import LOOSE, cancel_trades_using_crystals
 from queries.trade_transactions import TradeConflict, lock_trade_users, placeholders, trade_transaction
@@ -9,6 +10,13 @@ from utils.database import AgimusDB
 
 
 REQUIRED = 10
+BUFFER_PAYOUTS = {1: 1, 2: 2, 3: 4, 4: 8, 5: 15, 6: 30}
+
+
+def buffer_label(amount):
+  return f"{amount} Pattern Buffer{'s' if amount != 1 else ''}"
+
+
 CHANGED = "Your selection changed. Review it before continuing."
 SESSION = """
   SELECT s.id, s.status, src.rarity_rank, src.name AS source_name, src.emoji AS source_emoji,
@@ -18,14 +26,15 @@ SESSION = """
   JOIN crystal_ranks dst ON dst.id = s.target_rank_id
 """
 TIERS = f"""
-  SELECT src.id AS source_id, dst.id AS target_id, src.rarity_rank, src.name, src.emoji,
+  SELECT src.id AS source_id, COALESCE(dst.id, src.id) AS target_id, src.rarity_rank, src.name, src.emoji,
          dst.name AS target_name, COUNT(*) AS available
   FROM crystal_instances ci
   JOIN crystal_types ct ON ct.id = ci.crystal_type_id
   JOIN crystal_ranks src ON src.rarity_rank = ct.rarity_rank
-  JOIN crystal_ranks dst ON dst.rarity_rank = src.rarity_rank + 1
-  WHERE ci.owner_discord_id = %s AND {LOOSE}
+  LEFT JOIN crystal_ranks dst ON dst.rarity_rank = src.rarity_rank + 1
     AND EXISTS (SELECT 1 FROM crystal_types reward WHERE reward.rarity_rank = dst.rarity_rank)
+  WHERE ci.owner_discord_id = %s AND {LOOSE}
+    AND src.rarity_rank IN ({placeholders(BUFFER_PAYOUTS)})
   GROUP BY src.id, dst.id, src.rarity_rank, src.name, src.emoji, dst.name
   HAVING COUNT(*) >= %s ORDER BY src.rarity_rank
 """
@@ -33,7 +42,7 @@ TIERS = f"""
 
 async def tiers(owner):
   async with AgimusDB(dictionary=True) as db:
-    await db.execute(TIERS, (owner, REQUIRED))
+    await db.execute(TIERS, (owner, *BUFFER_PAYOUTS, REQUIRED))
     return await db.fetchall()
 
 
@@ -43,7 +52,7 @@ async def start(owner, rank):
     await db.execute("SELECT id FROM crystal_rematerializations WHERE user_discord_id = %s AND status = 'active'", (owner,))
     if await db.fetchone():
       raise TradeConflict("You already have a saved selection. Review it below.")
-    await db.execute(TIERS, (owner, REQUIRED))
+    await db.execute(TIERS, (owner, *BUFFER_PAYOUTS, REQUIRED))
     tier = next((r for r in await db.fetchall() if r["rarity_rank"] == rank), None)
     if not tier:
       raise TradeConflict("Your inventory changed. Choose an available rarity.")
@@ -151,10 +160,13 @@ async def add(owner, selection, type_id, quantity):
     """, [(selection["id"], row["id"]) for row in available])
 
 
-async def complete(owner, selection):
+async def complete(owner, selection, *, buffers=False):
   async with checked(owner, selection) as (db, rows):
     ids = tuple(row["crystal_instance_id"] for row in rows)
-    if len(ids) != REQUIRED or len(set(ids)) != REQUIRED or selection["target_rank"] != selection["rarity_rank"] + 1:
+    rank = selection["rarity_rank"]
+    if len(ids) != REQUIRED or len(set(ids)) != REQUIRED or rank not in BUFFER_PAYOUTS:
+      raise TradeConflict(CHANGED)
+    if not buffers and selection["target_rank"] != rank + 1:
       raise TradeConflict(CHANGED)
     await db.execute(f"""
       SELECT ci.id FROM crystal_instances ci
@@ -164,17 +176,26 @@ async def complete(owner, selection):
     """, (*ids, owner, selection["rarity_rank"]))
     if len(await db.fetchall()) != REQUIRED:
       raise TradeConflict("A selected Crystal is no longer available. Review your selection.")
-    reward = await db_select_random_crystal_type_by_rarity_rank(selection["target_rank"], cursor=db)
-    if not reward:
-      raise TradeConflict("There are no Crystals available at the next rarity.")
+    if not buffers:
+      reward = await db_select_random_crystal_type_by_rarity_rank(selection["target_rank"], cursor=db)
+      if not reward:
+        raise TradeConflict("There are no Crystals available at the next rarity.")
     await db.execute(f"UPDATE crystal_instances SET status = 'dematerialized' WHERE id IN ({placeholders(ids)})", ids)
     await db.executemany("""
       INSERT INTO crystal_instance_history (crystal_instance_id, event_type, to_user_id)
       VALUES (%s, 'dematerialized', %s)
     """, [(instance_id, owner) for instance_id in ids])
     canceled_trades = await cancel_trades_using_crystals(db, ids)
-    crystal = await create_new_crystal_instance(owner, reward["id"], "rematerialization", cursor=db.cursor)
+    if buffers:
+      payout = BUFFER_PAYOUTS[rank]
+      await pattern_buffers.credit(owner, payout, cursor=db)
+      # A completed same-rank exchange identifies a Buffer payout, never a Crystal upgrade.
+      await db.execute("UPDATE crystal_rematerializations SET target_rank_id=source_rank_id WHERE id=%s",
+                       (selection["id"],))
+      result = payout
+    else:
+      result = await create_new_crystal_instance(owner, reward["id"], "rematerialization", cursor=db.cursor)
     await db.execute("""
       UPDATE crystal_rematerializations SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = %s
     """, (selection["id"],))
-    return crystal, canceled_trades
+    return result, canceled_trades

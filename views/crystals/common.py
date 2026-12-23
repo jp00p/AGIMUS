@@ -7,7 +7,7 @@ SECTIONS = {
   "collection": ("Crystal Lab", "Attach a Crystal to a Badge or harmonize one you've already attached."),
   "crystalix": ("Crystalixes", "Vix Crystals on a Badge or manage your Crystalixes."),
   "replicate": ("Replicator", "Redeem Pattern Buffers for up to nine random Crystals at a time."),
-  "rematerialize": ("Rematerializer", "Exchange 10 Crystals of one rarity for a random Crystal of the next rarity."),
+  "rematerialize": ("Rematerializer", "Exchange 10 Crystals of one rarity for Pattern Buffers or a higher-rarity Crystal."),
   "auto": ("Auto Attach", "Work with a Badge set or manage rules for incoming Crystals."),
   "trading": ("Crystal Trading", "Swap Crystals with a crewmate or review incoming offers."),
 }

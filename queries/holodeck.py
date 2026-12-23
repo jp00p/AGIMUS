@@ -26,6 +26,11 @@ class Roster:
   flags: dict = field(default_factory=dict)
   auto_lock: bool = True
   new_trade: str = "spares"
+  character_defaults: dict = field(default_factory=dict)
+
+  def character_targets(self, group):
+    return {k: self.flags.get(k, "spares") for k in FAMILIES.get(group, ())
+            if k != CAPTAIN and self.count(k)}
 
   def bulk_targets(self, include_locked=False):
     return {k:self.flags.get(k,"spares") for k in self.copies
@@ -64,7 +69,7 @@ class Roster:
     return requestable(key, self.count(key), self.flags.get(key))
 
   async def save(self, db):
-    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade")}
+    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade", "character_defaults")}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
       ON DUPLICATE KEY UPDATE preferences=%s
@@ -89,8 +94,8 @@ class Roster:
     if key != CAPTAIN and not self.count(key):
       if matched and self.auto_lock:
         self.flags[key] = "locked"
-      elif self.new_trade != "spares":
-        self.flags[key] = self.new_trade
+      else:
+        self.flags[key] = self.character_defaults.get(group, self.new_trade)
     self.copies.setdefault(key, []).append(instance)
     self.prime.setdefault(group, key)
     self.wishes.pop(key, None)
@@ -99,6 +104,10 @@ class Roster:
       self.wishes.pop("missing:" + group, None)
     result = dict(symbol=key, instance=instance, label=label, source=source, matched=matched,
                   rarity=CARDS[key]["rarity"], character=group, prime=self.prime[group] == key, **extra)
+    if source == "level" and key != CAPTAIN:
+      result["trade_setting"] = self.flags.get(key, "spares")
+      result["requestable"] = self.available(key)
+      result["auto_locked"] = bool(matched and self.auto_lock and self.count(key) == 1)
     await self.log(db, "received", result, f"level:{extra['level']}" if source == "level" else None)
     return result
 
@@ -201,7 +210,7 @@ async def edit(owner, action, **params):
     slot = params.get("slot")
     if key:
       require(key in r.copies, "That Holo is no longer on your roster.")
-    if action in ("flag", "bulk_trade", "new_trade"):
+    if action in ("flag", "bulk_trade", "character_trade", "new_trade"):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
     if action == "auto_lock":
       require(type(params["value"]) is bool, "Choose a Wishlist setting.")
@@ -211,6 +220,15 @@ async def edit(owner, action, **params):
     elif action == "bulk_trade":
       targets = r.bulk_targets(params["include_locked"])
       require(targets and targets == params.pop("expected"), "Your collection changed. Review your trade settings again.")
+      r.flags.update(dict.fromkeys(targets, params["value"]))
+      params["count"] = len(targets)
+    elif action == "character_trade":
+      group = params["group"]
+      targets = r.character_targets(group)
+      require(targets and targets == params.pop("expected"), "Your collection changed. Review this character again.")
+      require(r.character_defaults.get(group) == params.pop("expected_default"),
+              "The character default changed. Review this character again.")
+      r.character_defaults[group] = params["value"]
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
     elif action == "prime":

@@ -34,9 +34,9 @@ async def home(view):
   await view.picture("Wishlist", art.banner, "Wishlist")
   p.add_text("Keep track of the Holos you're looking for. Entries clear automatically as you complete them. "
              "✨ marks missing Wishlist matches. Use Wishlist Settings to manage automatic locks and trade availability.")
-  p.add_text("**This Variant**: Only the exact Holo counts.\n"
-             "**Any Variant**: The first version of a character you don't own counts.\n"
-             "**All Missing**: Keep tracking the character until you own every variant.")
+  p.add_text("**This Variant**: Track this specific Holo.\n"
+             "**Any Variant**: Track the first variant you collect.\n"
+             "**All Missing**: Track every variant you haven't collected yet.")
   entries = sorted(r.wishes.items(), key=lambda pair: (family(pair[1]).casefold(), wish_label(*pair)))
   if entries:
     page = min(s.page, (len(entries)-1)//20)
@@ -58,8 +58,8 @@ async def home(view):
   else:
     p.add_notices("### My Wishlist\nYour Wishlist is empty. Try Find a Holo and search for a favorite like Tasha Yar.")
   p.add_row(view.go("Wishlist Settings", s.child("wish_settings"), PRIMARY))
-  find = s.child("wish_find")
-  p.add_row(search(view, find), view.go("Browse Missing", s.child("browse", wish_browse=True), PRIMARY),
+  find = s.child("grid", mode="catalog", by_character=True, wish_browse=True)
+  p.add_row(search(view, find), view.go("Browse Missing", find, PRIMARY),
             view.go("Program Guide", s.child("wish_programs"), disabled=not entries))
 
 
@@ -78,10 +78,10 @@ async def find(view):
              "✨ marks Holos that match your Wishlist.")
   keys = [k for k in (FAMILIES[s.group] if s.group else CARDS) if k != CAPTAIN and not r.count(k)
                  and (s.program == "all" or s.program in memberships(k))
-                 and (not s.query or matches(k, s.query))]
+                 and (not s.query or matches(k, s.query, s.search_by))]
   view.sort_grid(keys)
   if s.query:
-    p.add_text(f"**Search**: **{discord.utils.escape_markdown(s.query)}**")
+    p.add_text(f"**Active search • All Fields**: {discord.utils.escape_markdown(s.query)}")
   page = min(s.page, max(0, (len(keys)-1)//20))
   here = keys[20*page:20*page+20]
   if here:
@@ -89,11 +89,11 @@ async def find(view):
     await view.picture(", ".join(captions), art.roster, here, captions, "Wishlist",
                        art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (), {k for k in here if r.wants(k)})
   else:
-    p.add_notices("No missing Holos match. Try another search or clear your filters.")
+    await view.picture("No Results", art.no_results)
   view.choose("Filter by Program", programs(s.program), lambda program: replace(s, program=program, page=0))
+  view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
+                               for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
   view.sort_menu()
-  view.choose("Choose a Holo", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
-                               for k in here], lambda k: s.child("wish_edit", key=k))
   view.pages(len(keys), search(view, s), view.go("Clear", replace(s, query="", program="all", page=0, picks={}),
                                                 disabled=not s.query and s.program == "all"))
   p.add_row(view.go("My Wishlist", wishlist_home(s), PRIMARY))
@@ -162,9 +162,9 @@ async def guide(view):
 
 
 TRADE_OPTIONS = {
-  "spares": ("Duplicates Only", "Keep one copy. You can still offer your last copy."),
-  "open": ("Any Copy", "Allow requests for your last copy, including a Prime."),
-  "locked": ("Locked", "Prevent offers and requests for every copy."),
+  "spares": ("🔑 Duplicates Only", "Keep one copy. You can still offer your last copy."),
+  "open": ("🔓 Any Copy", "Allow requests for your last copy, including a Prime."),
+  "locked": ("🔒 Locked", "Prevent offers and requests for every copy."),
 }
 
 
@@ -178,7 +178,7 @@ async def settings(view):
   p.add_row(view.go("Turn Auto-Lock Off" if r.auto_lock else "Turn Auto-Lock On",
                     view.update(s, "auto_lock", value=not r.auto_lock), PRIMARY))
   p.add_separator()
-  p.add_text("### New Variants\nChoose the default for future acquisitions. Existing variants keep their settings. "
+  p.add_text("### New Variants\nThis default applies to new variants unless you set a character default in Roster. Existing variants keep their settings. "
              "Auto-Lock takes priority when enabled.")
   view.choose("Default trade availability", [option(k,label,desc,k == r.new_trade)
               for k,(label,desc) in TRADE_OPTIONS.items()],

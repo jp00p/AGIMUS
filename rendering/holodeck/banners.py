@@ -23,6 +23,12 @@ def symbol(draw, title, x, y, size, color, accent):
     for sign, tint in [(1, color), (-1, accent)]:
       shape = [(-.85,-.15),(.32,-.15),(.32,.05),(.85,-.29),(.32,-.63),(.32,-.42),(-.85,-.42)]
       draw.polygon(points([(sign*a, sign*b) for a,b in shape]), fill=tint)
+  elif title == "Database":
+    for top in (.32, -.15, -.62):
+      draw.ellipse(points([(-.94, top), (.94, top+.50)]), color)
+      draw.rectangle(points([(-.94, top), (.94, top+.25)]), color)
+      draw.ellipse(points([(-.94, top-.25), (.94, top+.25)]), INK)
+    draw.ellipse(points([(-.94, -.87), (.94, -.37)]), accent)
   elif title == "Roster":
     # A crew manifest with a portrait and three record lines.
     draw.rounded_rectangle(points([(-1.18,-.82),(1.18,.82)]), size*.19, INK, color, round(size*.075))
