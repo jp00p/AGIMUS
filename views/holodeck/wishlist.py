@@ -178,7 +178,7 @@ async def settings(view):
   p.add_row(view.go("Turn Auto-Lock Off" if r.auto_lock else "Turn Auto-Lock On",
                     view.update(s, "auto_lock", value=not r.auto_lock), PRIMARY))
   p.add_separator()
-  p.add_text("### New Variants\nChoose the default for future acquisitions. Existing variants keep their settings. "
+  p.add_text("### New Variants\nThis default applies to new variants unless you set a character default in Roster. Existing variants keep their settings. "
              "Auto-Lock takes priority when enabled.")
   view.choose("Default trade availability", [option(k,label,desc,k == r.new_trade)
               for k,(label,desc) in TRADE_OPTIONS.items()],

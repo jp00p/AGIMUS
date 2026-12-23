@@ -480,14 +480,18 @@ class Hub(PrivateView):
       return
     count = sum(value != s.mode for value in targets.values())
     locked = sum(value == "locked" for value in targets.values())
-    p.add_text(f"Apply **{TRADE_FLAGS[s.mode]}** to all **{len(targets)}** owned variants, including those outside your filters? "
-               f"**{count}** will change. Future acquisitions keep their own settings.")
+    current = self.r.character_defaults.get(s.group)
+    p.add_text(f"Set **{TRADE_FLAGS[s.mode]}** for all current and future variants of this character?\n\n"
+               f"**{count} of {len(targets)}** owned variants will change, including any outside your filters. "
+               "You can change individual variants afterward without changing this default.")
+    if self.r.auto_lock and s.mode != "locked":
+      p.add_text("-# Wishlist Auto-Lock still locks new matches.")
     if s.mode != "locked" and locked:
       p.add_notices(f"⚠️ This will unlock **{locked}** previously locked variant(s).")
     if s.mode == "open":
       p.add_notices("Crewmates can request your last copy. You still approve each trade.")
-    apply = self.update(s.back, "character_trade", group=s.group, value=s.mode, expected=targets)
-    p.add_row(self.go("Apply to All Owned Variants", apply, PRIMARY, not count))
+    apply = self.update(s.back, "character_trade", group=s.group, value=s.mode, expected=targets, expected_default=current)
+    p.add_row(self.go("Apply to Current and Future Variants", apply, PRIMARY, not count and current == s.mode))
 
   def sort_grid(self, keys):
     """Sort the complete filtered list before slicing pages."""
@@ -569,7 +573,9 @@ class Hub(PrivateView):
       help_text = (f"**{owned}/{len(members)} variants owned.** Your Prime represents this character "
                    "on your Roster and in Bridge positions set to Follow Prime.")
       if r.character_targets(s.group):
-        help_text += "\n\nChoose a variant to view its card and change its trade availability. Use **Trade Availability** below to change all owned variants of this character."
+        help_text += "\n\nChoose a variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future variants."
+        if s.group in r.character_defaults:
+          help_text += f"\n**Character default**: {TRADE_FLAGS[r.character_defaults[s.group]]}"
     else:
       help_text = {
         "prime": "Your chosen version of each character. Open a Holo and choose View Variants to change your Prime.",
@@ -790,7 +796,7 @@ class Hub(PrivateView):
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc")
       actions.append(self.go("All Variants" if characters else "By Character", toggle, PRIMARY))
     if s.group and not (s.slot or s.side or s.wish_browse) and r.character_targets(s.group):
-      self.choose("Trade Availability • All Owned Variants", [option(k, label) for k, label in TRADE_FLAGS.items()],
+      self.choose("Trade Availability • Current and Future Variants", [option(k, label) for k, label in TRADE_FLAGS.items()],
                   lambda value: s.child("confirm_character", group=s.group, mode=value), remember=False)
     if here and not (s.slot or s.side or s.wish_browse):
       actions.append(self.share(title))
