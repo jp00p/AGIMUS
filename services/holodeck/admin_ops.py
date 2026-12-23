@@ -1,0 +1,142 @@
+"""Private, owner-serialized collection corrections for Zed Ops."""
+import json
+
+import discord
+
+from queries import admin_ops as queries
+from utils.admin_access import permitted
+from queries import holodeck as db
+from queries.echelon_xp import xp_transaction
+from queries.trade_transactions import lock_trade_users
+from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, PROGRAMS, family, name
+
+
+async def choices(ctx):
+  command = str(ctx.command)
+  if not ctx.interaction.guild or not permitted(command, ctx.interaction.user.id):
+    return []
+  owner = ctx.options.get("user")
+  removing = command == "zed_ops remove_holo"
+  if removing and not owner:
+    return []
+  roster = await db.read(getattr(owner, "id", owner)) if removing else None
+  query = (ctx.value or "").casefold().strip()
+  matches = []
+  for key in roster.copies if roster else CARDS:
+    if key not in CARDS or (key == CAPTAIN and command not in ("zed_ops inspect_holo", "zed_ops holo_history")):
+      continue
+    card = CARDS[key]
+    label = f"{name(key)} • {card['series']} • {card['rarity']}"
+    search = f"{family(key)} {label}".casefold()
+    if all(term in search for term in query.split()):
+      if roster:
+        label += f" ×{roster.count(key)}"
+      title = name(key).casefold()
+      matches.append((title != query, not title.startswith(query), title, key, label))
+  return [discord.OptionChoice(name=row[-1][:100], value=row[-2]) for row in sorted(matches)[:25]]
+
+
+def remove_copy(r, key):
+  group = family(key)
+  instance = r.copies[key].pop()
+  if not r.copies[key]:
+    del r.copies[key]
+    r.flags.pop(key, None)
+    if r.prime.get(group) == key:
+      del r.prime[group]
+      replacement = next((v for v in FAMILIES[group] if r.count(v)), None)
+      if replacement:
+        r.prime[group] = replacement
+    for cast in r.teams.values():
+      for slot, seat in list(cast.items()):
+        if seat["pin"] == key or (seat["family"] == group and group not in r.prime):
+          del cast[slot]
+    r.clear_overlapping_followers()
+  return instance
+
+
+def history_line(row):
+  data = json.loads(row["details"])
+  key = data["symbol"]
+  title = name(key) if key in CARDS else key
+  incoming = row["event_type"] == "received"
+  quantity = 1 if incoming else len(data["ids"])
+  source = data.get("source")
+  if source == "admin":
+    detail = f"{'Granted' if incoming else 'Removed'} by <@{data['admin']}>"
+  elif data.get("partner"):
+    kind = "Gift" if data.get("gift") else "Trade"
+    detail = f"{kind} {'from' if incoming else 'to'} <@{data['partner']}>"
+  elif source == "level":
+    detail = f"Echelon level {data['level']}"
+  elif source == "arch":
+    program = data["program"]
+    title_text = PROGRAMS[program][0] if program in PROGRAMS else program
+    detail = f"The Arch • `{title_text}`"
+  else:
+    detail = "Received" if incoming else "Sent"
+  return f"<t:{int(row['stamp'])}:f> **{'+' if incoming else '-'}{quantity} {title}** • {detail}"
+
+
+async def history(cursor, owner, key, page):
+  db.require(key is None or key in CARDS, "Select a Holo from autocomplete.")
+  db.require(page >= 1, "Choose a page starting at 1.")
+  size = 8
+  rows = await queries.history_rows(cursor, owner, key, page, size)
+  title = f"Holo History • {name(key)}" if key else "Holo History"
+  lines = [f"**{title}** • Page {page}"]
+  lines.extend(history_line(row) for row in rows[:size])
+  if not rows:
+    lines.append("No matching history on this page." if page > 1 else "No matching Holo history.")
+  if len(rows) > size:
+    lines.append(f"\n-# For older entries, run the command with page set to {page+1}.")
+  return "\n".join(lines)
+
+
+async def change(owner, actor, interaction_id, action, key, confirm=False, page=1):
+  async with xp_transaction() as cursor:
+    if action == "history":
+      return await history(cursor, owner, key, page)
+    await lock_trade_users(cursor, owner)
+    db.require(key in CARDS, "Select a Holo from autocomplete.")
+    db.require(key != CAPTAIN or action == "inspect", "Captain DeSoto is managed by the welcome package.")
+    r = await db.load(cursor, owner)
+    count = r.count(key)
+    group = family(key)
+    title = f"**{name(key)}**"
+    if action == "inspect":
+      prime = r.prime.get(group)
+      return (f"{title} • {count} owned • {r.available(key)} requestable\n"
+              f"Prime: {name(prime) if prime else 'None'} • Wishlist match: {'Yes' if r.wants(key) else 'No'}\n"
+              f"Bridge: {r.assigned_slot('bridge', key) or 'None'} • Club: {r.assigned_slot('club', key) or 'None'}")
+
+    for trade in await queries.active_terms(cursor, owner):
+      db.require(not any(line["key"] == key for side in json.loads(trade["terms"]) for line in side),
+                 "Resolve the active trade involving this Holo first.")
+    receipt = f"admin:{interaction_id}"
+    db.require(not await queries.has_receipt(cursor, owner, receipt), "Already processed.")
+    if action == "grant":
+      await r.receive(cursor, key, "admin", admin=actor)
+      await r.save(cursor)
+      await r.log(cursor, "admin_grant", dict(symbol=key, admin=actor), receipt)
+      return f"Granted {title}. Copies: {count} → {count+1}."
+
+    db.require(action == "remove" and count, "This member does not own that Holo.")
+    before = {team: r.lineup(team) for team in r.teams}
+    prime = r.prime.get(group)
+    instance = remove_copy(r, key)
+    impact = f"{title} • Copies: {count} → {count-1}."
+    if prime != r.prime.get(group):
+      impact += f"\nNew Prime: {name(r.prime[group]) if group in r.prime else 'None'}."
+    for team, previous in before.items():
+      for slot, old, new in zip(db.TEAMS[team], previous, r.lineup(team)):
+        if old != new:
+          impact += f"\n{slot}: {name(new) if new else 'Empty'}"
+    if not confirm:
+      return f"Preview only. {impact}\nRun again with confirm set to True to remove one copy."
+    db.require(await queries.delete_copy(cursor, instance, owner, key), "Inventory changed. Review the collection again.")
+    await r.save(cursor)
+    # Historical achievement replay subtracts instances recorded by sent events.
+    await r.log(cursor, "sent", dict(symbol=key, ids=[instance], source="admin", admin=actor,
+                                    teams=r.teams, prime=r.prime.get(group), gift=False), receipt)
+    return f"Removed one copy. {impact}"

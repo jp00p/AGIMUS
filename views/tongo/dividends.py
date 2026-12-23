@@ -106,7 +106,7 @@ class TongoDividendsView(discord.ui.DesignerView):
     card.icon = ZEK_THUMBNAIL
 
     zeks_table = await self.cog.bot.fetch_channel(get_channel_id("zeks-table"))
-    return await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=card.view(play=True, crystal_hub=True))
+    return await zeks_table.send(allowed_mentions=discord.AllowedMentions.none(), view=card.view(play=True, buffer_hubs=True))
 
   async def _announce_wishlist(self, user_id, instance_id):
     reward_instance = await db_get_badge_instance_by_id(instance_id)

@@ -262,7 +262,7 @@ def card_traits(row):
 
 
 def catalog_preview(im, cy):
-  """Keep only the Catalog Preview label and rules in color."""
+  """Keep only the Database Preview label and rules in color."""
   gray = ImageOps.grayscale(im).convert(im.mode)
   if "A" in im.getbands():
     gray.putalpha(im.getchannel("A"))
@@ -272,7 +272,7 @@ def catalog_preview(im, cy):
   for left in (cx-344, cx+196):
     pen.line((left, cy, left+148, cy), "#a67c38", 2)
   pen.rounded_rectangle((cx-178, cy-32, cx+178, cy+32), 31, GOLD)
-  pill_text(im, cx, cy, "Catalog Preview", 46, 295, BLACK)
+  pill_text(im, cx, cy, "Database Preview", 46, 295, BLACK)
   return im
 
 

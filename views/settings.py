@@ -39,7 +39,7 @@ SETTINGS_CATEGORIES = [
   ("Home", "Settings Homepage and Help", "home"),
   ("XP", "Opt-in or Opt-out of the XP System", "xp"),
   ("Notifications", "Enable or Disable DMs from AGIMUS", "notifications"),
-  ("Badge Award Mentions", "Manage level-up, badge award and Holodeck achievement pings", "badge_pings"),
+  ("Level Up Mentions", "Manage level-up, badge award, and Holodeck achievement pings", "badge_pings"),
   ("Wishlist Tagging DMs", "Enable or Disable DMs on adding/removing Wishlist Items", "wishlist_dms"),
   ("Pattern Buffer DMs", "Opt-in or Opt-out of Pattern Buffer DMs", "pattern_buffer"),
   ("Crystallization", "Configure Crystal Auto-Harmonization Behavior", "crystallization"),
@@ -81,11 +81,11 @@ CATEGORY_TEXT = {
     "footer": "Select your preference below."
   },
   "badge_pings": {
-    "title": "Badge Award Mentions",
+    "title": "Level Up Mentions",
     "body": (
       "Choose whether AGIMUS pings you for Echelon level-ups and Badge Awards in {badge_channel_mention} "
       "and new Holodeck achievements.\n\n"
-      "With mentions disabled, your name still appears in achievement posts without a ping. "
+      "With mentions disabled, your name still appears in these posts without a ping. "
       "Historical achievements never ping on their own. Other mentions and DMs are unaffected."
     ),
     "footer": "Select your preference below."
@@ -298,8 +298,8 @@ class SettingsView(discord.ui.DesignerView):
 
     if key == "badge_pings":
       return ([
-        discord.SelectOption(label="Enable Mentions", description="Ping you for level-ups, badge awards and new Holodeck achievements."),
-        discord.SelectOption(label="Disable Mentions", description="Keep level-ups, badge awards and Holodeck achievements silent."),
+        discord.SelectOption(label="Enable Mentions", description="Ping you for level-ups, badge awards, and new Holodeck achievements."),
+        discord.SelectOption(label="Disable Mentions", description="Keep level-ups, badge awards, and Holodeck achievements silent."),
       ], "Choose your preference")
 
     if key == "wishlist_dms":

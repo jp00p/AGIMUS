@@ -24708,8 +24708,8 @@
   {
     "id": "subset_f63cea52c143",
     "category": "Series",
-    "title": "ORIGINAL • First Watch",
-    "description": "Collect 10 distinct Holos from ORIGINAL.",
+    "title": "TLO • First Watch",
+    "description": "Collect 10 distinct Holos from TLO.",
     "kind": "subset",
     "value": [
       10,
@@ -24775,8 +24775,8 @@
   {
     "id": "subset_79aaeab8314f",
     "category": "Series",
-    "title": "ORIGINAL • 25 Collected",
-    "description": "Collect 25 distinct Holos from ORIGINAL.",
+    "title": "TLO • 25 Collected",
+    "description": "Collect 25 distinct Holos from TLO.",
     "kind": "subset",
     "value": [
       25,
@@ -24842,8 +24842,8 @@
   {
     "id": "subset_8ba357e435a0",
     "category": "Series",
-    "title": "ORIGINAL • 50 Collected",
-    "description": "Collect 50 distinct Holos from ORIGINAL.",
+    "title": "TLO • 50 Collected",
+    "description": "Collect 50 distinct Holos from TLO.",
     "kind": "subset",
     "value": [
       50,
@@ -24909,8 +24909,8 @@
   {
     "id": "set_0594e7a9b58f",
     "category": "Series",
-    "title": "ORIGINAL • Complete",
-    "description": "Collect all 51 regular ORIGINAL Holos in the launch catalog.",
+    "title": "TLO • Complete",
+    "description": "Collect all 51 regular TLO Holos in the launch catalog.",
     "kind": "set",
     "value": [
       "archer_president_crew",
