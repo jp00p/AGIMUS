@@ -506,11 +506,11 @@ class Hub(PrivateView):
     orders = {
       "alpha_asc": "Alphabetical (A → Z)",
       "alpha_desc": "Alphabetical (Z → A)",
-      "rarity_desc": "Rarity (High → Low)",
-      "rarity_asc": "Rarity (Low → High)",
     }
     if s.by_character:
       orders.update(variants_desc="Most Variants Owned", variants_asc="Fewest Variants Owned")
+    else:
+      orders.update(rarity_desc="Rarity (High → Low)", rarity_asc="Rarity (Low → High)")
     if s.mode == "recent":
       orders["recent"] = "Newest First"
     options = [option(k, f"Sort By • {label}" if k == s.sort_by else label, selected=k == s.sort_by)
@@ -553,7 +553,9 @@ class Hub(PrivateView):
       opposite = s.draft.request if s.side == "offer" else s.draft.offer
       if selected:
         chosen = ", ".join(f"{name(k)} ×{n}" for k, n in selected.items())
-        help_text += f"\n\n**{s.side.title()}:** {chosen}\nChoose **Back** to keep these Holos and edit either side."
+        help_text += f"\n\n**{s.side.title()}:** {chosen}"
+        if characters:
+          help_text += "\nChoose **Back** to keep these Holos and edit either side."
     elif s.slot:
       help_text = "Choose a character, then select an owned variant to assign to this position."
     elif characters:
@@ -567,7 +569,7 @@ class Hub(PrivateView):
       help_text = (f"**{owned}/{len(members)} variants owned.** Your Prime represents this character "
                    "on your Roster and in Bridge positions set to Follow Prime.")
       if r.character_targets(s.group):
-        help_text += "\n\nChoose a variant to change its trade settings, or use **Trade Availability** below to change all owned variants."
+        help_text += "\n\nChoose a variant to view its card and change its trade availability. Use **Trade Availability** below to change all owned variants of this character."
     else:
       help_text = {
         "prime": "Your chosen version of each character. Open a Holo and choose View Variants to change your Prime.",
@@ -597,7 +599,7 @@ class Hub(PrivateView):
     if show_flags:
       help_text += "\n\n-# Legend: " + " • ".join(TRADE_FLAGS.values())
     if s.query:
-      help_text += f"\n\n**Filter**: **{discord.utils.escape_markdown(s.query)}**"
+      help_text += f"\n\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
     if roster:
       help_text = ("## Characters" if characters else "## All Variants") + "\n" + help_text
     if s.group and s.program != "all":
@@ -679,7 +681,9 @@ class Hub(PrivateView):
         self.public_grid = (*grid_args[:7], (), variants)
       await self.picture(", ".join(descriptions), art.roster, *grid_args, keys=here)
     elif s.owned_only and not r.copies:
-      p.add_notices("Your Roster is empty. Open Database to explore all Holos.")
+      welcome = "" if r.last else "You'll receive your first Holo at your next Echelon Level. "
+      p.add_notices(f"Your Roster is empty. {welcome}"
+                    "Explore the **Database** or spend Pattern Buffers at **The Arch** to generate Holos.")
     elif s.side and not s.query and s.program == "all":
       p.add_notices("You have no available Holos to offer." if s.side == "offer" else
                     "Your crewmate has no Holos available to request. Only duplicates are requestable by default. They can change this by choosing a character and variant in Roster.")
@@ -705,10 +709,10 @@ class Hub(PrivateView):
     def detail(k):
       if characters:
         if s.wish_browse:
-          return s.child("wish_find", group=family(k), program=s.program)
+          return s.child("wish_find", group=family(k), program=s.program, query=s.query, search_by=s.search_by)
         mode = "owned" if s.owned_only or s.slot or s.side else "catalog"
         return s.child("grid", mode=mode, group=family(k), side=s.side, draft=s.draft,
-                       team=s.team, slot=s.slot, program=s.program)
+                       team=s.team, slot=s.slot, program=s.program, query=s.query, search_by=s.search_by)
       if s.side:
         return s.child("quantity", key=k, draft=s.draft, side=s.side)
       if s.slot:
@@ -765,10 +769,15 @@ class Hub(PrivateView):
                   label="Search", remember=False)
     clear = self.go("Clear", replace(s, query="", page=0, program="all", search_by="all", picks={}),
                     disabled=not s.query and s.program == "all" and s.search_by == "all")
-    if s.search_by == "series":
-      series = sorted({card["series"] for card in CARDS.values()})
-      self.choose("Choose a Series", [option(code, f"{code} - {SERIES_NAMES[code]}", selected=code == s.query) for code in series],
-                  lambda code: replace(s, query=code, page=0), remember=False, compact=True)
+    if s.search_by in ("series", "rarity"):
+      if s.search_by == "series":
+        series = sorted({card["series"] for card in CARDS.values()})
+        choices = [(code, f"{code} - {SERIES_NAMES[code]}") for code in series]
+      else:
+        choices = [(rank, rarity_label(rank)) for rank in RARITIES]
+      self.choose(f"Choose a {SEARCH_FIELDS[s.search_by]}", [
+        option(value, label, selected=value == s.query) for value, label in choices
+      ], lambda value: replace(s, query=value, page=0), remember=False, compact=True)
       discord.ui.Container.add_item(p, discord.ui.ActionRow(clear))
     else:
       label = SEARCH_FIELDS[s.search_by] if s.search_by != "all" else "Name, series, trait, or rarity"
@@ -836,7 +845,7 @@ class Hub(PrivateView):
       flag = r.flags.get(key, "spares")
       available = r.available(key)
       explanation = {
-        "locked": "Choose Duplicates Only to unlock extras, or Any Copy to allow requests for your last copy.",
+        "locked": "Choose **Duplicates Only** to unlock this Holo while keeping your last copy off request lists, or **Any Copy** to allow requests for it.",
         "spares": "You can offer any copy. Choose Any Copy to let others request your last one.",
         "open": "Crewmates can request your last copy. You still approve every trade.",
       }[flag]

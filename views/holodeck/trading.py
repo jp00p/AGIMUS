@@ -128,7 +128,7 @@ async def trade(v):
   p.add_labeled_select("New Trade", select)
   matches = await member_matches(v)
   p.add_text("Wishlist matches appear when you each have a Holo the other wants and can request.")
-  p.add_row(v.go("View Wishlists Matches", s.child("trade_matches"), PRIMARY, disabled=not matches))
+  p.add_row(v.go("View Wishlist Matches", s.child("trade_matches"), PRIMARY, disabled=not matches))
   if outgoing:
     p.add_text("Review or cancel your outgoing trade before starting another.")
   if pending:
@@ -221,8 +221,8 @@ async def draft(v):
   if d.mutual:
     p.add_text("Keep at least one available Wishlist match on each side.")
   p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
-  # Both removal menus and four thumbnail sections would require 42 components.
-  compact = len(d.offer) + len(d.request) > 3
+  # Reserve room for both removal menus, mutual match instructions, and a notice.
+  compact = len(d.offer) + len(d.request) > 2
   buttons = []
   for side, label in (("offer", "Offer"), ("request", "Request")):
     items = getattr(d, side)
@@ -235,7 +235,7 @@ async def draft(v):
         return replace(s, draft=new)
       v.choose(f"Remove from {label}", [option(k, name(k), f"Copies: {n}") for k, n in items.items()],
                remove, label=f"Edit {label}", remember=False)
-    buttons.append(v.go(f"Add to {label}", s.child("grid", by_character=True, mode="owned", draft=d, side=side), PRIMARY))
+    buttons.append(v.go(f"Edit {label}", s.child("grid", by_character=True, mode="owned", draft=d, side=side), PRIMARY))
   p.add_row(*buttons)
   p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
@@ -262,7 +262,7 @@ async def quantity(v):
     new = replace(d, **{s.side: {**items, s.key: int(value)}})
     return replace(s.ancestor("draft"), draft=new)
 
-  v.choose("Choose a quantity", [option(n, f"{n} {'copy' if n == 1 else 'copies'}",
+  v.choose("Choose an Amount", [option(n, f"{n} {'copy' if n == 1 else 'copies'}",
            "⚠️ Last copy" if n == r.count(s.key) else "", selected=n == items.get(s.key))
            for n in range(1, count+1)], add, label="Quantity", remember=False)
 

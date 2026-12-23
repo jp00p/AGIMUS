@@ -34,9 +34,9 @@ async def home(view):
   await view.picture("Wishlist", art.banner, "Wishlist")
   p.add_text("Keep track of the Holos you're looking for. Entries clear automatically as you complete them. "
              "✨ marks missing Wishlist matches. Use Wishlist Settings to manage automatic locks and trade availability.")
-  p.add_text("**This Variant**: Only the exact Holo counts.\n"
-             "**Any Variant**: The first version of a character you don't own counts.\n"
-             "**All Missing**: Keep tracking the character until you own every variant.")
+  p.add_text("**This Variant**: Track this specific Holo.\n"
+             "**Any Variant**: Track the first variant you collect.\n"
+             "**All Missing**: Track every variant you haven't collected yet.")
   entries = sorted(r.wishes.items(), key=lambda pair: (family(pair[1]).casefold(), wish_label(*pair)))
   if entries:
     page = min(s.page, (len(entries)-1)//20)
@@ -78,10 +78,10 @@ async def find(view):
              "✨ marks Holos that match your Wishlist.")
   keys = [k for k in (FAMILIES[s.group] if s.group else CARDS) if k != CAPTAIN and not r.count(k)
                  and (s.program == "all" or s.program in memberships(k))
-                 and (not s.query or matches(k, s.query))]
+                 and (not s.query or matches(k, s.query, s.search_by))]
   view.sort_grid(keys)
   if s.query:
-    p.add_text(f"**Search**: **{discord.utils.escape_markdown(s.query)}**")
+    p.add_text(f"**Active search • All Fields**: {discord.utils.escape_markdown(s.query)}")
   page = min(s.page, max(0, (len(keys)-1)//20))
   here = keys[20*page:20*page+20]
   if here:
@@ -91,9 +91,9 @@ async def find(view):
   else:
     await view.picture("No Results", art.no_results)
   view.choose("Filter by Program", programs(s.program), lambda program: replace(s, program=program, page=0))
-  view.sort_menu()
   view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
+  view.sort_menu()
   view.pages(len(keys), search(view, s), view.go("Clear", replace(s, query="", program="all", page=0, picks={}),
                                                 disabled=not s.query and s.program == "all"))
   p.add_row(view.go("My Wishlist", wishlist_home(s), PRIMARY))
