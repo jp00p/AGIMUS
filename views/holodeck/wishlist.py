@@ -225,14 +225,18 @@ async def settings(view):
   from .hub import option
   s, r, p = view.s, view.r, view.panel
   pub.heading(p, "Wishlist Settings")
-  state = "On" if r.auto_lock else "Off"
-  p.add_text(f"### Auto-Lock Wishlist Matches • {state}\nWhen enabled, a new Wishlist match locks automatically. "
-             "Locked variants cannot be offered or requested. Turning this off leaves existing locks in place.")
-  p.add_row(view.go("Turn Auto-Lock Off" if r.auto_lock else "Turn Auto-Lock On",
-                    view.update(s, "auto_lock", value=not r.auto_lock), PRIMARY))
+  p.add_text("### Wishlist Trade Preference\nChoose how to handle new Wishlist matches. "
+             "Locked characters stay locked. Existing variants keep their settings.")
+  choices = {
+    "spares": ("🔑 Duplicates Only", "Others can request extras. You can still offer your last copy."),
+    "locked": TRADE_OPTIONS["locked"],
+    "defaults": ("Use My Defaults", "Use the character default or, if unset, your New Variants setting."),
+  }
+  view.choose("Choose a Wishlist trade preference",
+              [option(k, label, desc, k == r.wishlist_trade) for k, (label, desc) in choices.items()],
+              lambda value: view.update(s, "wishlist_trade", value=value), remember=False)
   p.add_separator()
-  p.add_text("### New Variants\nThis default applies to new variants unless you set a character default in Roster. Existing variants keep their settings. "
-             "Auto-Lock takes priority when enabled.")
+  p.add_text("### New Variants\nThis default applies when no character or Wishlist preference overrides it.")
   view.choose("Default trade availability", [option(k,label,desc,k == r.new_trade)
               for k,(label,desc) in TRADE_OPTIONS.items()],
               lambda value: view.update(s,"new_trade",value=value), remember=False)
@@ -257,25 +261,30 @@ async def confirm_trade(view):
   p.add_text(f"## {label}\n{desc}\n\n**{len(unlocked)}** unlocked variants • **{locked}** locked variants. "
              "This only changes your current collection. Pending trades are checked again at acceptance.")
 
-  def apply(include_locked):
-    targets = all_flags if include_locked else unlocked
+  def apply(button, targets, style, *, include_locked=False, unwishlisted=False):
     changed = sum(v != s.key for v in targets.values())
 
     async def save(i):
-      await db.edit(i.user.id, "bulk_trade", value=s.key, include_locked=include_locked, expected=targets)
+      await db.edit(i.user.id, "bulk_trade", value=s.key, include_locked=include_locked,
+                    unwishlisted=unwishlisted, expected=targets)
       return s.back, f"Updated **{changed}** variant{'s' if changed != 1 else ''} to **{label}**."
 
-    button = "Apply to Unlocked" if not include_locked else "Apply to All"
-    return view.go(f"{button} ({changed})", save, discord.ButtonStyle.danger if include_locked else PRIMARY,
-                   disabled=not changed)
+    return view.go(f"{button} ({changed})", save, style, disabled=not changed)
 
-  if s.key == "locked":
-    p.add_row(apply(False))
-  elif locked:
+  buttons = [apply("Apply to Unlocked", unlocked, PRIMARY)]
+  if s.key != "locked" and locked:
     p.add_notices("⚠️ **Apply to All** removes every existing lock, including automatic Wishlist locks.")
-    p.add_row(apply(False),apply(True))
-  else:
-    p.add_row(apply(False))
+    buttons.append(apply("Apply to All", all_flags, discord.ButtonStyle.danger, include_locked=True))
+  p.add_row(*buttons)
+
+  others = await db.preview_unwishlisted(r)
+  note = "**Apply to Unwishlisted** skips variants you previously received as Wishlist matches."
+  unlocks = sum(flag == "locked" for flag in others.values()) if s.key != "locked" else 0
+  if unlocks:
+    note += f"\n\n⚠️ This will unlock **{unlocks}** other variant{'s' if unlocks != 1 else ''}."
+  p.add_notices(note)
+  style = discord.ButtonStyle.danger if unlocks else discord.ButtonStyle.secondary
+  p.add_row(apply("Apply to Unwishlisted", others, style, include_locked=True, unwishlisted=True))
 
 
 SCREENS = {"wish_clear": clear, "wish_settings": settings, "wish_confirm": confirm_trade, "wishlist": home, "wish_find": find, "wish_edit": edit, "wish_programs": guide}
