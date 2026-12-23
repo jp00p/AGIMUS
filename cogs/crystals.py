@@ -167,9 +167,7 @@ class Crystals(commands.Cog):
     summary = " · ".join(f"{name} ×{number}" for name, number in counts.items())
     try:
       announcement = await gelrak_v.send(**payload)
-      link = ""
-      if interaction.channel_id != gelrak_v.id:
-        link = f"View the replication results at [#{gelrak_v.name}]({announcement.jump_url})."
+      link = f"Your results were posted at {announcement.jump_url}"
     except discord.HTTPException:
       logger.exception("Discord rejected the replication announcement")
       link = "The Crystals were replicated, but AGIMUS couldn't post the result."

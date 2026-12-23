@@ -6,10 +6,14 @@ import discord
 
 from views.shared.components import BADGE_ACCENT, BadgeContainer, badge_metadata
 from views.badges.hub import send_badge_confirmation
+from common.channel_utils import get_channel_id
 from common.logs import logger
 from queries.crystal_instances import db_get_attuned_crystals
 from queries.trade import db_get_trade_offered_badge_instances, db_get_trade_requested_badge_instances
 from views.badges.trading import TradeDraftView
+from queries.trade import remove_draft_badge
+from queries.trade_transactions import TradeConflict
+from queries.wishlist_trades import MAX_BADGES_PER_SIDE
 from views.badges.hub import ACTION_NAMES, close_button
 from rendering.badges.slots import generate_badge_preview
 from services.badges.prestige import PRESTIGE_TIERS
@@ -74,6 +78,9 @@ class TradeStatusView(discord.ui.DesignerView):
 
     offered_instances = await db_get_trade_offered_badge_instances(self.active_trade)
     requested_instances = await db_get_trade_requested_badge_instances(self.active_trade)
+    self.lines = [(side, row) for side, rows in (("offer", offered_instances), ("request", requested_instances))
+                  for row in rows]
+    self.full = min(len(offered_instances), len(requested_instances)) >= MAX_BADGES_PER_SIDE
     self.active_trade["reviewed_terms"] = tuple(
       (side, instance_id)
       for side, instances in (("offer", offered_instances), ("request", requested_instances))
@@ -417,7 +424,7 @@ class TradeStatusView(discord.ui.DesignerView):
       send_btn = discord.ui.Button(
         label="Send",
         style=discord.ButtonStyle.primary,
-        disabled=self._ui_locked
+        disabled=self._ui_locked or not self.lines
       )
 
       async def _send_cb(interaction: discord.Interaction):
@@ -471,7 +478,7 @@ class TradeStatusView(discord.ui.DesignerView):
         await self._delete_message(interaction)
         self.stop()
 
-      add_btn = discord.ui.Button(label=ACTION_NAMES["propose"], disabled=self._ui_locked)
+      add_btn = discord.ui.Button(label=ACTION_NAMES["propose"], disabled=self._ui_locked or self.full)
       add_btn.callback = add_badges
       actions.add_item(add_btn)
       actions.add_item(cancel_btn)
@@ -517,7 +524,10 @@ class TradeStatusView(discord.ui.DesignerView):
     if key == "home":
       banner = "incoming.png" if self.mode == "incoming" else "send.png"
       container.add_gallery(discord.MediaGalleryItem(url=f"attachment://{banner}"))
-      container.add_item(discord.ui.TextDisplay(self._build_body_text(page)))
+      body = self._build_body_text(page)
+      if self.mode in ("incoming", "outgoing"):
+        body += f"\n-# Offers and completed trades are announced in <#{get_channel_id('bahrats-bazaar')}>."
+      container.add_item(discord.ui.TextDisplay(body))
       container.add_item(discord.ui.Separator())
 
       if page.get("file_bytes") and page.get("filename"):
@@ -530,6 +540,29 @@ class TradeStatusView(discord.ui.DesignerView):
           )
         except Exception:
           pass
+
+      if self.mode == "outgoing" and self.lines:
+        lines = tuple(self.lines)
+        menu = discord.ui.Select(placeholder="Remove a badge from the draft", disabled=self._ui_locked, options=[
+          discord.SelectOption(label=f"{side.title()} • {row['badge_name']}"[:100], value=str(i))
+          for i, (side, row) in enumerate(lines)
+        ])
+
+        async def remove(interaction):
+          await interaction.response.defer()
+          async with self._interaction_lock:
+            side, row = lines[int(interaction.data["values"][0])]
+            try:
+              await remove_draft_badge(interaction.user.id, self.active_trade, side, row["badge_instance_id"])
+            except TradeConflict as exc:
+              await interaction.followup.send(str(exc), ephemeral=True)
+              return
+            await self.cog.show_outgoing(interaction)
+            await self._delete_message(interaction)
+            self.stop()
+
+        menu.callback = remove
+        container.add_row(menu)
 
       if page.get("has_any_crystals"):
         container.add_notices("Badges marked ⚠️ have Crystals attached.")

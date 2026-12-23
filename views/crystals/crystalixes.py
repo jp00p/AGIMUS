@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from common.channel_utils import get_channel_id
+from views.shared.announcements import announcement_channel
 from common.config_utils import config
 from common.logs import logger
 from queries import badge_instances, crystalix as mixes
@@ -193,7 +193,7 @@ class CrystalixScreens:
     await self.saved_actions(interaction, parts, active, rendered, blocked)
 
   async def confirm_unvix(self, interaction, parts, active):
-    warning = "Unvixing costs an Orchid, spend wisely."
+    warning = "Unvixing costs an Orchid. Results post in #gelrak-v."
     if active:
       warning += "\n\n⚠️ This Crystalix is harmonized. Unvixing it will leave this Badge without an active effect. ⚠️"
     self.crystalix_alert(warning)
@@ -275,7 +275,7 @@ class CrystalixScreens:
       outcome = "The active Crystal is a component. This Badge will have no active effect."
     else:
       outcome = "This Crystalix will be inactive."
-    panel.add_text(f"{random.choice(PREVIEW_FLAVOR)} Vix these Crystals to reveal its name and form.")
+    panel.add_text(f"{random.choice(PREVIEW_FLAVOR)} Vix these Crystals to reveal its name and form in #gelrak-v.")
     self.crystalix_alert(f"{outcome}\n\n⚠️ Vixing costs an Orchid. If you wish to Unvix later, it will cost another Orchid! ⚠️")
     if not self.reveal_channel(interaction):
       self.crystalix_alert("Vixing requires access to #gelrak-v and permission for AGIMUS to post the reveal there.")
@@ -318,8 +318,8 @@ class CrystalixScreens:
 
   def add_announcement_link(self, interaction):
     url = self.view.screen.announcement
-    if url and interaction.channel_id != get_channel_id("gelrak-v"):
-      self.view.panel.add_row(discord.ui.Button(label="Go To Announcement", style=discord.ButtonStyle.link, url=url))
+    if url:
+      self.view.panel.add_text(f"Your results were posted at {url}")
 
   async def show_current_badge(self, interaction, badge, *, caption=""):
     file, url = await self.current_preview(badge)
@@ -415,16 +415,7 @@ class CrystalixScreens:
 
   @staticmethod
   def reveal_channel(interaction):
-    guild = interaction.guild
-    channel = guild.get_channel(get_channel_id("gelrak-v")) if guild else None
-    if not channel:
-      return None
-    player = channel.permissions_for(interaction.user)
-    bot = channel.permissions_for(guild.me)
-    if (player.view_channel and player.read_message_history and player.send_messages
-        and bot.view_channel and bot.send_messages and bot.embed_links and bot.attach_files):
-      return channel
-    return None
+    return announcement_channel(interaction, "gelrak-v")
 
   async def post_reveal(self, channel, *, unvix):
     badge, parts, name = self.reviewed_badge, self.parts, self.preview_name
@@ -721,6 +712,12 @@ class CrystalixScreens:
     except (discord.HTTPException, OSError, ValueError, RuntimeError):
       logger.exception("Crystalix saved but announcement failed for badge %s", manage.badge_id)
       notice = "One Orchid was spent and your changes were saved. AGIMUS couldn't post the announcement in #gelrak-v."
+    if url and interaction.channel_id != channel.id:
+      title = "Crystals Unvixed" if unvix else "Crystalix Created"
+      detail = (f"**{self.preview_name}** was unvixed. Its components are back in your inventory."
+                if unvix else f"You created **{self.preview_name}**.")
+      await self.view.receipt(interaction, title, f"{detail} Your results were posted at {url}", section="crystalix")
+      return
     result = manage.child("crystalix", step="returned" if unvix else "reveal", badge_id=manage.badge_id,
                           instance=instance, result_name=self.preview_name, announcement=url)
     await self.view.move(interaction, result, notice)

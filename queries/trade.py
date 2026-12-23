@@ -318,3 +318,18 @@ async def save_badge_selections(actor, partner, tier, selections, expected_id=No
         if not await db.fetchone():
           raise TradeConflict("A selected badge is no longer available. Review the draft again.")
         await db.execute(f"INSERT INTO {table} (trade_id,badge_instance_id) VALUES (%s,%s)", (trade_id,instance))
+
+
+async def remove_draft_badge(actor, trade, side, instance):
+  """Remove a single pending line under the same locks used to send a trade."""
+  async with trade_transaction() as db:
+    await lock_trade_users(db, actor, trade["requestee_id"])
+    await db.execute("""SELECT id FROM badge_instance_trades
+                        WHERE id=%s AND requestor_id=%s AND status='pending' FOR UPDATE""",
+                     (trade["id"], str(actor)))
+    if not await db.fetchone():
+      raise TradeConflict("This draft has already been sent or closed.")
+    table = BADGE_SIDES[side]
+    await db.execute(f"DELETE FROM {table} WHERE trade_id=%s AND badge_instance_id=%s", (trade["id"], instance))
+    if not db.cursor.rowcount:
+      raise TradeConflict("That badge is no longer in this draft.")

@@ -4,10 +4,13 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+import discord
+
 from common.db import get_user
+from common.logs import logger
 from queries import crystal_instances as crystals
 from services.crystals.harmonization import attune_crystal_to_badge, change_harmonization
-from views.crystals.components import PRIMARY, button, directions, permitted
+from views.crystals.components import PRIMARY, OpenCrystalHub, button, destination, directions
 from services.badges.prestige import PRESTIGE_TIERS, unlocked_prestige_tiers
 from .common import ACCESS
 
@@ -23,9 +26,11 @@ if TYPE_CHECKING:
 #         \/                      \/     \/
 async def review_badge(view: CrystalHubView, interaction, title, command, notice):
   view.heading(title, notice=notice)
-  if not await permitted(interaction, command):
+  target = await destination(interaction, command)
+  if not target:
     view.panel.add_notices(directions(command))
     return None
+  view.panel.add_text(f"-# Saved changes are announced in {target.mention}.")
   return await view.owned_badge()
 
 
@@ -61,7 +66,8 @@ async def attach(view: CrystalHubView, interaction, notice):
 
 
 async def commit_attachment(view: CrystalHubView, badge, crystal, auto_harmonize, interaction):
-  if not await can_commit(view, interaction, ACCESS["attach"]):
+  target = await commit_channel(view, interaction, ACCESS["attach"])
+  if not target:
     return
   screen = view.screen
   canceled = await attune_crystal_to_badge(crystal["crystal_instance_id"], screen.badge_id, view.user.id,
@@ -71,7 +77,7 @@ async def commit_attachment(view: CrystalHubView, badge, crystal, auto_harmonize
   if canceled:
     interaction.client.dispatch("crystal_trades_unavailable", canceled)
   title = "Crystal Attached & Harmonized" if auto_harmonize and not badge.get("active_crystalix_id") else "Crystal Attached"
-  await receipt(view, interaction, badge, crystal, changed, title)
+  await receipt(view, interaction, badge, crystal, changed, title, target)
 
 
 async def activate(view: CrystalHubView, interaction, notice):
@@ -99,27 +105,29 @@ async def activate(view: CrystalHubView, interaction, notice):
 
 
 async def commit_effect(view: CrystalHubView, badge, crystal, interaction):
-  if not await can_commit(view, interaction, ACCESS["harmonize"]):
+  target = await commit_channel(view, interaction, ACCESS["harmonize"])
+  if not target:
     return
   screen = view.screen
   link = crystal["badge_crystal_id"] if crystal else None
   changed = await change_harmonization(view.user.id, screen.badge_id, screen.prestige, badge["active_crystal_id"], link,
                                        expected_mix=badge.get("active_crystalix_id"))
   title = "Crystal Harmonized" if crystal else "Effect Deactivated"
-  await receipt(view, interaction, badge, crystal, changed, title)
+  await receipt(view, interaction, badge, crystal, changed, title, target)
 
 
-async def can_commit(view: CrystalHubView, interaction, command):
+async def commit_channel(view: CrystalHubView, interaction, command):
   await interaction.response.defer()
   screen = view.screen
-  if (not await permitted(interaction, command)
+  target = await destination(interaction, command)
+  if (not target
       or screen.prestige not in await unlocked_prestige_tiers(view.user.id)):
     await view.return_to(interaction, "collection", notice="That selection is no longer available here.")
-    return False
-  return True
+    return None
+  return target
 
 
-async def receipt(view: CrystalHubView, interaction, badge, crystal, changed, title):
+async def receipt(view: CrystalHubView, interaction, badge, crystal, changed, title, target):
   screen = view.screen
   if not changed:
     await view.move(interaction, screen, "Your inventory, settings, or displayed effect changed. Review the current selection.")
@@ -129,4 +137,17 @@ async def receipt(view: CrystalHubView, interaction, badge, crystal, changed, ti
   while origin.previous and origin.previous.name != "hub":
     origin = origin.previous
   section = "manifest" if origin.name == "manifest" else "collection"
-  await view.receipt(interaction, title, f"**{name}** · **{badge['badge_name']}** [{PRESTIGE_TIERS[screen.prestige]}]", section)
+  detail = f"**{name}** · **{badge['badge_name']}** [{PRESTIGE_TIERS[screen.prestige]}]"
+  panel = discord.ui.Container()
+  panel.add_text(f"# {title}\n{interaction.user.mention} • {detail}")
+  panel.add_separator()
+  panel.add_row(OpenCrystalHub())
+  try:
+    message = await target.send(view=discord.ui.DesignerView(panel, timeout=None, store=False),
+                                allowed_mentions=discord.AllowedMentions.none())
+  except discord.HTTPException:
+    logger.exception("Crystal Lab change saved but announcement failed")
+    note = "Your change was saved. AGIMUS couldn't post the announcement."
+  else:
+    note = f"Your results were posted at {message.jump_url}"
+  await view.receipt(interaction, title, f"{detail}\n\n{note}", section)

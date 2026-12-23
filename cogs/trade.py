@@ -33,7 +33,6 @@ from views.badges.trading import TradeChannelView, TradeDraftView
 from views.badges.hub import (
   destination_for,
   fresh_private_message,
-  trading_here,
 )
 from services.badges.prestige import PRESTIGE_TIERS
 from views.badges.trade_review import (
@@ -99,8 +98,8 @@ class Trade(commands.Cog):
   async def launch_from_hub(self, interaction, action):
     await interaction.response.defer()
     destination = await destination_for(interaction, f"trade {action}", posting=True)
-    if not trading_here(interaction) or not destination or destination.id != interaction.channel.id:
-      await fresh_private_message(interaction, embed=discord.Embed(title="Open Badge Trading in Bahrat's Bazaar."))
+    if not destination:
+      await fresh_private_message(interaction, embed=discord.Embed(title="Badge Trading is unavailable. Check access to #bahrats-bazaar."))
       return
     if action == "start":
       entry = TradeChannelView(self, interaction.user.id)
@@ -277,12 +276,16 @@ class Trade(commands.Cog):
   async def _send_trade_callback(self, interaction, active_trade):
     if str(interaction.user.id) != str(active_trade["requestor_id"]):
       raise TradeConflict("Only the sender can publish this offer.")
+    channel = await destination_for(interaction, "trade send", posting=True)
+    if not channel:
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
+        title="Trade Unavailable", description="Cannot announce this trade in #bahrats-bazaar."))
+      return
     first_message = None
     try:
       # Activation locks the draft and rejects an already-sent offer, including stale button clicks.
       await db_activate_trade(active_trade)
       active_trade["status"] = "active"
-      channel = interaction.channel
       home_id = None
       for step in range(3):
         if step == 0:
@@ -316,15 +319,15 @@ class Trade(commands.Cog):
       logger.exception("Badge trade announcement failed for trade %s", active_trade["id"])
       detail = "Use `Badge Trading` → `Outgoing Trade` to check the trade's status."
       if first_message:
-        detail += f"\n[View the public offer]({first_message.jump_url})"
+        detail += f"\nYour offer was posted at {first_message.jump_url}"
       await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade announcement interrupted",
         description=detail, color=_trade_color_error()))
       return
 
     prestige_tier = PRESTIGE_TIERS[active_trade["prestige_level"]]
-    jump_url = f"https://discord.com/channels/{interaction.guild.id}/{channel.id}/{home_id}"
+    jump_url = first_message.jump_url
     await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Sent!",
-      description=f"**Prestige Tier:** {prestige_tier}\n[View the public offer]({jump_url})", color=_trade_color_ok()))
+      description=f"**Prestige Tier:** {prestige_tier}\nYour offer was posted at {jump_url}", color=_trade_color_ok()))
     requestor = interaction.user
     requestee = await self.bot.current_guild.fetch_member(int(active_trade["requestee_id"]))
     user = await get_user(requestee.id)
@@ -358,6 +361,11 @@ class Trade(commands.Cog):
 
 
   async def _accept_trade_callback(self, interaction, active_trade):
+    channel = await destination_for(interaction, "trade incoming", posting=True)
+    if not channel:
+      await send_badge_confirmation(interaction, "trading", discord.Embed(
+        title="Trade Unavailable", description="Cannot announce this trade in #bahrats-bazaar."))
+      return
     await self._cancel_invalid_related_trades(active_trade)
 
     requestor = await self.bot.current_guild.fetch_member(active_trade["requestor_id"])
@@ -428,9 +436,9 @@ class Trade(commands.Cog):
     success_image = discord.File(fp="./images/trades/assets/trade_successful.jpg", filename="trade_successful.jpg")
     success_embed.set_image(url="attachment://trade_successful.jpg")
 
-    message = await interaction.channel.send(embed=success_embed, file=success_image, view=badge_launcher())
+    message = await channel.send(embed=success_embed, file=success_image, view=badge_launcher())
     await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Complete",
-      description=f"[View the trade receipt]({message.jump_url}) in {message.channel.mention}.", color=_trade_color_ok()))
+      description=f"Your trade receipt was posted at {message.jump_url}", color=_trade_color_ok()))
 
     requestor_user = await get_user(requestor.id)
     if requestor_user and requestor_user.get("receive_notifications"):

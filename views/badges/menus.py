@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from views.shared.announcements import announcement_channel
 from common.channel_utils import get_channel_id
 from common.config_utils import config
 from queries.trade import db_get_active_requestee_trades, db_get_active_requestor_trade
+from queries.trade import db_get_trade_offered_badge_instances, db_get_trade_requested_badge_instances
+from queries.wishlist_trades import MAX_BADGES_PER_SIDE
 from utils.check_channel_access import perform_channel_check
 from .components import button
 
@@ -50,8 +53,7 @@ BANNERS = Path("./images/badge_hub")
 
 
 def trading_here(interaction):
-  channels = config["commands"]["trade start"]["channels"]
-  return interaction.guild is not None and interaction.channel.id in {get_channel_id(name) for name in channels}
+  return announcement_channel(interaction, "bahrats-bazaar") is not None
 
 
 async def destination_for(interaction, command, *, posting):
@@ -62,6 +64,8 @@ async def destination_for(interaction, command, *, posting):
   settings = config["commands"].get(command, {})
   if not settings.get("enabled", True):
     return None
+  if command in ("trade start", "trade propose", "trade send", "trade incoming", "trade cancel"):
+    return announcement_channel(interaction, "bahrats-bazaar")
   if command.startswith("badges ") and not posting:
     settings = {**settings, "blocked_channels": []}
   allowed = settings.get("channels", [])
@@ -93,7 +97,7 @@ async def destination_for(interaction, command, *, posting):
 SECTION_INTRO = {
   "my_badges": "Pick a prestige tier to view your collection or see what's missing. Use `Browse a Set` to see its badges, or check `Set Progress` to see how close you are. `Look Up a Badge` opens its catalog entry. `Spotlight a Badge` lets you do a little show-and-tell.",
   "tagging": "Create your own collections with custom tags! Tag a single badge, or open the carousel to work through the catalog at your own pace. `Tagged Collection` shows the results. You can rename or delete a tag here, too.",
-  "trading": "Start a trade by picking a crewmate, then choose what to offer and what to request. Add badges while the trade is still a draft. If valid you'll be presented with `Outgoing Trade` to review your outbound trade, and `Incoming Trades` is where you answer someone else's offer.",
+  "trading": "Pick a crewmate or open `Wishlist Matches` to find a swap. Use `Outgoing Trade` to review your draft, remove badges from either side, or send it. Open `Incoming Trades` to respond to offers.",
   "wishlist": "Add the badges you're chasing one at a time or by the set. Lock the keepers so they stay out of wishlist matches. `Wishlist Matches` finds crewmates with something to swap, and `Dismissed Matches` lets you give a trade a second look.",
 }
 
@@ -109,12 +113,9 @@ async def home(view: BadgeHubView, interaction):
     blocked = False
     if section == "trading":
       channel = await destination_for(interaction, "trade start", posting=True)
-      blocked = not trading_here(interaction) or not channel or channel.id != interaction.channel.id
+      blocked = not channel
       if blocked:
-        reasons["Badge Trading"] = (
-          f"Visit [#{channel.name}](https://discord.com/channels/{interaction.guild.id}/{channel.id}) and open `/badges` to trade!"
-          if channel else "You need access to an enabled trading channel."
-        )
+        reasons["Badge Trading"] = "Badge Trading requires access to #bahrats-bazaar."
     label = SECTIONS[section]
     buttons.append(button(label, partial(view.open_section, section=section), style=discord.ButtonStyle.primary, disabled=blocked))
   view.card.add_row(*buttons)
@@ -164,12 +165,19 @@ async def trading(view: BadgeHubView, interaction):
     "send": bool(draft),
     "incoming": bool(incoming),
   }
+  full = visible["propose"] and (
+    len(await db_get_trade_offered_badge_instances(draft)) >= MAX_BADGES_PER_SIDE and
+    len(await db_get_trade_requested_badge_instances(draft)) >= MAX_BADGES_PER_SIDE
+  )
   for row in TRADE_ROWS:
     controls = []
     for key, label in row:
       if visible[key]:
         style = discord.ButtonStyle.primary if key == "start" else discord.ButtonStyle.secondary
         controls.append(button(label, partial(view.open_trade, action=key), style=style,
-                               disabled=key == "start" and bool(draft)))
+                               disabled=(key == "start" and bool(draft)) or (key == "propose" and full)))
     if controls:
       view.card.add_row(*controls)
+  matches, _ = await view.cog.bot.get_cog("Wishlist").hub_match_availability(view.user_id, view.tiers)
+  view.card.add_row(button("Wishlist Matches", partial(view.open_action, action="wish_matches"),
+                           disabled=not matches))

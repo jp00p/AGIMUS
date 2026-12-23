@@ -1,5 +1,4 @@
 """Shared private navigation and channel checks for the Crystals Hub."""
-import logging
 from contextlib import suppress
 from pathlib import Path
 
@@ -8,7 +7,15 @@ import discord
 from common.channel_utils import get_channel_id
 from common.config_utils import config
 from utils.check_channel_access import perform_channel_check
-from views.crystals.common import REMATERIALIZE, REPLICATE
+from views.shared.announcements import announcement_channel
+from views.shared.navigation import hub_links
+from views.crystals.common import INCOMING, OUTGOING, REMATERIALIZE, REPLICATE
+
+ANNOUNCEMENTS = {
+  INCOMING: "bahrats-bazaar", OUTGOING: "bahrats-bazaar",
+  REPLICATE: "gelrak-v", REMATERIALIZE: "gelrak-v",
+  "crystals attach": "gelrak-v", "crystals activate": "gelrak-v",
+}
 
 PRIMARY = discord.ButtonStyle.primary
 ART = Path("images/crystal_hub")
@@ -47,79 +54,30 @@ def directions(command, interaction=None):
   settings = config["commands"][command]
   if not settings["enabled"]:
     return "This feature is currently disabled."
-  places = []
-  guild = interaction.guild if interaction else None
-  for name in settings["channels"]:
-    cid = get_channel_id(name)
-    if not cid:
-      continue
-    channel = guild.get_channel(cid) if guild else None
-    if channel and channel.permissions_for(interaction.user).view_channel:
-      label = discord.utils.escape_markdown(channel.name)
-      places.append(f"**[#{label}](https://discord.com/channels/{guild.id}/{cid})**")
-    else:
-      places.append(f"<#{cid}>")
+  if command in ANNOUNCEMENTS:
+    return f"Cannot post results in #{ANNOUNCEMENTS[command]}. Check channel access."
+  places = [f"<#{cid}>" for name in settings["channels"] if (cid := get_channel_id(name))]
   if not places:
     return "This feature is unavailable here."
-  purpose = {
-    REPLICATE: "to replicate new Crystals",
-    REMATERIALIZE: "to exchange Crystals for a higher rarity",
-    "crystals trade incoming": "to swap Crystals with another crewmember",
-    "crystals trade outgoing": "to swap Crystals with another crewmember",
-  }.get(command, "to use this feature")
-  return f"Open `/crystals` in {' or '.join(places)} {purpose}."
+  return f"Open `/crystals` in {' or '.join(places)} to use this feature."
 
 
 async def permitted(interaction, command):
   settings = config["commands"][command]
   if not settings["enabled"]:
     return False
+  if command in ANNOUNCEMENTS:
+    return True
   if not settings.get("channels") and not settings.get("blocked_channels"):
     return True
   return await perform_channel_check(interaction, settings, command)
 
 
 async def destination(interaction, command):
-  """Trades post where initiated. Both lab exchanges announce in the main channel."""
-  guild = interaction.guild
-  if not guild or not await permitted(interaction, command):
+  """Only automatic announcements use the designated guild destination."""
+  if command not in ANNOUNCEMENTS or not await permitted(interaction, command):
     return None
-  channel = interaction.channel
-  if command in (REPLICATE, REMATERIALIZE):
-    lab = get_channel_id("gelrak-v")
-    if not lab or not channel or lab not in (channel.id, getattr(channel, "parent_id", None)):
-      return None
-    channel = guild.get_channel(lab)
-  if not channel or not hasattr(channel, "send"):
-    return None
-  threaded = isinstance(channel, discord.Thread)
-  if threaded and (channel.archived or channel.locked):
-    return None
-  permission = "send_messages_in_threads" if threaded else "send_messages"
-  player = channel.permissions_for(interaction.user)
-  bot = channel.permissions_for(guild.me)
-  if (player.view_channel and player.read_message_history and getattr(player, permission)
-      and bot.view_channel and getattr(bot, permission) and bot.attach_files and bot.embed_links):
-    return channel
-  return None
-
-
-async def defer_component(interaction):
-  """Return False when Discord has already invalidated the initial response."""
-  if interaction.response.is_done():
-    return True
-  started = discord.utils.utcnow()
-  try:
-    await interaction.response.defer()
-  except discord.NotFound as error:
-    if error.code != 10062:
-      raise
-    logging.getLogger(__name__).warning(
-      "Discord 10062 on interaction %s (age at defer %.2fs, request %.2fs)",
-      interaction.id, (started - interaction.created_at).total_seconds(),
-      (discord.utils.utcnow() - started).total_seconds())
-    return False
-  return True
+  return announcement_channel(interaction, ANNOUNCEMENTS[command])
 
 
 class PrivateView(discord.ui.DesignerView):
@@ -133,7 +91,7 @@ class PrivateView(discord.ui.DesignerView):
 
   async def interaction_check(self, interaction):
     if str(interaction.user.id) != self.actor or self.busy or self.is_finished():
-      await defer_component(interaction)
+      await interaction.response.defer()
       return False
     self.busy = True
     return True
@@ -169,9 +127,8 @@ class PrivateView(discord.ui.DesignerView):
     self.stop()
 
   async def close(self, interaction):
-    if not await defer_component(interaction):
-      self.busy = False
-      return
+    if not interaction.response.is_done():
+      await interaction.response.defer()
     self.stop()
     with suppress(discord.NotFound):
       await interaction.delete_original_response()
@@ -181,6 +138,12 @@ class PrivateView(discord.ui.DesignerView):
       await interaction.response.defer()
     await interaction.client.get_cog("Crystals").open_hub(interaction, section, prestige, notice)
     self.stop()
+
+  def receipt_nav(self, panel, callback, label):
+    hub, = hub_links(self, self.actor, crystals=True, prestige=self.prestige)
+    hub.style = discord.ButtonStyle.secondary
+    panel.add_row(button(label, callback, PRIMARY))
+    panel.add_toggle_row(hub, button("Close", self.close))
 
   def nav(self, panel, callback, label="⬅️ Back"):
     panel.add_hub_links(self, self.actor, crystals=True, prestige=self.prestige)

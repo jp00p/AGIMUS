@@ -53,14 +53,14 @@ async def add_side(panel, files, heading, rows, empty="", *, compact=False):
     panel.add_text(empty)
     return
   if compact or len(rows) > 2:
-    panel.add_text("\n".join(description(k, n) + (f"\n-# {note}" if note else "") for k, n, note in rows))
+    panel.add_text("\n".join(description(k, n) + (f"\n\n-# {note}" if note else "") for k, n, note in rows))
     return
   for key, count, note in rows:
     filename = f"trade-holo-{len(files)}.png"
     files.append(pub.file(await art.render(art.thumbnail, key), filename))
     body = f"### {name(key)}\n`{rarity_label(CARDS[key]['rarity'])}` • **Copies:** `{count}`"
     if note:
-      body += f"\n-# {note}"
+      body += f"\n\n-# {note}"
     panel.add_section(discord.ui.TextDisplay(body),
                       accessory=discord.ui.Thumbnail(url=f"attachment://{filename}"))
 
@@ -68,7 +68,7 @@ async def add_side(panel, files, heading, rows, empty="", *, compact=False):
 def channel(i):
   from .hub import destination, BAZAAR
   target = destination(i, BAZAAR)
-  db.require(target, f"Open Trading in {pub.location(BAZAAR)}.")
+  db.require(target, f"Cannot announce trades in {pub.location(BAZAAR)}.")
   return target
 
 
@@ -95,7 +95,8 @@ async def announce(i, sender, recipient, sides, title, notify=False):
     mentions.users = [discord.Object(id=int(recipient))]
   msg = await channel(i).send(view=pub.public(panel), files=files, allowed_mentions=mentions)
   from .hub import Screen
-  return Screen(), f"[Go to Announcement]({msg.jump_url})"
+  detail = "Your offer was sent" if notify else "The Holos were transferred"
+  return Screen.completion(i, msg, title, f"{detail}.")
 
 
 async def trade(v):
@@ -251,10 +252,11 @@ async def quantity(v):
   await v.section_header(TITLE, side_title(d, s.side))
   p.add_text(f"Choose how many copies to {s.side}. Selecting a quantity updates your draft.")
   p.add_separator()
-  p.add_text(f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`")
+  quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`")
   if count == r.count(s.key):
     owner_text = "your" if s.side == "offer" else "your crewmate's"
-    p.add_text(f"-# ⚠️ Selecting `{count}` includes {owner_text} last copy.")
+    quantity_text += f"\n\n-# ⚠️ Selecting `{count}` includes {owner_text} last copy."
+  p.add_text(quantity_text)
   owner = v.i.guild.get_member(int(d.partner)) if s.side == "request" else v.i.user
   await v.picture(name(s.key), art.single, s.key, await art.owner_plate(owner))
 
@@ -269,7 +271,7 @@ async def quantity(v):
 
 async def review(v):
   s, d, p = v.s, v.s.draft, v.panel
-  channel(v.i)
+  target = channel(v.i)
   if d:
     sender, recipient = v.actor, d.partner
     other = await db.read(recipient)
@@ -294,6 +296,8 @@ async def review(v):
     subtitle = f"Incoming {noun} from <@{sender}>"
     help_text = "Accept to transfer the listed Holos immediately. Decline to leave both collections unchanged."
   await v.section_header(TITLE, subtitle)
+  if d or not sent:
+    help_text += f"\n\n-# Trade announcements post in {target.mention}."
   p.add_text(help_text)
   give, get = sides if sent else reversed(sides)
   for heading, side in (("You Give", give), ("You Receive", get)):
