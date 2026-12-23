@@ -15,11 +15,15 @@ TOTALS = {"program": {"runs", "programs"}, "trade_complete": {"trades", "partner
 def collection(roster):
   keys = (roster.archive & CARDS.keys()) - {CAPTAIN}
   counts = Counter(family(k) for k in keys)
+  # Keep the original coverage rule and its historical receipt stable across the TLO rename.
+  series = {CARDS[k]["series"] for k in keys}
+  if "TLO" in series:
+    series.add("ORIGINAL")
   return {
     "variants": len(keys), "characters": len(counts), "depth": max(counts.values(), default=0),
     "complete": sum(n > 1 and n == len(FAMILIES[f]) for f, n in counts.items()),
     "keys": keys, "families": counts.keys(),
-    "series": {CARDS[k]["series"] for k in keys}, "rarity": {CARDS[k]["rarity"] for k in keys},
+    "series": series, "rarity": {CARDS[k]["rarity"] for k in keys},
   }
 
 
