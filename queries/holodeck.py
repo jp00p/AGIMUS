@@ -1,6 +1,6 @@
 """Owner-serialized inventory, appearance settings and immutable acquisition history."""
 import json
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 
 from queries import pattern_buffers
 from services.holodeck import achievements
@@ -24,9 +24,15 @@ class Roster:
   titles: dict = field(default_factory=dict)
   wishes: dict = field(default_factory=dict)
   flags: dict = field(default_factory=dict)
-  auto_lock: bool = True
+  auto_lock: InitVar[bool] = True
   new_trade: str = "spares"
   character_defaults: dict = field(default_factory=dict)
+  wishlist_trade: str = "spares"
+
+  def __post_init__(self, auto_lock):
+    # Legacy profiles stored only the Auto-Lock toggle. Preserve opt-outs.
+    if not auto_lock:
+      self.wishlist_trade = "defaults"
 
   def character_targets(self, group):
     return {k: self.flags.get(k, "spares") for k in FAMILIES.get(group, ())
@@ -69,7 +75,7 @@ class Roster:
     return requestable(key, self.count(key), self.flags.get(key))
 
   async def save(self, db):
-    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "auto_lock", "new_trade", "character_defaults")}
+    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "wishlist_trade", "new_trade", "character_defaults")}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
       ON DUPLICATE KEY UPDATE preferences=%s
@@ -92,10 +98,10 @@ class Roster:
       await db.execute("INSERT INTO holo_archive(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
       self.archive.add(key)
     if key != CAPTAIN and not self.count(key):
-      if matched and self.auto_lock:
-        self.flags[key] = "locked"
-      else:
-        self.flags[key] = self.character_defaults.get(group, self.new_trade)
+      setting = self.character_defaults.get(group, self.new_trade)
+      if matched and self.wishlist_trade != "defaults" and self.character_defaults.get(group) != "locked":
+        setting = self.wishlist_trade
+      self.flags[key] = setting
     self.copies.setdefault(key, []).append(instance)
     self.prime.setdefault(group, key)
     self.wishes.pop(key, None)
@@ -107,7 +113,7 @@ class Roster:
     if source == "level" and key != CAPTAIN:
       result["trade_setting"] = self.flags.get(key, "spares")
       result["requestable"] = self.available(key)
-      result["auto_locked"] = bool(matched and self.auto_lock and self.count(key) == 1)
+      result["auto_locked"] = bool(matched and self.wishlist_trade == "locked" and self.count(key) == 1)
     await self.log(db, "received", result, f"level:{extra['level']}" if source == "level" else None)
     return result
 
@@ -147,6 +153,23 @@ async def load(db, owner):
 async def read(owner):
   async with xp_transaction() as db:
     return await load(db, owner)
+
+
+async def unwishlisted_targets(db, roster):
+  # Fulfilled wishes disappear from the active list. History retains the match across duplicates.
+  await db.execute("""
+    SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(details, '$.symbol')) AS symbol
+    FROM holo_events
+    WHERE owner_id=%s AND event_type='received'
+      AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.matched')) = 'true'
+  """, (roster.owner,))
+  matched = {row["symbol"] for row in await db.fetchall()}
+  return {k: flag for k, flag in roster.bulk_targets(True).items() if k not in matched}
+
+
+async def preview_unwishlisted(roster):
+  async with xp_transaction() as db:
+    return await unwishlisted_targets(db, roster)
 
 
 async def recent(owner):
@@ -212,13 +235,16 @@ async def edit(owner, action, **params):
       require(key in r.copies, "That Holo is no longer on your roster.")
     if action in ("flag", "bulk_trade", "character_trade", "new_trade"):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
-    if action == "auto_lock":
-      require(type(params["value"]) is bool, "Choose a Wishlist setting.")
-      r.auto_lock = params["value"]
+    if action == "wishlist_trade":
+      require(params["value"] in ("spares", "locked", "defaults"), "Choose a Wishlist trade preference.")
+      r.wishlist_trade = params["value"]
     elif action == "new_trade":
       r.new_trade = params["value"]
     elif action == "bulk_trade":
-      targets = r.bulk_targets(params["include_locked"])
+      if params.get("unwishlisted"):
+        targets = await unwishlisted_targets(db, r)
+      else:
+        targets = r.bulk_targets(params["include_locked"])
       require(targets and targets == params.pop("expected"), "Your collection changed. Review your trade settings again.")
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)

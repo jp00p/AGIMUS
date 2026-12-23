@@ -24,7 +24,7 @@ with open("./data/level_up_messages.json") as f:
 
 
 def _reward_username(member: discord.abc.User) -> str:
-  return f"**{discord.utils.escape_markdown(discord.utils.escape_mentions(member.name))}**"
+  return f"**{discord.utils.escape_markdown(discord.utils.escape_mentions(member.display_name))}**"
 
 
 async def _resolve_badge_ping_target(member: discord.abc.User) -> str:
@@ -69,10 +69,11 @@ async def _send_level_card(member, title, flavor, badge_data, source_details, *,
   if source_details:
     card.add_separator()
     card.add_text(f"**Echelon Level Source:** {source_details}")
+  channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
   if buffers or orchid_levels:
     card.add_separator()
     pages = []
-    username = _reward_username(member)
+    username = _reward_username(channel.guild.get_member(member.id) or member)
     if buffers:
       page = RewardPage("buffer")
       card.add_text(f"{username} received **{buffers} Pattern Buffer** at Echelon {level}!", id=page.note_id)
@@ -89,7 +90,6 @@ async def _send_level_card(member, title, flavor, badge_data, source_details, *,
   if holos:
     hubs.append(OpenHolodeck())
   card.add_row(*hubs)
-  channel = bot.get_channel(get_channel_id(config["handlers"]["xp"]["notification_channel"]))
   mentions = discord.AllowedMentions.none()
   if (await get_user(member.id)).get("ping_on_badge", True):
     mentions.users = [member]
