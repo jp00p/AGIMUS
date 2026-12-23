@@ -10,7 +10,7 @@ from utils.database import AgimusDB
 
 
 REQUIRED = 10
-BUFFER_PAYOUTS = {1: 1, 2: 2, 3: 4, 4: 8, 5: 15, 6: 30}
+BUFFER_PAYOUTS = {1: 5, 2: 7, 3: 10, 4: 14, 5: 21, 6: 32}
 
 
 def buffer_label(amount):

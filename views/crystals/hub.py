@@ -317,5 +317,5 @@ class CrystalHubView(PrivateView):
     view.heading(title)
     view.panel.add_text(text)
     label = SECTIONS[section][0]
-    view.nav(view.panel, partial(view.return_to, section=section, prestige=self.screen.prestige), f"Back to {label}")
+    view.receipt_nav(view.panel, partial(view.return_to, section=section, prestige=self.screen.prestige), f"Back to {label}")
     await self.swap(interaction, view)

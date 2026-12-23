@@ -18,6 +18,8 @@ GOLD = "#ffcb59"
 IVORY = "#ffe9b0"
 PINK = "#ff996a"
 MINT = "#74e6cc"
+VARIANT_BLUE = "#72baff"
+TRADE_GREEN = "#80dc84"
 MUTED = "#acb9cc"
 BLACK = "#07090e"
 PANEL = "#182333"
@@ -381,26 +383,36 @@ def wishlist_marker():
 
 
 @lru_cache(maxsize=64)
-def variant_badge(total):
+def variant_badge(total, color=VARIANT_BLUE):
   tile = Image.new("RGBA", (168,168))
   draw = ImageDraw.Draw(tile)
   draw.ellipse((0,0,167,167), fill=BLACK)
-  draw.ellipse((8,8,159,159), fill=MINT)
+  draw.ellipse((8,8,159,159), fill=color)
   pill_text(tile,84,84,str(total),110,118,BLACK,face="fonts/starfleet_1.ttf")
   return tile.resize((56,56), Image.Resampling.LANCZOS)
 
 
 def no_results():
   im = canvas(1140, 284, "Holodeck", "0 Matches")
-  draw = ImageDraw.Draw(im)
-  draw.ellipse((309, 133, 370, 194), outline=MUTED, width=8)
-  draw.line((360, 185, 391, 216), fill=MUTED, width=10)
-  draw.line((328, 163, 351, 163), fill=GOLD, width=6)
-  text(im, 418, 176, "No Results", 82, 410, GOLD, anchor="lm")
+  icon = Image.new("RGBA", (96, 96))
+  draw = ImageDraw.Draw(icon)
+  draw.ellipse((4, 4, 65, 65), outline=MUTED, width=8)
+  draw.line((55, 56, 86, 87), fill=MUTED, width=10)
+  draw.line((23, 34, 46, 34), fill=GOLD, width=6)
+  label = Image.new("RGBA", (460, 180))
+  text(label, 230, 90, "No Results", 82, 410, GOLD)
+  icon = icon.crop(icon.getbbox())
+  label = label.crop(label.getbbox())
+  gap = 24
+  x = (im.width - icon.width - gap - label.width) // 2
+  # Content starts below the header rule and ends at the inner frame.
+  cy = (91 + im.height - 19) // 2
+  im.paste(icon, (x, cy - icon.height // 2), icon)
+  im.paste(label, (x + icon.width + gap, cy - label.height // 2), label)
   return im
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None):
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE):
   h = 141+((len(keys)+4)//5)*218
   im = canvas(1140,h,title,page)
   for i,(k,label) in enumerate(zip(keys,captions)):
@@ -430,7 +442,7 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
         draw.rounded_rectangle((cx-9, cy-2, cx+9, cy+11), radius=2, fill=BLACK)
     copies = counts.get(k, 0) if counts else 0
     if variants is not None and variants.get(k,0):
-      badge = variant_badge(variants[k])
+      badge = variant_badge(variants[k], badge_color)
       im.paste(badge, (x+138,y+111), badge)
     elif variants is None and copies and k not in missing:
       badge = grid_badge(copies)

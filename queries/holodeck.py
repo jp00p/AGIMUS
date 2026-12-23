@@ -238,9 +238,22 @@ async def edit(owner, action, **params):
     elif action == "flag":
       require(key != CAPTAIN, "Captain DeSoto stays aboard.")
       r.flags[key] = params["value"]
+    elif action == "clear_character_wishes":
+      group = params["group"]
+      require(group in FAMILIES, "Choose a character.")
+      for target in (*FAMILIES[group], "any:" + group, "missing:" + group):
+        r.wishes.pop(target, None)
     elif action == "wish":
       target = params["target"]
       if params["remove"]:
+        if target in CARDS:
+          group = family(target)
+          require("any:" + group not in r.wishes, "Remove Any Variant from the character first.")
+          if r.wishes.pop("missing:" + group, None) is not None:
+            # Preserve the other missing variants as individual wishes.
+            for k in FAMILIES[group]:
+              if k != target and k != CAPTAIN and not r.count(k):
+                r.wishes[k] = k
         r.wishes.pop(target, None)
       else:
         example = params["example"]
@@ -254,7 +267,12 @@ async def edit(owner, action, **params):
           require(target == example, "Choose a valid Holo.")
           require(target not in r.copies, "You already own this Holo.")
         require(target not in r.wishes, "This Holo is already on your Wishlist.")
-        r.wishes[target] = params["example"]
+        if target == example:
+          require(not r.wants(example), "A character wish already covers this Holo.")
+        else:
+          for k in (*FAMILIES[group], "any:" + group, "missing:" + group):
+            r.wishes.pop(k, None)
+        r.wishes[target] = example
     elif action == "title":
       r.titles[team] = params["title"]
     elif action == "seat":

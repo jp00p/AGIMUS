@@ -108,7 +108,8 @@ class TradeControls(PrivateView):
     if not await super().interaction_check(interaction):
       return False
     await interaction.response.defer()
-    if not await destination(interaction, self.command):
+    self.target = await destination(interaction, self.command)
+    if not self.target:
       await self.return_to(interaction, "hub")
       return False
     return True
@@ -246,7 +247,11 @@ class CrystalTradeView(TradeControls):
       self.destination_note.content = f"-# `{action}` posts the trade in {channel.mention}."
 
   async def display(self, interaction):
-    self.show_destination(interaction.channel)
+    target = await destination(interaction, self.command)
+    if not target:
+      await self.return_to(interaction, "hub", notice=directions(self.command))
+      return
+    self.show_destination(target)
     await super().display(interaction)
 
   async def home(self, interaction):
@@ -301,7 +306,7 @@ class CrystalTradeView(TradeControls):
       return
     if trade.get("canceled_trades"):
       interaction.client.dispatch("crystal_trades_unavailable", trade["canceled_trades"])
-    links, failed = await announce(interaction, trade, rows, action) if changed else ([], False)
+    links, failed = await announce(interaction, trade, rows, action, self.target) if changed else ([], False)
     receipt = PrivateView(self.actor, timeout=TRADE_UI_TIMEOUT)
     panel = BadgeContainer(color=discord.Color.teal().value)
     panel.add_text(f"# {status_receipt(trade).title}\n{participants(trade)}")
@@ -313,8 +318,9 @@ class CrystalTradeView(TradeControls):
     if failed:
       panel.add_notices(f"The trade was saved. Discord accepted {len(links)} public posts before posting failed.")
     for index, url in enumerate(links, 1):
-      panel.add_text(f"[View Trade{' · Part ' + str(index) if len(links) > 1 else ''}]({url})")
-    receipt.nav(panel, partial(receipt.return_to, section="trading"), "Back to Crystal Trading")
+      label = f"Part {index}" if len(links) > 1 else "Your trade"
+      panel.add_text(f"{label} was posted at {url}")
+    receipt.receipt_nav(panel, partial(receipt.return_to, section="trading"), "Back to Crystal Trading")
     receipt.add_item(panel)
     await self.swap(interaction, receipt)
 
@@ -523,7 +529,7 @@ def receipt_parts(trade, rows, detail, labels, footer="", *, public=False, messa
     yield discord.ui.DesignerView(panel, timeout=None, store=False), files
 
 
-async def announce(interaction, trade, rows, action):
+async def announce(interaction, trade, rows, action, channel):
   if action == "cancel" and trade["previous_status"] == "pending":
     return [], False
   recipient = trade["requestee_id"] if action in ("send", "cancel") else trade["requestor_id"]
@@ -533,7 +539,7 @@ async def announce(interaction, trade, rows, action):
     footer = INCOMING_HINT if action == "send" else ""
     for view, files in receipt_parts(trade, rows, participants(trade), SIDE_TITLES, footer, public=True):
       try:
-        message = await interaction.channel.send(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
+        message = await channel.send(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
       except discord.HTTPException:
         logger.exception("Discord rejected a Crystal trade announcement")
         failed = True
@@ -592,10 +598,11 @@ async def notify_unavailable(bot, canceled):
 async def send_review(ctx, actor, trade, rows):
   if trade["status"] in ("pending", "active"):
     view = await build_review(actor, trade, rows)
-    if not await destination(ctx, view.command):
+    target = await destination(ctx, view.command)
+    if not target:
       await ctx.followup.send(embed=trade_notice(directions(view.command)), ephemeral=True)
       return
-    view.show_destination(ctx.channel)
+    view.show_destination(target)
     view.message = await ctx.followup.send(view=view, files=view.files, ephemeral=True, wait=True)
   else:
     await ctx.followup.send(embed=status_receipt(trade), ephemeral=True)

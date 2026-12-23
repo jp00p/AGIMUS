@@ -11,56 +11,64 @@ from . import public as pub
 PRIMARY = discord.ButtonStyle.primary
 
 
-def wish_label(target, example):
-  if target.startswith("any:"):
-    return f"{family(example)}: Any variant"
-  if target.startswith("missing:"):
-    return f"{family(example)}: All missing variants"
-  return name(example)
-
-
 def missing(roster, group):
   return [k for k in FAMILIES[group] if k != CAPTAIN and not roster.count(k)]
 
 
-def search(view, screen):
-  return view.prompt("Find a Holo", "Character, variant, series, trait, or rarity", screen.query,
-                     lambda q: replace(screen, page=0, query=q))
+def tracked(r):
+  groups = {}
+  for k in CARDS:
+    if k != CAPTAIN and not r.count(k) and r.wants(k):
+      groups.setdefault(family(k), []).append(k)
+  return groups
+
+
+def page_items(view, keys):
+  view.sort_grid(keys)
+  page = min(view.s.page, max(0, (len(keys)-1)//20))
+  return page, keys[20*page:20*page+20]
 
 
 async def home(view):
-  from .hub import option
+  from .hub import BAZAAR, character_label, default_portrait, destination, option, trading
   s, r, p = view.s, view.r, view.panel
-  await view.picture("Wishlist", art.banner, "Wishlist")
-  p.add_text("Keep track of the Holos you're looking for. Entries clear automatically as you complete them. "
-             "✨ marks missing Wishlist matches. Use Wishlist Settings to manage automatic locks and trade availability.")
-  p.add_text("**This Variant**: Track this specific Holo.\n"
-             "**Any Variant**: Track the first variant you collect.\n"
-             "**All Missing**: Track every variant you haven't collected yet.")
-  entries = sorted(r.wishes.items(), key=lambda pair: (family(pair[1]).casefold(), wish_label(*pair)))
-  if entries:
-    page = min(s.page, (len(entries)-1)//20)
-    here = entries[20*page:20*page+20]
-    options, lines = [], []
-    for target, example in here:
-      label = wish_label(target, example)
-      if target == example:
-        detail = rarity_label(CARDS[example]["rarity"])
-      else:
-        detail = f"{len(missing(r, family(example)))} missing"
-      options.append(option(target, label, detail))
-      display = f"`{detail}`" if target == example else detail
-      lines.append(f"**{label}** • {display}")
-    p.add_notices(f"### My Wishlist: {len(entries)}\n" + "\n".join(lines))
-    view.choose("Review or remove an entry", options, lambda target: s.child("wish_edit", key=r.wishes[target]))
-    if len(entries) > 20:
-      view.pages(len(entries))
-  else:
-    p.add_notices("### My Wishlist\nYour Wishlist is empty. Try Find a Holo and search for a favorite like Tasha Yar.")
-  p.add_row(view.go("Wishlist Settings", s.child("wish_settings"), PRIMARY))
-  find = s.child("grid", mode="catalog", by_character=True, wish_browse=True)
-  p.add_row(search(view, find), view.go("Browse Missing", find, PRIMARY),
-            view.go("Program Guide", s.child("wish_programs"), disabled=not entries))
+  await view.section_header("Wishlist")
+  groups = tracked(r)
+  add = view.go("Find Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
+  settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
+  if not groups:
+    p.add_text("## Your Wishlist is Empty\nAdd a character or variant to find trading partners and Programs that can generate it.")
+    p.add_row(add)
+    p.add_row(settings_button)
+    return
+  keys = [items[0] if len(items) == 1 and items[0] in r.wishes else default_portrait(group)
+          for group, items in groups.items()]
+  page, here = page_items(view, keys)
+  counts = {k: len(groups[family(k)]) for k in here}
+  total = sum(map(len, groups.values()))
+  p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Matching Variant{'s' if total != 1 else ''}**\n"
+             "Choose a character to edit your wishes.\n\n-# Legend: 🟣 counts indicate missing variants that match.")
+  labels = [character_label(k) for k in here]
+  await view.picture(", ".join(f"{character_label(k)} ×{counts[k]}" for k in here), art.roster,
+                     here, labels, "My Wishlist", f"{view.i.user.display_name} / Page {page+1}",
+                     set(here), None, (), set(here), counts, None, "#c7a4ff")
+
+  def detail(k):
+    group = family(k)
+    if "any:" + group in r.wishes:
+      return "Any Variant • First one completes this wish"
+    if "missing:" + group in r.wishes:
+      return f"All Missing • {counts[k]} remaining"
+    return name(k) if counts[k] == 1 else f"{counts[k]} specific variants"
+
+  view.choose("Choose a Character", [option(k, character_label(k), detail(k)) for k in here],
+              lambda k: s.child("wish_find", group=family(k)), label="Character", remember=False)
+  view.sort_menu()
+  if len(keys) > 20:
+    view.pages(len(keys))
+  available = destination(view.i, BAZAAR) and await trading.member_matches(view)
+  p.add_row(add, view.go("View Wishlist Matches", s.child("trade_matches"), PRIMARY, disabled=not available))
+  p.add_row(view.go("Assess Programs", s.child("wish_programs")), settings_button)
 
 
 def wishlist_home(screen):
@@ -70,95 +78,140 @@ def wishlist_home(screen):
   return screen or Screen().child("wishlist")
 
 
-async def find(view):
-  from .hub import matches, option, programs
-  s, r, p = view.s, view.r, view.panel
-  await view.section_header("Wishlist", f"{s.group} • Missing Variants" if s.group else "Browsing By: Variant")
-  p.add_text("Only missing Holos appear here. Select a variant to track it or its character. "
-             "✨ marks Holos that match your Wishlist.")
-  keys = [k for k in (FAMILIES[s.group] if s.group else CARDS) if k != CAPTAIN and not r.count(k)
-                 and (s.program == "all" or s.program in memberships(k))
-                 and (not s.query or matches(k, s.query, s.search_by))]
-  view.sort_grid(keys)
-  if s.query:
-    p.add_text(f"**Active search • All Fields**: {discord.utils.escape_markdown(s.query)}")
-  page = min(s.page, max(0, (len(keys)-1)//20))
-  here = keys[20*page:20*page+20]
-  if here:
-    captions = [name(k) for k in here]
-    await view.picture(", ".join(captions), art.roster, here, captions, "Wishlist",
-                       art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (), {k for k in here if r.wants(k)})
-  else:
+async def variants(view, keys, title):
+  from .hub import option
+  s, r = view.s, view.r
+  page, here = page_items(view, keys)
+  if not here:
     await view.picture("No Results", art.no_results)
-  view.choose("Filter by Program", programs(s.program), lambda program: replace(s, program=program, page=0))
+    return
+  captions = [name(k) for k in here]
+  await view.picture(", ".join(captions), art.roster, here, captions, title,
+                     art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (),
+                     {k for k in here if r.wants(k)})
   view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
-                               for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
+                                for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
   view.sort_menu()
-  view.pages(len(keys), search(view, s), view.go("Clear", replace(s, query="", program="all", page=0, picks={}),
-                                                disabled=not s.query and s.program == "all"))
-  p.add_row(view.go("My Wishlist", wishlist_home(s), PRIMARY))
+  if len(keys) > 20:
+    view.pages(len(keys))
+
+
+async def find(view):
+  from .hub import SEARCH_FIELDS, matches
+  s, r, p = view.s, view.r, view.panel
+  group = s.group
+  pool = missing(r, group)
+  saved = sum(r.wants(k) for k in pool)
+  size = len(FAMILIES[group])
+  await view.section_header("Wishlist", group)
+  summary = f"**{size-len(pool)}/{size} collected • {saved} matching**" if size > 1 else ""
+  if not pool:
+    p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
+    return
+  if s.query:
+    summary += f"\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
+  if size > 1:
+    summary += "\n\n-# Legend: ✨ marks variants on your Wishlist."
+  if summary:
+    p.add_text(summary.strip())
+  if size == 1:
+    key = pool[0]
+    await view.picture(name(key), art.single, key)
+    if saved:
+      p.add_row(view.go("Remove from Wishlist", view.update(s, "clear_character_wishes", group=group)))
+    else:
+      p.add_row(view.go("Wishlist this Holo", view.update(s, "wish", target=key, example=key, remove=False), PRIMARY))
+    p.add_row(view.go("My Wishlist", wishlist_home(s)))
+    return
+  await variants(view, [k for k in pool if not s.query or matches(k, s.query, s.search_by)], "Missing Variants")
+  actions = []
+  if s.query:
+    actions.append(view.go("Clear Filters", replace(s, query="", search_by="all", page=0, picks={})))
+  any_saved = "any:" + group in r.wishes
+  all_saved = "missing:" + group in r.wishes
+  hints = []
+  if any_saved:
+    hints.append("**Any Variant** clears when you collect your first variant.")
+  elif all_saved:
+    hints.append("**All Missing** tracks every missing variant until the set is complete.")
+  controls = []
+  if size > 1 and not all_saved:
+    if saved:
+      hints.append("A character wish replaces your current wishes for this character, including filtered variants.")
+    def track(prefix):
+      return view.update(s, "wish", target=prefix + group, example=pool[0], remove=False)
+    if len(pool) == size and not any_saved:
+      hints.append("**Any Variant** needs just one.")
+      controls.append(view.go("Wishlist Any Variant", track("any:"), PRIMARY))
+    hints.append("**All Missing** tracks the full set, including filtered variants.")
+    controls.append(view.go("Wishlist All Missing", track("missing:"), PRIMARY))
+  if hints:
+    p.add_notices(" ".join(hints))
+  if controls:
+    p.add_row(*controls)
+  if saved:
+    actions.append(view.go("Remove All", s.child("wish_clear", group=group), discord.ButtonStyle.danger))
+  actions.append(view.go("My Wishlist", wishlist_home(s)))
+  p.add_row(*actions)
+
+
+async def clear(view):
+  s, p = view.s, view.panel
+  pub.heading(p, "Remove from Wishlist")
+  p.add_text(f"Remove all Wishlist entries for **{s.group}**, including variants hidden by filters?")
+  p.add_row(view.go("Remove All", view.update(wishlist_home(s), "clear_character_wishes", group=s.group),
+                    discord.ButtonStyle.danger), view.go("Cancel", s.back))
 
 
 async def edit(view):
   s, r, p = view.s, view.r, view.panel
   group = family(s.key)
-  unowned = missing(r, group)
-  keys = FAMILIES[group]
   pub.heading(p, "Wishlist: " + group)
-  p.add_text(f"**{group}:** {len(keys)-len(unowned)} of {len(keys)} variants collected")
-  if s.key in unowned:
-    p.add_text(f"## {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • {CARDS[s.key]['series']}")
-    await view.picture(name(s.key), art.single, s.key)
-    p.add_text("**Available in**: " + " • ".join(PROGRAMS[k][0] for k in ["all", *memberships(s.key)]))
-  else:
+  if r.count(s.key):
     p.add_text(f"You already own **{name(s.key)}**.")
-  home_screen = wishlist_home(s)
-  options = [(s.key, "This Variant", f"Only {name(s.key)} counts.", s.key in unowned),
-             ("any:"+group, "Any Variant", f"The first {group} you collect counts.", len(unowned) == len(keys)),
-             ("missing:"+group, "All Missing", f"Track every missing {group} until your set is complete.", bool(unowned))]
-
-  def toggle(target, remove):
-    async def save(i):
-      await db.edit(i.user.id, "wish", target=target, example=s.key, remove=remove)
-      action = "Removed" if remove else "Added"
-      return s, f"{action}: **{wish_label(target, s.key)}**"
-    return save
-
-  controls, hints = [], []
-  for target, label, hint, allowed in options:
-    saved = target in r.wishes
-    if not saved and (not allowed or (target != s.key and len(keys) == 1)):
-      continue
-    hints.append(f"**{label}**: {hint}")
-    controls.append(view.go(("Remove " if saved else "Add ") + label, toggle(target, saved),
-                            discord.ButtonStyle.secondary if saved else PRIMARY))
-  if controls:
-    p.add_notices("\n".join(hints))
-    p.add_toggle_row(*controls)
   else:
-    p.add_notices("You have every variant of this character.")
-  p.add_row(view.go("My Wishlist", home_screen))
+    await view.picture(name(s.key), art.single, s.key)
+    if "any:" + group in r.wishes:
+      p.add_notices("Any variant completes this wish. Manage it on the character screen.")
+    else:
+      saved = r.wants(s.key)
+      if "missing:" + group in r.wishes:
+        p.add_notices("Removing this variant keeps the others as individual wishes.")
+      p.add_row(view.go("Remove from Wishlist" if saved else "Add to Wishlist",
+                        view.update(s, "wish", target=s.key, example=s.key, remove=saved),
+                        discord.ButtonStyle.secondary if saved else PRIMARY))
+    if not s.back or s.back.kind != "wish_find":
+      p.add_row(view.go("Manage Character", s.child("wish_find", group=group)))
+  p.add_row(view.go("My Wishlist", wishlist_home(s)))
 
 
 async def guide(view):
-  from .hub import DECK, destination, option, programs
-  s, r, p = view.s, view.r, view.panel
-  pub.heading(p, "Wishlist: Program Guide")
-  p.add_text("See how many Holos in each Program match your Wishlist. Programs overlap, "
-             "and one entry can match several variants.")
-  wanted = [k for k in CARDS if k != CAPTAIN and r.wants(k) and not r.count(k)]
-  counts = {k: sum(k == "all" or k in memberships(key) for key in wanted) for k in PROGRAMS}
+  from .hub import DECK, destination, option
+  s, p = view.s, view.panel
+  wanted = [k for items in tracked(view.r).values() for k in items]
+  pub.heading(p, "Assess Programs")
   if not wanted:
-    p.add_notices("Your Wishlist is empty. Go back to find a Holo.")
+    p.add_text("Your Wishlist is empty.")
     return
-  lines = [f"**{PROGRAMS[k][0]}**: {count}" for k, count in counts.items() if count]
-  p.add_notices("### Matching Holos\n" + "\n".join(lines))
-  if destination(view.i, DECK):
-    view.choose("Open a Program in The Arch", [option(item.value, item.label, item.description)
-                                              for item in programs(None, prices=True) if counts[item.value]],
-                lambda k: s.child("arch", program=k, picks={"Select a Program": k}))
+  pools = {key: [k for k in wanted if key == "all" or key in memberships(k)] for key in PROGRAMS}
+  order = sorted((k for k in pools if k != "all" and pools[k]), key=lambda k: -len(pools[k])) + ["all"]
+  def line(k):
+    return f"`{PROGRAMS[k][0]}` • {len(pools[k])}"
+  if s.mode != "preview" or not pools[s.program]:
+    p.add_text("Choose a Program to preview matching variants. A variant can appear in several Programs.")
+    if len(order) > 1:
+      p.add_notices("### Matching Variants\n" + "\n".join(map(line, order[:-1])))
+    p.add_notices("### Full Catalog\n" + line("all"))
   else:
-    p.add_notices(f"Open `/holodeck` in {pub.location(DECK)} to run Programs and generate new Holos!")
+    p.add_text(f"**Program**: `{PROGRAMS[s.program][0]}`\n\n-# Legend: ✨ marks variants on your Wishlist.")
+    await variants(view, pools[s.program], "Wishlist Matches")
+  view.choose("Choose a Program", [option(k, PROGRAMS[k][0], f"{len(pools[k])} matching",
+                                         s.mode == "preview" and s.program == k) for k in order],
+              lambda k: replace(s, program=k, mode="preview", page=0), remember=False)
+  if s.mode == "preview" and pools[s.program]:
+    p.add_row(view.go("Open The Arch", s.child("arch", program=s.program, picks={"Select a Program": s.program}),
+                      PRIMARY, disabled=not destination(view.i, DECK)))
+    p.add_row(view.go("All Programs", replace(s, mode="prime", page=0)))
 
 
 TRADE_OPTIONS = {
@@ -225,4 +278,4 @@ async def confirm_trade(view):
     p.add_row(apply(False))
 
 
-SCREENS = {"wish_settings": settings, "wish_confirm": confirm_trade, "wishlist": home, "wish_find": find, "wish_edit": edit, "wish_programs": guide}
+SCREENS = {"wish_clear": clear, "wish_settings": settings, "wish_confirm": confirm_trade, "wishlist": home, "wish_find": find, "wish_edit": edit, "wish_programs": guide}

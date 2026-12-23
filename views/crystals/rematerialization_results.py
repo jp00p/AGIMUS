@@ -87,6 +87,8 @@ def announcement(user, items, crystal, animation):
 
 
 def buffer_announcement(user, items, label):
+  from views.holodeck.public import OpenHolodeck
+
   panel = BadgeContainer(color=discord.Color.green())
   source = rarity_label(items[0]["rarity_name"])
   panel.add_text("# CRYSTAL REMATERIALIZATION")
@@ -94,5 +96,7 @@ def buffer_announcement(user, items, label):
   panel.add_notices("## Dematerialized")
   panel.add_text(summary(items))
   panel.add_notices("Spend Pattern Buffers at the Replicator or The Arch.")
-  panel.add_row(OpenCrystalHub())
+  crystals = OpenCrystalHub()
+  crystals.label = "Open Crystal Hub"
+  panel.add_row(crystals, OpenHolodeck())
   return discord.ui.DesignerView(panel, timeout=None, store=False)

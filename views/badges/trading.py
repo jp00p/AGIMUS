@@ -39,7 +39,7 @@ class TradeChannelView(PrivateControls, discord.ui.DesignerView):
     await interaction.response.defer(ephemeral=True, invisible=False)
     try:
       destination = await destination_for(interaction, "trade start", posting=True)
-      if not destination or destination.id != interaction.channel.id:
+      if not destination:
         await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trading is unavailable here."))
         return
       partner_id = int(interaction.data["values"][0])
@@ -144,10 +144,24 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     self.card.add_separator()
     self.card.add_text(f"**Adding to Offer:** {', '.join(n for n, _ in choice.offer) or 'None selected'}\n"
                        f"**Adding to Request:** {', '.join(n for n, _ in choice.request) or 'None selected'}")
+    pending = [(side, name, value) for side in ("offer", "request") for name, value in getattr(choice, side)]
+    if pending:
+      menu = discord.ui.Select(placeholder="Remove a selected badge", options=[
+        discord.SelectOption(label=f"{side.title()} • {name}"[:100], value=str(i))
+        for i, (side, name, _) in enumerate(pending)
+      ])
+
+      async def remove(interaction):
+        side, _, value = pending[int(interaction.data["values"][0])]
+        kept = tuple(pair for pair in getattr(choice, side) if pair[1] != value)
+        await self.go(interaction, choices=replace(choice, **{side: kept}))
+
+      menu.callback = remove
+      self.card.add_row(menu)
     self.card.add_row(button("Choose Offer", partial(self.browse, side="offer")),
                       button("Choose Request", partial(self.browse, side="request")))
     self.card.add_row(button(f"Wishlist Matches: {'On' if choice.matches else 'Off'}",
-                             partial(self.go, choices=replace(choice, matches=not choice.matches, offer=(), request=()))))
+                             partial(self.go, choices=replace(choice, matches=not choice.matches))))
     self.card.add_separator()
     ready = bool(choice.offer or choice.request) if self.draft else bool(choice.offer)
     self.card.add_row(button("Add to Trade" if self.draft else "Create Draft", self.submit,
@@ -158,6 +172,9 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
 
   async def render_picker(self):
     choice = self.choices
+    if getattr(choice, choice.side):
+      names = ", ".join(name for name, _ in getattr(choice, choice.side))
+      self.card.add_text(f"**{choice.side.title()}:** {names}\nChoose **Back** to keep these selections and edit either side.")
     entries = await trade_badge_choices(self.user_id, self.partner.id, choice.tier, choice.side,
                                         draft=self.draft, matches=choice.matches)
     if self.query:
@@ -185,7 +202,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
       controls.extend((button("Previous", partial(self.go, page=self.page - 1), disabled=self.page == 0),
                        button("Next", partial(self.go, page=self.page + 1), disabled=self.page + 1 == pages)))
     if getattr(choice, choice.side):
-      controls.append(button("Remove Choice", partial(self.go, choices=replace(choice, side="", **{choice.side: ()}))))
+      controls.append(button("Clear Selection", partial(self.go, choices=replace(choice, side="", **{choice.side: ()}))))
     controls.append(button("Filter", self.search))
     self.card.add_row(*controls)
     if pages > 1:
@@ -201,7 +218,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
       async def pick_random(interaction):
         n = int(interaction.data["values"][0])
         picks = selected + tuple(random.sample(pool, n))
-        await self.go(interaction, choices=replace(choice, side="", **{choice.side: picks}), page=0, query="")
+        await self.go(interaction, choices=replace(choice, **{choice.side: picks}), page=0, query="")
       menu.callback = pick_random
       self.card.add_row(menu)
 
@@ -247,7 +264,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     c = self.choices
     command = "trade propose" if self.draft else "trade start"
     destination = await destination_for(interaction, command, posting=True)
-    if not destination or destination.id != interaction.channel.id:
+    if not destination:
       await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trading is unavailable here."))
     else:
       try:

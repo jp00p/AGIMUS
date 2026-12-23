@@ -196,7 +196,7 @@ async def level_section(panel, items, files, controls):
       setting = {"locked": "Locked", "spares": "Duplicates Only", "open": "Any Copy"}[item["trade_setting"]]
       if item["auto_locked"]:
         setting = "Auto-locked from Wishlist"
-      text += f"\n-# {setting} • {item['requestable']} requestable"
+      text += f"\n\n-# {setting} • {item['requestable']} requestable"
     if index == 4 and len(items) > 5:
       text += f"\nPlus {len(items) - 5} more in your Roster."
     if index == 0 and not compact:
@@ -222,12 +222,12 @@ async def introduce(channel, member, crystals):
   deck, bazaar, lab = map(location, ("holodeck-4", "bahrats-bazaar", "gelrak-v"))
   panel.add_notices(
     "### Collect Holos\nEvery time you reach a new Echelon Level, you'll receive a randomly generated Holo featuring a character from across the Star Trek universe.",
-    f"### Run a Program\nVisit {deck} and open **The Arch** through `/holodeck` to generate additional Holos using Pattern Buffers.",
+    f"### Run a Program\nOpen **The Arch** through `/holodeck` to generate Holos. Results appear in {deck}.",
     "### Assemble Your Crew\nChoose your favorite character variants, build your very own Bridge Crew, and assemble a six-member Dustbuster Club.",
-    f"### Trade with Crewmates\nVisit {bazaar} to exchange Holos with other members of the crew."
+    f"### Trade with Crewmates\nOpen **Trading** in the Holodeck. Offers and completed trades appear in {bazaar}."
   )
   panel.add_notices("## 🎁 You've received 3 Pattern Buffers!",
-                    f"Use them to generate Holos in {deck} or replicate Crystals in {lab}. The choice is yours.",
+                    f"Spend them at **The Arch** or the **Replicator**. Replication results appear in {lab}.",
                     "\n*“Now, if you'll excuse me, I've got some very \"important\" cargo to deliver.”*")
   panel.add_row(OpenHolodeck(), crystals)
   await channel.send(view=public(panel), file=file(await art.render(art.single, CAPTAIN, await art.owner_plate(member))),

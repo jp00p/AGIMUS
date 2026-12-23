@@ -23,7 +23,7 @@ def action_button(view: BadgeHubView, operation, *args, label=None, command=None
     ctx = await view.cog.bot.get_application_context(interaction)
     if command:
       settings = config["commands"][command]
-      if not settings.get("enabled", True) or not await perform_channel_check(interaction, settings, command):
+      if not settings.get("enabled", True) or (command != "wishlist matches" and not await perform_channel_check(interaction, settings, command)):
         channels = ", ".join(f"<#{cid}>" for name in settings.get("channels", []) if (cid := get_channel_id(name)))
         message = f"Open the Badge Hub in one of these channels: {channels}." if channels else "This wishlist action is unavailable here."
         await interaction.followup.send(embed=discord.Embed(description=message), ephemeral=True)

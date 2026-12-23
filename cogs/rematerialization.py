@@ -44,4 +44,4 @@ class Rematerialization(commands.Cog):
     finally:
       for file in files:
         file.close()
-    return f"{receipt}\n\n[View the rematerialization results]({message.jump_url})"
+    return f"{receipt}\n\nYour results were posted at {message.jump_url}"
