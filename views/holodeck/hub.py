@@ -180,6 +180,20 @@ def caption(r, k):
   return f'{rarity_label(CARDS[k]["rarity"])} • {status}' + (f" ×{r.count(k)}" if r.count(k)>1 else "")
 
 
+def shared_grid_legend(missing, counts, primes, variants):
+  """Describe only markers present on the public image."""
+  notes = []
+  if primes - missing:
+    notes.append("⭐ marks the sharer's Prime.")
+  if variants is not None and any(variants.values()):
+    notes.append("🔵 counts indicate distinct variants the sharer owns.")
+  elif variants is None and any(counts.values()):
+    notes.append("🟡 counts indicate copies the sharer owns.")
+  if missing:
+    notes.append("Grey portraits indicate Holos the sharer doesn't own.")
+  return "-# Legend: " + " ".join(notes) if notes else ""
+
+
 class Hub(PrivateView):
   def __init__(self, interaction, screen, notice=""):
     super().__init__(interaction.user.id, timeout=300)
@@ -191,6 +205,7 @@ class Hub(PrivateView):
     self.image = None
     self.keys = []
     self.public_grid = None
+    self.public_legend = ""
     self.running_program = False
 
   async def build(self):
@@ -389,6 +404,10 @@ class Hub(PrivateView):
         panel.add_text(f"**Owned By {i.user.mention}**")
       panel.add_separator()
       pub.gallery(panel, ", ".join(map(name, keys)) or title)
+      if self.s.kind == "grid" and self.public_legend:
+        panel.add_separator()
+        panel.add_text(self.public_legend)
+        panel.add_separator()
     if len(set(keys)) > 1:
       panel.add_row(pub.InspectMany(keys))
     panel.add_row(*([pub.Inspect(keys[0])] if len(set(keys)) == 1 and self.s.kind != "detail" else []), pub.OpenHolodeck())
@@ -718,6 +737,7 @@ class Hub(PrivateView):
         else:
           descriptions = [f"{character_label(k)} • {variants[k]}/{len(FAMILIES[family(k)])} variants owned" for k in here]
         detail_text = f"{self.i.user.display_name} / {len(keys):,} Characters / Page {page+1}"
+      self.public_legend = shared_grid_legend(missing, counts, primes, variants)
       grid_args = (here, labels, title, detail_text, missing, counts, primes)
       flags = {}
       if show_flags:
