@@ -27,6 +27,10 @@ class Roster:
   auto_lock: bool = True
   new_trade: str = "spares"
 
+  def character_targets(self, group):
+    return {k: self.flags.get(k, "spares") for k in FAMILIES.get(group, ())
+            if k != CAPTAIN and self.count(k)}
+
   def bulk_targets(self, include_locked=False):
     return {k:self.flags.get(k,"spares") for k in self.copies
             if k != CAPTAIN and self.count(k) and (include_locked or self.flags.get(k) != "locked")}
@@ -99,6 +103,10 @@ class Roster:
       self.wishes.pop("missing:" + group, None)
     result = dict(symbol=key, instance=instance, label=label, source=source, matched=matched,
                   rarity=CARDS[key]["rarity"], character=group, prime=self.prime[group] == key, **extra)
+    if source == "level" and key != CAPTAIN:
+      result["trade_setting"] = self.flags.get(key, "spares")
+      result["requestable"] = self.available(key)
+      result["auto_locked"] = bool(matched and self.auto_lock and self.count(key) == 1)
     await self.log(db, "received", result, f"level:{extra['level']}" if source == "level" else None)
     return result
 
@@ -201,7 +209,7 @@ async def edit(owner, action, **params):
     slot = params.get("slot")
     if key:
       require(key in r.copies, "That Holo is no longer on your roster.")
-    if action in ("flag", "bulk_trade", "new_trade"):
+    if action in ("flag", "bulk_trade", "character_trade", "new_trade"):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
     if action == "auto_lock":
       require(type(params["value"]) is bool, "Choose a Wishlist setting.")
@@ -211,6 +219,11 @@ async def edit(owner, action, **params):
     elif action == "bulk_trade":
       targets = r.bulk_targets(params["include_locked"])
       require(targets and targets == params.pop("expected"), "Your collection changed. Review your trade settings again.")
+      r.flags.update(dict.fromkeys(targets, params["value"]))
+      params["count"] = len(targets)
+    elif action == "character_trade":
+      targets = r.character_targets(params["group"])
+      require(targets and targets == params.pop("expected"), "Your collection changed. Review this character again.")
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
     elif action == "prime":

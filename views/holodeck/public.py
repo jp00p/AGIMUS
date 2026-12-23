@@ -87,7 +87,7 @@ def level_keys(message):
     if not isinstance(container, discord.Container):
       continue
     for item in container.walk_components():
-      if isinstance(item, discord.TextDisplay) and (item.id or 0) >= RESULT_BASE:
+      if isinstance(item, discord.TextDisplay) and RESULT_BASE <= (item.id or 0) < RESULT_BASE + 5 * RESULT_STRIDE:
         key = INDEX.get((item.id - RESULT_BASE) % RESULT_STRIDE)
         if key and key != CAPTAIN and key not in keys:
           keys.append(key)
@@ -136,8 +136,22 @@ class AddHoloToWishlist(discord.ui.Button):
     await interaction.edit_original_response(content="Which Holo would you like to add to your Wishlist?", view=view)
 
 
+class ManageHolo(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Manage Holo", custom_id="agimus:holodeck:manage")
+
+  async def callback(self, interaction):
+    keys = level_keys(interaction.message)
+    if len(keys) > 1:
+      view = discord.ui.View(InspectMany(keys), timeout=300)
+      await interaction.response.send_message("Choose a Holo to view in your collection.", view=view, ephemeral=True)
+      return
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    await inspect_holo(interaction, keys[0] if keys else None)
+
+
 def persistent_controls():
-  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist()),
+  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo()),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), timeout=None)
 
 
@@ -169,20 +183,31 @@ async def level_section(panel, items, files, controls):
   if not items:
     return
   key = items[0]["symbol"]
-  files.append(file(await art.render(art.thumbnail, key), "headshot.png"))
+  # Large batches share the component budget with badge, buffer, and orchid controls.
+  compact = len(items) > 3
+  if not compact:
+    files.append(file(await art.render(art.thumbnail, key), "headshot.png"))
   panel.add_separator()
   panel.add_text("# 👥 Holo Details")
   for index, item in enumerate(items[:5]):
     number = RESULT_BASE + index * RESULT_STRIDE + int(CARDS[item["symbol"]]["archetype_id"])
     text = summary(item)
-    if index == 0:
+    if "trade_setting" in item:
+      setting = {"locked": "Locked", "spares": "Duplicates Only", "open": "Any Copy"}[item["trade_setting"]]
+      if item["auto_locked"]:
+        setting = "Auto-locked from Wishlist"
+      text += f"\n-# {setting} • {item['requestable']} requestable"
+    if index == 4 and len(items) > 5:
+      text += f"\nPlus {len(items) - 5} more in your Roster."
+    if index == 0 and not compact:
       panel.add_section(discord.ui.TextDisplay(text, id=number),
                         accessory=discord.ui.Thumbnail(url="attachment://headshot.png"))
     else:
       panel.add_text(text, id=number)
-  if len(items) > 5:
-    panel.add_text(f"Plus {len(items) - 5} more in your Roster.")
-  controls.append(AddHoloToWishlist(disabled=all(item["symbol"] == CAPTAIN for item in items[:5])))
+  eligible = any(item["symbol"] != CAPTAIN for item in items[:5])
+  controls.append(AddHoloToWishlist(disabled=not eligible))
+  if eligible:
+    controls.append(ManageHolo())
 
 
 async def introduce(channel, member, crystals):

@@ -390,12 +390,44 @@ def variant_badge(total):
   return tile.resize((56,56), Image.Resampling.LANCZOS)
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None):
+def no_results():
+  im = canvas(1140, 284, "Holodeck", "0 Matches")
+  draw = ImageDraw.Draw(im)
+  draw.ellipse((309, 133, 370, 194), outline=MUTED, width=8)
+  draw.line((360, 185, 391, 216), fill=MUTED, width=10)
+  draw.line((328, 163, 351, 163), fill=GOLD, width=6)
+  text(im, 418, 176, "No Results", 82, 410, GOLD, anchor="lm")
+  return im
+
+
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None):
   h = 141+((len(keys)+4)//5)*218
   im = canvas(1140,h,title,page)
   for i,(k,label) in enumerate(zip(keys,captions)):
     x,y = 46+(i%5)*210,107+(i//5)*218
     portrait(im, k, x+20, y, 159, missing=k in missing)
+    if trade_flags and trade_flags.get(k):
+      flags = trade_flags[k]
+      colors = {"locked": "#ff786d", "spares": "#ffcc58", "open": "#71dfa0"}
+      draw = ImageDraw.Draw(im)
+      cx, cy = x+163, y+14
+      bounds = (cx-20, cy-20, cx+20, cy+20)
+      step = 360 / len(flags)
+      for j, flag in enumerate(flags):
+        draw.pieslice(bounds, j*step-90, (j+1)*step-90, fill=colors[flag])
+      draw.ellipse(bounds, outline="#090b10", width=3)
+      if flags == ["spares"]:
+        draw.ellipse((cx-2, cy-12, cx+12, cy+2), outline=BLACK, width=4)
+        draw.line((cx+1, cy-1, cx-10, cy+10), fill=BLACK, width=4)
+        for offset in (5, 9):
+          draw.line((cx-offset, cy+offset, cx-offset+4, cy+offset+4), fill=BLACK, width=3)
+      elif len(flags) == 1:
+        shift = 5 if flags == ["open"] else 0
+        draw.arc((cx-6+shift, cy-12, cx+6+shift, cy+1), 180, 360, fill=BLACK, width=3)
+        draw.line((cx-5+shift, cy-6, cx-5+shift, cy-1), fill=BLACK, width=3)
+        if not shift:
+          draw.line((cx+5, cy-6, cx+5, cy-1), fill=BLACK, width=3)
+        draw.rounded_rectangle((cx-9, cy-2, cx+9, cy+11), radius=2, fill=BLACK)
     copies = counts.get(k, 0) if counts else 0
     if variants is not None and variants.get(k,0):
       badge = variant_badge(variants[k])

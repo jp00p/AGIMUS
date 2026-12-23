@@ -6,7 +6,7 @@ from functools import partial
 import discord
 
 from queries import rematerialization as exchanges
-from queries.rematerialization import REQUIRED
+from queries.rematerialization import BUFFER_PAYOUTS, REQUIRED, buffer_label
 from queries.trade_transactions import TradeConflict
 from views.crystals.common import REMATERIALIZE
 from views.crystals.components import PRIMARY, button, destination, directions, rarity_label
@@ -53,15 +53,19 @@ async def choose_rarity(view, notice):
   panel = view.panel
   panel.add_separator()
   panel.add_gallery(discord.MediaGalleryItem(url="https://i.imgur.com/jcuSkeT.gif", description="Crystal Rematerialization"))
-  panel.add_notices(f"Choose **{REQUIRED} unattuned Crystals** of one rarity to receive **1 random Crystal** of the next rarity. You can mix Crystal types.")
+  panel.add_notices(f"Choose **{REQUIRED} unattuned Crystals** of one rarity. Mix Crystal types, then choose **Pattern Buffers** or **1 random Crystal** of the next rarity. Unobtanium only returns Buffers.")
+  names = ("Common", "Uncommon", "Rare", "Legendary", "Mythic", "Unobtanium")
+  rates = [f"{name} {BUFFER_PAYOUTS[rank]}" for rank, name in enumerate(names, 1)]
+  panel.add_text("**Pattern Buffers per batch**\n" + " · ".join(rates[:3]) + "\n" + " · ".join(rates[3:]))
   rows = await exchanges.tiers(view.actor)
   if not rows:
     panel.add_notices("You don't have enough eligible Crystals in any rarity yet.")
     return
   options = [
-    discord.SelectOption(label=f"{rarity_label(row['name'])} → {rarity_label(row['target_name'])}",
+    discord.SelectOption(label=f"{rarity_label(row['name'])} · {row['available']:,} available",
                          value=str(row["rarity_rank"]), emoji=row["emoji"],
-                         description=f"{row['available']:,} in inventory")
+                         description=buffer_label(BUFFER_PAYOUTS[row["rarity_rank"]]) +
+                         (f" or 1 {rarity_label(row['target_name'])} Crystal" if row["target_name"] else ""))
     for row in rows
   ]
 
@@ -74,8 +78,10 @@ async def choose_rarity(view, notice):
 def heading(view, session, title, notice):
   view.heading(title)
   source = f"`{session['source_emoji']} {rarity_label(session['source_name'])}`"
-  target = f"`{session['target_emoji']} {rarity_label(session['target_name'])}`"
-  view.panel.add_notices(f"**{REQUIRED} {source} → 1 {target}**")
+  reward = buffer_label(BUFFER_PAYOUTS[session["rarity_rank"]])
+  if session["target_rank"] == session["rarity_rank"] + 1:
+    reward += f" or 1 random {rarity_label(session['target_name'])} Crystal"
+  view.panel.add_notices(f"**{REQUIRED} {source} → {reward}**")
   view.panel.add_notices(notice)
 
 
@@ -151,11 +157,16 @@ def review(view, session, target, notice):
   heading(view, session, "Confirm Rematerialization", notice)
   selected(view, session)
   view.panel.add_notices(
-    f"⚠️ Confirming permanently consumes these {REQUIRED} Crystals and cancels any open trades involving them. ⚠️\n\n"
-    f"You'll receive **1 random {rarity_label(session['target_name'])} Crystal**. Results post in {target.mention}."
+    f"⚠️ Choosing a reward permanently consumes these {REQUIRED} Crystals and cancels any open trades involving them.\n\n"
+    f"Results post in {target.mention}."
   )
-  view.panel.add_row(cancel_button(view, session),
-                     button("Confirm Rematerialization", partial(confirm, view, session, target.id), PRIMARY))
+  payout = BUFFER_PAYOUTS[session["rarity_rank"]]
+  rewards = [button(f"Get {buffer_label(payout)}", partial(confirm, view, session, target.id, True), PRIMARY)]
+  if session["target_rank"] == session["rarity_rank"] + 1:
+    rewards.insert(0, button(f"Get 1 {rarity_label(session['target_name'])} Crystal",
+                             partial(confirm, view, session, target.id, False), PRIMARY))
+  view.panel.add_row(*rewards)
+  view.panel.add_row(cancel_button(view, session))
 
 
 async def refresh(view, interaction, notice=""):
@@ -179,7 +190,7 @@ async def change(view, operation, args, interaction):
   await view.move(interaction, selection)
 
 
-async def confirm(view, session, target_id, interaction):
+async def confirm(view, session, target_id, buffers, interaction):
   await interaction.response.defer()
   target = await destination(interaction, REMATERIALIZE)
   if not target or target.id != target_id:
@@ -187,7 +198,7 @@ async def confirm(view, session, target_id, interaction):
     return
   cog = interaction.client.get_cog("Rematerialization")
   try:
-    result = await cog.exchange(interaction, target, session)
+    result = await cog.exchange(interaction, target, session, buffers=buffers)
   except TradeConflict as exc:
     await refresh(view, interaction, str(exc))
     return

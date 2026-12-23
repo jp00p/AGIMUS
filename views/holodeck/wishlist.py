@@ -58,8 +58,8 @@ async def home(view):
   else:
     p.add_notices("### My Wishlist\nYour Wishlist is empty. Try Find a Holo and search for a favorite like Tasha Yar.")
   p.add_row(view.go("Wishlist Settings", s.child("wish_settings"), PRIMARY))
-  find = s.child("wish_find")
-  p.add_row(search(view, find), view.go("Browse Missing", s.child("browse", wish_browse=True), PRIMARY),
+  find = s.child("grid", mode="catalog", by_character=True, wish_browse=True)
+  p.add_row(search(view, find), view.go("Browse Missing", find, PRIMARY),
             view.go("Program Guide", s.child("wish_programs"), disabled=not entries))
 
 
@@ -89,11 +89,11 @@ async def find(view):
     await view.picture(", ".join(captions), art.roster, here, captions, "Wishlist",
                        art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (), {k for k in here if r.wants(k)})
   else:
-    p.add_notices("No missing Holos match. Try another search or clear your filters.")
+    await view.picture("No Results", art.no_results)
   view.choose("Filter by Program", programs(s.program), lambda program: replace(s, program=program, page=0))
   view.sort_menu()
-  view.choose("Choose a Holo", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
-                               for k in here], lambda k: s.child("wish_edit", key=k))
+  view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
+                               for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
   view.pages(len(keys), search(view, s), view.go("Clear", replace(s, query="", program="all", page=0, picks={}),
                                                 disabled=not s.query and s.program == "all"))
   p.add_row(view.go("My Wishlist", wishlist_home(s), PRIMARY))
@@ -162,9 +162,9 @@ async def guide(view):
 
 
 TRADE_OPTIONS = {
-  "spares": ("Duplicates Only", "Keep one copy. You can still offer your last copy."),
-  "open": ("Any Copy", "Allow requests for your last copy, including a Prime."),
-  "locked": ("Locked", "Prevent offers and requests for every copy."),
+  "spares": ("🔑 Duplicates Only", "Keep one copy. You can still offer your last copy."),
+  "open": ("🔓 Any Copy", "Allow requests for your last copy, including a Prime."),
+  "locked": ("🔒 Locked", "Prevent offers and requests for every copy."),
 }
 
 

@@ -108,7 +108,7 @@ async def trade(v):
   p.add_text("Choose a crewmate to start a trade or select an offer under **Active Trades**.")
   p.add_text("Each side can include up to `5` variants and `10` copies per variant. "
              "Leave your request empty to send a gift. Your crewmate still needs to accept it.")
-  p.add_text("You can offer your last unlocked copy. Manage requests and automatic locks in **Wishlist → Wishlist Settings**.")
+  p.add_text("You can offer your last unlocked copy. To unlock a Holo, open **Roster**, choose a character and variant, then select **Duplicates Only** or **Any Copy**.")
   partner_id = s.picks.get("partner")
   defaults = []
   if partner_id and not outgoing and v.i.guild.get_member(partner_id):
@@ -235,7 +235,7 @@ async def draft(v):
         return replace(s, draft=new)
       v.choose(f"Remove from {label}", [option(k, name(k), f"Copies: {n}") for k, n in items.items()],
                remove, label=f"Edit {label}", remember=False)
-    buttons.append(v.go(f"Add to {label}", s.child("grid", mode="owned", draft=d, side=side), PRIMARY))
+    buttons.append(v.go(f"Add to {label}", s.child("grid", by_character=True, mode="owned", draft=d, side=side), PRIMARY))
   p.add_row(*buttons)
   p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
@@ -260,7 +260,7 @@ async def quantity(v):
 
   def add(value):
     new = replace(d, **{s.side: {**items, s.key: int(value)}})
-    return replace(s.back.back, draft=new)
+    return replace(s.ancestor("draft"), draft=new)
 
   v.choose("Choose a quantity", [option(n, f"{n} {'copy' if n == 1 else 'copies'}",
            "⚠️ Last copy" if n == r.count(s.key) else "", selected=n == items.get(s.key))

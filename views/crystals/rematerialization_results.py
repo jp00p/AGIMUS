@@ -84,3 +84,15 @@ def announcement(user, items, crystal, animation):
   panel.add_notices("-# Open `/crystals` → **Rematerializer** to exchange your own Crystals!")
   panel.add_row(OpenCrystalHub())
   return discord.ui.DesignerView(panel, timeout=None, store=False), files
+
+
+def buffer_announcement(user, items, label):
+  panel = BadgeContainer(color=discord.Color.green())
+  source = rarity_label(items[0]["rarity_name"])
+  panel.add_text("# CRYSTAL REMATERIALIZATION")
+  panel.add_text(f"{user.mention} exchanged **{len(items)} {source} Crystals** for **{label}**!")
+  panel.add_notices("## Dematerialized")
+  panel.add_text(summary(items))
+  panel.add_notices("Spend Pattern Buffers at the Replicator or The Arch.")
+  panel.add_row(OpenCrystalHub())
+  return discord.ui.DesignerView(panel, timeout=None, store=False)
