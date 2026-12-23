@@ -133,8 +133,15 @@ class TongoCard:
         current.sections.append((name, "\n".join(lines)))
     return [*pages, current]
 
-  def view(self, *, play=False, crystal_hub=False):
+  def view(self, *, play=False, crystal_hub=False, buffer_hubs=False):
     container = self.container()
+    if buffer_hubs:
+      from views.holodeck.public import OpenHolodeck
+
+      crystals = OpenCrystalHub()
+      holodeck = OpenHolodeck()
+      crystals.style = holodeck.style = discord.ButtonStyle.secondary
+      container.add_row(crystals, holodeck)
     if play or crystal_hub:
       actions = [SpendDividends(), PlayTongo()] if play else []
       if crystal_hub:
