@@ -3546,6 +3546,21 @@
     "notes": ""
   },
   {
+    "id": "group_the_wives",
+    "category": "Character sets",
+    "title": "The Wives",
+    "description": "Collect any version of each: Tasha Yar • Uhura.",
+    "kind": "group",
+    "value": [
+      "Tasha Yar",
+      "Uhura"
+    ],
+    "tier": "Launch",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
     "id": "group_b64a62cc1c84",
     "category": "Character sets",
     "title": "Mother Knows Best",
