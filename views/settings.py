@@ -21,6 +21,9 @@ from queries.user_settings import (
 )
 
 
+_purge_tasks = set()
+
+
 CATEGORY_MEDIA_URLS = {
   "home": "https://i.imgur.com/TfDEuSS.jpg",
   "xp": "https://i.imgur.com/upuEFlq.png",
@@ -514,10 +517,9 @@ class SettingsView(discord.ui.DesignerView):
       except Exception:
         logger.exception(f"[settings] background_delete:loudbot:{user_id}")
 
-    try:
-      asyncio.create_task(_runner())
-    except Exception:
-      logger.exception(f"[settings] background_delete_create_task:loudbot:{user_id}")
+    task = asyncio.create_task(_runner(), name="settings.loudbot_purge")
+    _purge_tasks.add(task)
+    task.add_done_callback(_purge_tasks.discard)
 
   async def apply_setting(self, interaction: discord.Interaction, key: str, selection: str):
     ok = await self._ack_early(interaction)
