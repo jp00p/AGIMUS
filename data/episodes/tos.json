@@ -906,7 +906,15 @@
             "episode": "07",
             "imdb": "tt0708423",
             "memoryalpha": "Catspaw_(episode)",
-            "podcasts": [],
+            "podcasts": [
+                {
+                    "airdate": "2026.12.18",
+                    "episode": "Threat Wig",
+                    "link": "https://shows.acast.com/greatest-trek/episodes/threat-wig-tos-s2e7",
+                    "order": 405,
+                    "title": "Greatest Trek"
+                }
+            ],
             "season": "02",
             "stills": [
                 "https://image.tmdb.org/t/p/original/3WwsMTz4OoACWP7uWZm9A41yVAM.jpg",

@@ -1236,6 +1236,13 @@
             "memoryalpha": "The_Measure_Of_A_Man_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.12.21",
+                    "episode": "Out in the Hug",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/out-in-the-hug-tng-s2e9",
+                    "order": 656,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.23",
                     "episode": "Data's Reproductive Rights",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f1192f2f651f55f51caf24",
