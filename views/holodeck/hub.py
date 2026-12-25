@@ -650,17 +650,20 @@ class Hub(PrivateView):
       welcome += "\n\nCaptain DeSoto will meet you at your next Echelon Level with a welcome Holo and 3 Pattern Buffers."
     p.add_text(welcome)
     p.add_separator()
+    # Groups match the button rows below.
     sections = (
-      ("Achievements", "Review your earned achievements."),
-      ("Database", "Explore the full catalog, find missing variants, and browse by Program."),
-      ("Roster", "Browse your Holos, choose Primes, and manage trade availability."),
-      ("Dustbuster Club", "Pick six favorites for a landing party. Multiple Variants are welcome."),
-      ("Bridge Crew", "Assign nine stations and share a full-length crew portrait of your Senior Staff."),
-      ("Wishlist", "Track a specific Holo, find any version of a character, or collect the whole set."),
-      ("Trading", "Swap Holos with a crewmate or review an incoming offer."),
-      ("Enhancements", "Upgrade your Holos using duplicates or Universal Upgrade Units."),
-      ("Away Missions", "Send three different characters on a mission and review their reports."),
-      ("The Arch", "Run a Program to generate up to four Holos. Each Holo costs 1–3 Pattern Buffers depending on the Program."),
+      ("Achievements • Database • Roster",
+       "Review your earned achievements, explore the catalog by Program to find missing variants, "
+       "and browse your Holos to choose Primes and manage trade availability."),
+      ("Dustbuster Club • Bridge Crew",
+       "Pick six favorites for a landing party (multiple variants are welcome), or assign nine stations "
+       "and share a full-width portrait of your Senior Staff."),
+      ("Wishlist • Trading",
+       "Track a specific Holo, any version of a character, or a whole set. "
+       "Swap Holos with a crewmate or review an incoming offer."),
+      ("Enhancements • Away Missions • The Arch",
+       "Upgrade your Holos using duplicates or Universal Upgrade Units, send three different characters "
+       "on a mission, or run a Program to generate up to four Holos for 1–3 Pattern Buffers each."),
     )
     p.add_text("\n".join(f"### {section}\n{help_text}" for section, help_text in sections))
     balance = await pattern_buffers.balance(self.actor)
