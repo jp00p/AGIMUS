@@ -120,11 +120,16 @@ def odds(team):
 
 
 def loss_probability(team):
-  d = team.mission["difficulty"]
-  p = odds(team) / 100
+  return deployment_loss_probability(team.mission, team.crew, team.lock, odds(team))
+
+
+def deployment_loss_probability(mission, crew, lock, success_odds):
+  """Chance of at least one casualty, using the supplied success odds."""
+  d = mission["difficulty"]
+  p = success_odds / 100
   probabilities = {"success": p * (1 - EXCEPTIONAL[d]), "failure": (1 - p) * (1 - CATASTROPHIC[d]),
                    "catastrophic": (1 - p) * CATASTROPHIC[d]}
-  count = sum(1 for i, key in enumerate(team.crew) if key and i != team.lock)
+  count = sum(1 for i, key in enumerate(crew) if key and i != lock)
   return sum(weight * (1 - (1 - RISK[outcome][d]) ** count) for outcome, weight in probabilities.items())
 
 

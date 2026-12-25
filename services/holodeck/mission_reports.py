@@ -73,7 +73,7 @@ def render_report(mission, outcome, crew, *, lost=(), rescued=None, remaining, r
       rows.append(f"✅ {name} • Saved by Transporter Lock")
     else:
       rows.append(f"✅ {name} • Returned")
-  status = "### Away Team Status\n" + "\n".join(rows)
+  status = "### Away Team Status\n* " + "\n* ".join(rows)
   if losses:
     status += "\n\n" + "\n".join(losses)
   if any(i in lost and not remaining[i] for i in range(3)):

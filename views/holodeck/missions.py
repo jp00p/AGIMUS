@@ -88,6 +88,12 @@ async def away(view):
   await view.section_header("Away Missions")
   if active:
     a = active["deployment"]
+    success_probability = a["odds"]
+    casualty_probability = a.get("loss_probability")
+    if casualty_probability is None:
+      casualty_probability = rules.deployment_loss_probability(
+        a["mission"], a["crew"], a["lock"], success_probability
+      )
     phases = PHASES[a["mission"]["discipline"]]
     elapsed = rules.DURATION - (active["due_at"] - time.time())
     phase = min(len(phases)-1, max(0, int(elapsed * len(phases) / rules.DURATION)))
@@ -98,6 +104,13 @@ async def away(view):
       await beam(p, view.files, a["crew"])
     else:
       await view.picture(", ".join(a["names"]), art.away_team, a["crew"], ROLES)
+    p.add_separator()
+    p.add_text(
+      f"**Difficulty:** {DIFFICULTIES[a['mission']['difficulty']]} • "
+      f"**Success Probability:** {success_probability}% • "
+      f"**Casualty Probability:** {casualty_probability:.1%}"
+    )
+    p.add_separator()
     p.add_text("\n".join(f"**{role}**: {who}" + (" • Transporter Lock" if a["lock"] == i else "")
                          for i, (role, who) in enumerate(zip(ROLES, a["names"]))))
     p.add_row(view.go("Refresh Status", home(s)))
@@ -331,7 +344,7 @@ def loot(result):
     match = " • Wishlist Match" if badge["wanted"] else ""
     rewards.append(f"🛡️ **{badge['name']}** • {PRESTIGE_TIERS[badge['tier']]}{match}")
   rewards.extend(f"{item['emoji']} {item['name']}" for item in result["crystals"])
-  return "\n".join(rewards)
+  return "\n".join(f"* {reward}" for reward in rewards)
 
 
 async def report(view):

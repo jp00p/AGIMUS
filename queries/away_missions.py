@@ -38,6 +38,7 @@ async def launch(owner, team, expected):
     now = int(time.time())
     deployment = dict(mission=team.mission, crew=team.crew, safe=team.safe, lock=team.lock,
                       instances=[ids[0] for ids in expected], odds=missions.odds(team),
+                      loss_probability=missions.loss_probability(team),
                       protected=[k for k in team.crew if roster.count(k) > 1],
                       names=list(map(name, team.crew)))
     await db.execute("""INSERT INTO holo_away_missions(owner_id,started_at,due_at,deployment)
