@@ -241,12 +241,31 @@ class Admin(commands.Cog):
     await ctx.defer(ephemeral=True)
     return await badges.grant_founders_bucket(private_response(ctx), ctx.guild, dry_run)
 
-  @admin_group.command(name="grant_holo", description="Grant one copy of a Holo.")
+  @admin_group.command(name="complete_mission", description="Resolve an active Away Mission immediately with normal odds and rewards.")
+  @option("user", str, description="Choose a member with an active Away Mission.", autocomplete=holodeck.mission_choices)
+  @commands.check(admin_access.authorized)
+  async def complete_mission(self, ctx, user: str):
+    owner, _, mission = user.partition(":")
+    member = ctx.guild.get_member(int(owner)) if owner.isascii() and owner.isdigit() else None
+    if not member or not mission.isascii() or not mission.isdigit():
+      return await ctx.respond("Choose a member from the active mission list.", ephemeral=True)
+    await member_action(ctx, member, lambda: holodeck.complete_mission(member, int(mission), ctx.author.id))
+
+  @admin_group.command(name="grant_holo_enhancements", description="Grant Universal Upgrade Units.")
+  @option("user", discord.Member, description="Target member.")
+  @option("amount", int, description="Universal Upgrade Units to grant.", min_value=1, max_value=1000000)
+  @commands.check(admin_access.authorized)
+  async def grant_holo_enhancements(self, ctx, user: discord.Member, amount: int):
+    await member_action(ctx, user, lambda: holodeck.grant_enhancements(
+      str(user.id), str(ctx.author.id), ctx.interaction.id, amount))
+
+  @admin_group.command(name="grant_holo", description="Grant copies of a Holo.")
   @option("user", discord.Member, description="Target member.")
   @option("holo", str, description="Search by Holo, character, series, or rarity.", autocomplete=holodeck.choices)
+  @option("copies", int, description="Number of copies to grant.", min_value=1, max_value=100, default=1)
   @commands.check(admin_access.authorized)
-  async def grant_holo(self, ctx, user: discord.Member, holo: str):
-    await member_action(ctx, user, lambda: holodeck.change(str(user.id), str(ctx.author.id), ctx.interaction.id, "grant", holo))
+  async def grant_holo(self, ctx, user: discord.Member, holo: str, copies: int = 1):
+    await member_action(ctx, user, lambda: holodeck.change(str(user.id), str(ctx.author.id), ctx.interaction.id, "grant", holo, copies=copies))
 
   @admin_group.command(name="remove_holo", description="Preview or remove one copy of a Holo.")
   @option("user", discord.Member, description="Target member.")
@@ -278,7 +297,7 @@ class Admin(commands.Cog):
   async def holo_history(self, ctx, user: discord.Member, holo: str = None, page: int = 1):
     await member_action(ctx, user, lambda: holodeck.change(str(user.id), str(ctx.author.id), ctx.interaction.id, "history", holo, page=page))
 
-  @admin_group.command(name="set_level_up_mentions", description="Enable or disable level-up, Badge Award, and Holodeck achievement pings.")
+  @admin_group.command(name="set_level_up_mentions", description="Enable or disable level-up and Badge Award pings.")
   @option("user", discord.Member, description="Target member.")
   @option("enabled", bool, description="Enable notification pings for this member.")
   @commands.check(admin_access.authorized)

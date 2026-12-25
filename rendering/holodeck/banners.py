@@ -19,7 +19,29 @@ def symbol(draw, title, x, y, size, color, accent):
   def points(vertices):
     return [(x + a * size, y + b * size) for a,b in vertices]
 
-  if title == "Holo Trading":
+  if title == "Enhancements":
+    for offset in (.46, -.11, -.68):
+      draw.polygon(points([(-.81,offset+.13),(0,offset-.28),(.81,offset+.13),
+                           (.81,offset+.45),(0,offset+.04),(-.81,offset+.45)]),
+                   accent if offset < -.5 else color)
+  elif title == "Holodeck Achievements":
+    for side in (-1, 1):
+      draw.polygon(points([(0,.12),(.42*side,.04),(.66*side,.99),(.32*side,.82),(.08*side,1)]), color)
+    for radius, tint in ((.72,color),(.62,INK)):
+      r = round(radius*size)
+      draw.ellipse((x-r,y-size*.26-r,x+r,y-size*.26+r), tint)
+    draw.polygon(points([(0,-.79),(.15,-.45),(.52,-.42),(.24,-.17),(.33,.21),
+                         (0,0),(-.33,.21),(-.24,-.17),(-.52,-.42),(-.15,-.45)]), accent)
+  elif title == "Away Missions":
+    for a in (-.84, 0, .84):
+      tint = color if a else accent
+      for v in (-.86,.86):
+        draw.ellipse(points([(a-.38,v-.10),(a+.38,v+.10)]), tint)
+      for dx in (-.29,.29):
+        draw.line(points([(a+dx,-.67),(a+dx,.67)]),color,2)
+      draw.ellipse(points([(a-.13,-.48),(a+.13,-.22)]), tint)
+      draw.polygon(points([(a-.21,-.14),(a+.21,-.14),(a+.12,.54),(a-.12,.54)]), tint)
+  elif title == "Holo Trading":
     for sign, tint in [(1, color), (-1, accent)]:
       shape = [(-.85,-.15),(.32,-.15),(.32,.05),(.85,-.29),(.32,-.63),(.32,-.42),(-.85,-.42)]
       draw.polygon(points([(sign*a, sign*b) for a,b in shape]), fill=tint)

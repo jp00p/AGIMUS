@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS users (
   crystal_autoharmonize BOOLEAN NOT NULL DEFAULT 1,
   pattern_buffer BOOLEAN NOT NULL DEFAULT 0,
   ping_on_badge BOOLEAN NOT NULL DEFAULT 1,
+  holo_achievement_dms BOOLEAN NOT NULL DEFAULT 1,
   wishlist_dm_enabled BOOLEAN NOT NULL DEFAULT 1,
   level int(11) DEFAULT 1,
   PRIMARY KEY (id),
@@ -560,7 +561,8 @@ CREATE TABLE IF NOT EXISTS crystal_instance_history (
       'attuned',
       'admin',
       'dematerialized',
-      'rematerialization'
+      'rematerialization',
+      'away_mission'
     ) NOT NULL,
   from_user_id varchar(64) DEFAULT NULL,
   to_user_id varchar(64) DEFAULT NULL,
@@ -668,6 +670,7 @@ CREATE TABLE IF NOT EXISTS badge_instance_history (
     'liquidation_endowment',
     'dividend_reward',
     'prestige_echo',
+    'away_mission',
     'admin',
     'unknown'
   ) NOT NULL DEFAULT 'unknown',
@@ -50565,6 +50568,21 @@ DROP PROCEDURE publish_crystalix_410;
 DROP TEMPORARY TABLE tmp_cx410_resolved, tmp_cx410_recipes, tmp_cx410_types;
 
 -- Holodeck. Character variants use stable source symbols from the local catalog.
+CREATE TABLE IF NOT EXISTS holo_away_missions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_id VARCHAR(64) NOT NULL,
+  started_at BIGINT UNSIGNED NOT NULL,
+  due_at BIGINT UNSIGNED NOT NULL,
+  deployment JSON NOT NULL,
+  result JSON NULL,
+  active_owner VARCHAR(64) GENERATED ALWAYS AS (IF(result IS NULL, owner_id, NULL)) STORED,
+  notify_after BIGINT UNSIGNED NULL,
+  UNIQUE KEY away_active (active_owner),
+  INDEX away_history (owner_id, id),
+  INDEX away_due (due_at, active_owner),
+  INDEX away_notifications (notify_after),
+  FOREIGN KEY (owner_id) REFERENCES users(discord_id)
+);
 CREATE TABLE IF NOT EXISTS holo_profiles (
   owner_id VARCHAR(64) PRIMARY KEY,
   welcome_level INT NULL,

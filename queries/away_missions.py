@@ -1,0 +1,225 @@
+"""Durable Away Missions. A user's inventory lock serializes launch, trades, and settlement."""
+import json
+import random
+import time
+
+from queries import holodeck as holos, pattern_buffers
+from queries.crystal_auto_attach import consume_acquisitions
+from queries.crystal_instances import db_select_random_crystal_type_by_rarity_rank
+from queries.echelon_xp import xp_transaction
+from queries.holodeck import require
+from queries.trade_transactions import lock_trade_users
+from services.crystals.instances import create_new_crystal_instance
+from services.holodeck import missions
+from services.holodeck.catalog import family, name
+from services.holodeck.mission_reports import render_report
+from utils.database import AgimusDB
+
+
+def review(roster, team):
+  require(not roster.deployment, "You already have an away team in the field.")
+  require(0 <= team.assignment < len(missions.MISSIONS) and team.day == missions.today()
+          and team.assignment in missions.orders(team.day, team.mission["difficulty"]),
+          "Starfleet has issued new orders. Choose a new assignment.")
+  require(len(team.crew) == 3 and all(missions.eligible(roster, k, team.safe) for k in team.crew),
+          "Choose three eligible Holos. Safety Protocols require a duplicate of each variant.")
+  require(missions.distinct(team.crew), "Choose three different characters. Variants of one character cannot deploy together.")
+  require(team.lock is None or team.lock in range(3), "Choose one crewmember to protect.")
+  return tuple(tuple(roster.copies[k]) for k in team.crew)
+
+
+async def launch(owner, team, expected):
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    roster = await holos.load(db, owner)
+    require(review(roster, team) == expected, "Your crew’s available copies changed. Review your team again.")
+    if team.lock is not None:
+      require(await pattern_buffers.spend(db, roster.owner, 1), "Transporter Lock requires 1 Pattern Buffer.")
+    now = int(time.time())
+    deployment = dict(mission=team.mission, crew=team.crew, safe=team.safe, lock=team.lock,
+                      instances=[ids[0] for ids in expected], odds=missions.odds(team),
+                      protected=[k for k in team.crew if roster.count(k) > 1],
+                      names=list(map(name, team.crew)))
+    await db.execute("""INSERT INTO holo_away_missions(owner_id,started_at,due_at,deployment)
+                        VALUES (%s,%s,%s,%s)""",
+                     (roster.owner, now, now + missions.DURATION, json.dumps(deployment)))
+    await roster.log(db, "away_launch", dict(crew=team.crew, title=team.mission["title"], lock=team.lock))
+
+
+async def grant_badge(db, owner):
+  await db.execute("SELECT current_prestige_tier FROM echelon_progress WHERE user_discord_id=%s", (owner,))
+  tier = (await db.fetchone() or {}).get("current_prestige_tier", 0)
+  await db.execute("""
+    SELECT b.id,b.badge_name,w.badge_info_id IS NOT NULL AS wanted
+    FROM badge_info b LEFT JOIN badge_instances_wishlists w
+      ON w.badge_info_id=b.id AND w.user_discord_id=%s
+    WHERE b.special=FALSE AND NOT EXISTS (
+      SELECT 1 FROM badge_instances i WHERE i.badge_info_id=b.id
+      AND i.owner_discord_id=%s AND i.prestige_level=%s AND i.active=TRUE
+    )
+    ORDER BY wanted DESC, RAND() LIMIT 1
+  """, (owner, owner, tier))
+  badge = await db.fetchone()
+  if not badge:
+    return None
+  await db.execute("""INSERT INTO badge_instances
+                      (badge_info_id, owner_discord_id, origin_user_id, prestige_level, locked, status)
+                      VALUES (%s,%s,%s,%s,%s,'active')""", (badge["id"], owner, owner, tier, badge["wanted"]))
+  instance = db.lastrowid
+  await db.execute("""INSERT INTO badge_instance_history (badge_instance_id,to_user_id,event_type)
+                      VALUES (%s,%s,'away_mission')""", (instance, owner))
+  await consume_acquisitions(db, owner, "badge", [instance])
+  return dict(name=badge["badge_name"], wanted=bool(badge["wanted"]), tier=tier, instance=instance)
+
+
+async def grant_crystals(db, owner, count, common):
+  if not count:
+    return []
+  await db.execute("SELECT rarity_rank,drop_chance FROM crystal_ranks WHERE drop_chance>0")
+  ranks = {r["rarity_rank"]: float(r["drop_chance"]) for r in await db.fetchall()}
+  items = []
+  for _ in range(count):
+    rank = 1 if common else random.choices(list(ranks), weights=list(ranks.values()))[0]
+    crystal = await db_select_random_crystal_type_by_rarity_rank(rank, cursor=db)
+    item = await create_new_crystal_instance(owner, crystal["id"], "away_mission", cursor=db)
+    items.append(dict(name=item["crystal_name"], instance=item["crystal_instance_id"], emoji=item["emoji"]))
+  await consume_acquisitions(db, owner, "crystal", [i["instance"] for i in items])
+  return items
+
+
+async def apply_result(db, roster, deployment, result):
+  crew = deployment["crew"]
+  roster.deployment = {}
+  for i in result["lost"]:
+    key, instance = crew[i], deployment["instances"][i]
+    require(key not in deployment["protected"] or roster.count(key) >= 2, "The protected copy is missing.")
+    await db.execute("DELETE FROM holo_instances WHERE id=%s AND owner_id=%s AND symbol=%s",
+                     (instance, roster.owner, key))
+    require(db.rowcount == 1, "The deployed copy is missing.")
+    roster.remove_copy(key, instance)
+    await roster.log(db, "sent", dict(symbol=key, ids=[instance], source="away_mission",
+                                      prime=roster.prime.get(family(key)), teams=roster.teams))
+  if result["buffers"]:
+    await pattern_buffers.credit(roster.owner, result["buffers"], cursor=db)
+  roster.universal_enhancements += result["universal"]
+  if result["holo"]:
+    result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
+  result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
+  win = result["outcome"] in ("success", "exceptional")
+  if win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
+    result["crystals"] = 1
+  result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
+  report = render_report(deployment["mission"], result["outcome"], deployment["names"],
+                         lost=result["lost"], rescued=result["rescued"],
+                         remaining=[roster.count(k) for k in crew],
+                         reward=name(result["holo"]) if result["holo"] else None)
+  result.update(narrative=report.narrative, status=report.status, returning=report.returning_slots)
+  await roster.save(db)
+
+
+async def active_teams():
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT id, active_owner FROM holo_away_missions
+                        WHERE active_owner IS NOT NULL ORDER BY due_at""")
+    return await db.fetchall()
+
+
+async def settle(owner, *, expedited_id=None, admin=None):
+  """The worker and the player can both request settlement, including after a restart."""
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    now = int(time.time())
+    await db.execute("""SELECT id,deployment,due_at FROM holo_away_missions
+                        WHERE active_owner=%s FOR UPDATE""", (str(owner),))
+    row = await db.fetchone()
+    if expedited_id is not None:
+      require(admin and row and row["id"] == expedited_id, "That mission is no longer active.")
+    elif not row or row["due_at"] > now:
+      return
+    roster = await holos.load(db, owner)
+    deployment = json.loads(row["deployment"])
+    result = missions.resolve(deployment, roster.archive)
+    await apply_result(db, roster, deployment, result)
+    result["dm_requested"] = roster.mission_dms
+    await db.execute("""UPDATE holo_away_missions SET result=%s,notify_after=%s,due_at=LEAST(due_at,%s)
+                        WHERE id=%s AND result IS NULL""",
+                     (json.dumps(result), now, now, row["id"]))
+    require(db.rowcount == 1, "This Away Mission was already resolved.")
+    event = {k: result[k] for k in ("outcome", "lost", "rescued", "holo", "universal", "buffers")}
+    event.update(crew=deployment["crew"], difficulty=deployment["mission"]["difficulty"])
+    if expedited_id is not None:
+      event["completed_by"] = str(admin)
+    await roster.log(db, "away_complete", event, f"away:{row['id']}")
+
+
+async def due():
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT active_owner FROM holo_away_missions WHERE due_at<=%s AND active_owner IS NOT NULL
+                        ORDER BY due_at LIMIT 50""", (int(time.time()),))
+    return [r["active_owner"] for r in await db.fetchall()]
+
+
+async def history(owner, page=0):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT id,due_at, JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.title')) AS title,
+                        JSON_UNQUOTE(JSON_EXTRACT(result,'$.outcome')) AS outcome
+                        FROM holo_away_missions WHERE owner_id=%s AND result IS NOT NULL
+                        ORDER BY id DESC LIMIT 21 OFFSET %s""", (str(owner), page * 20))
+    return await db.fetchall()
+
+
+async def read(owner, mission_id=None):
+  async with AgimusDB(dictionary=True) as db:
+    if mission_id is None:
+      await db.execute("SELECT * FROM holo_away_missions WHERE active_owner=%s", (str(owner),))
+    else:
+      await db.execute("SELECT * FROM holo_away_missions WHERE owner_id=%s AND id=%s AND result IS NOT NULL",
+                       (str(owner), mission_id))
+    row = await db.fetchone()
+    if row:
+      row["deployment"] = json.loads(row["deployment"])
+      if row["result"]:
+        row["result"] = json.loads(row["result"])
+    return row
+
+
+async def save_announcement(mission_id, message):
+  """Checkpoint public delivery before attempting the optional private report."""
+  async with AgimusDB() as db:
+    await db.execute("""UPDATE holo_away_missions
+                        SET result=JSON_SET(result,'$.announcement',%s,'$.message',%s)
+                        WHERE id=%s AND result IS NOT NULL""", (message.jump_url, str(message.id), mission_id))
+
+
+async def public_report(message_id):
+  """Resolve only missions linked to a posted announcement."""
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT owner_id, due_at, deployment, result FROM holo_away_missions
+                        WHERE JSON_UNQUOTE(JSON_EXTRACT(result,'$.message'))=%s LIMIT 1""",
+                     (str(message_id),))
+    row = await db.fetchone()
+    if row:
+      row["deployment"] = json.loads(row["deployment"])
+      row["result"] = json.loads(row["result"])
+    return row
+
+
+async def claim_notice():
+  """Lease one queued notification. Retry transient failures after the lease expires."""
+  async with xp_transaction() as db:
+    now = int(time.time())
+    await db.execute("""SELECT id,owner_id FROM holo_away_missions WHERE notify_after<=%s
+                        ORDER BY notify_after LIMIT 1 FOR UPDATE""", (now,))
+    row = await db.fetchone()
+    if row:
+      await db.execute("""SELECT u.receive_notifications, p.preferences FROM users u
+                          JOIN holo_profiles p ON p.owner_id=u.discord_id WHERE u.discord_id=%s""", (row["owner_id"],))
+      prefs = await db.fetchone()
+      row["enabled"] = prefs and prefs["receive_notifications"] and json.loads(prefs["preferences"]).get("mission_dms")
+      await db.execute("UPDATE holo_away_missions SET notify_after=%s WHERE id=%s", (now + 300, row["id"]))
+    return row
+
+
+async def finish_notice(mission_id):
+  async with AgimusDB() as db:
+    await db.execute("UPDATE holo_away_missions SET notify_after=NULL WHERE id=%s", (mission_id,))

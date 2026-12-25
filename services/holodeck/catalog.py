@@ -25,9 +25,9 @@ PROGRAMS = {
   "alert": ("Red Alert", "Shields up. Weapons ready. Bangers incoming!", "Security, adversaries, espionage, and survival under fire."),
   "hours": ("After Hours", "Kick back and relax. Dusk, pool-side on Risa with a handy Horga'hn? Or maybe decked out in period-appropriate attire at the Alamo?", "Shore leave, disguises, sports, and period costumes."),
   "promenade": ("Meanwhile...", "The galaxy is full of adventure, even if sometimes you're stuck in the B Story.", "Local figures, traders, artists, diplomats, and community life."),
+  "strange": ("Strange Energies", "Picking up something unusual on the sens-oars... Curious. Intriguing. Deadly?", "Anomalies, transformations, transporter accidents, and cosmic beings."),
   "fully": ("Fully Functional", "Batteries included. Sentience achieved. Safeguards disabled. What could possibly go wrong?", "Androids, holograms, sentient computers, and synthetic life."),
   "glass": ("Through the Looking Glass", "Somewhere in the infinite possibilities of the multiverse, everyone has a goatee and absolutely nobody can be trusted.", "Mirror Universe, alternate timelines, and parallel lives."),
-  "strange": ("Strange Energies", "Picking up something unusual on the sens-oars... Curious. Intriguing. Deadly?", "Anomalies, transformations, transporter accidents, and cosmic beings."),
 }
 BRIDGE = ("Captain", "First Officer", "Chief Engineer", "Chief Medical Officer", "Chief of Security",
           "Science Officer", "Helm", "Operations", "Communications")

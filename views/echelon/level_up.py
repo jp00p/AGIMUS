@@ -65,7 +65,7 @@ async def _send_level_card(member, title, flavor, badge_data, source_details, *,
   else:
     card.add_gallery(discord.MediaGalleryItem(url="https://i.imgur.com/3ALMc8V.png"))
 
-  await level_section(card, holos, files, controls)
+  await level_section(card, holos, files, controls, member)
   if source_details:
     card.add_separator()
     card.add_text(f"**Echelon Level Source:** {source_details}")

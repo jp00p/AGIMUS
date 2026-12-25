@@ -1,0 +1,398 @@
+"""Private Away Mission selection, deployment review, and persistent reports."""
+import asyncio
+import time
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import discord
+
+from queries import away_missions as db, pattern_buffers
+from queries.holodeck import require
+from rendering.holodeck import cards as art
+from rendering.holodeck.transport import lineup, transport
+from services.badges.prestige import PRESTIGE_TIERS
+from services.holodeck import missions as rules
+from services.holodeck.catalog import CARDS, name, rarity_label
+from services.holodeck.mission_reports import ROLES
+from services.holodeck.missions import DIFFICULTIES, DISCIPLINES, MISSIONS, OUTCOMES, Team
+from views.shared.components import BadgeContainer
+from . import public as pub
+
+PRIMARY = discord.ButtonStyle.primary
+DANGER = discord.ButtonStyle.danger
+INTRO = ("Starfleet has transmitted today’s training simulations to The Hood. Choose an assignment and send three crewmembers "
+         "whose skills fit the job. You can launch another mission in three hours.\n\n"
+         "Check your team’s odds before you give the order to energize. The galaxy is a dangerous place and "
+         "anyone can don the Red Shirt. Even a successful mission can leave an empty spot on the transporter pad.")
+SAFETY = ("### ⚠️ Safety Protocol Warning ⚠️\n"
+          "You may deploy Holos even if you own only one copy. If a deployed Holo is lost, it will be permanently "
+          "removed from your collection.\n\nEnhancement progress and Lifetime Archive records will be preserved.")
+MATCH_LABELS = {"✅": "Excellent match.", "☑️": "Partial match.", "⬜": "No matching traits."}
+
+
+def option(value, label, detail="", selected=False):
+  return discord.SelectOption(value=str(value), label=label[:100], description=detail[:100] or None, default=selected)
+
+
+def home(screen):
+  return screen.ancestor("hub").child("away")
+
+
+PHASES = (
+  ("Securing the landing zone.", "Establishing communications.", "Confirming team positions.",
+   "Coordinating field operations.", "Accounting for personnel.", "Signaling for extraction."),
+  ("Calibrating tricorders.", "Scanning the area.", "Recording observations.",
+   "Comparing sensor readings.", "Verifying the findings.", "Transmitting survey data."),
+  ("Unpacking field equipment.", "Checking power levels.", "Running diagnostics.",
+   "Adjusting system settings.", "Testing system stability.", "Transmitting engineering logs."),
+  ("Opening diplomatic channels.", "Making introductions.", "Hearing each party’s concerns.",
+   "Exploring common ground.", "Reviewing points of agreement.", "Briefing the captain."),
+)
+
+
+def intro(mission):
+  return (f"## {DIFFICULTIES[mission['difficulty']]} • {DISCIPLINES[mission['discipline']]}\n"
+          f"> {mission['brief']}")
+
+
+async def staging(view, team):
+  gains = [rules.points(team.mission, i, k) if k else 0 for i, k in enumerate(team.crew)]
+  await view.picture("Away team on the transporter pad", lineup, team.crew, ROLES, gains)
+
+
+def marker(traits):
+  return ("⬜", "☑️", "✅")[min(2, len(traits))]
+
+
+def warning(roster, key):
+  return " • ⚠️ Last Copy" if roster.count(key) == 1 else ""
+
+
+async def beam(p, files, crew, returning=None):
+  data = await asyncio.to_thread(transport, crew, returning)
+  filename = "transporter.webp" if data.startswith(b"RIFF") else "transporter.png"
+  slots = range(3) if returning is None else returning
+  caption = "Beaming out" if returning is None else "Returning"
+  names = ", ".join(name(crew[i]) for i in slots)
+  files.append(pub.file(data, filename))
+  pub.gallery(p, f"{caption}: {names}" if names else "The transporter pad is empty.", filename)
+
+
+async def away(view):
+  p, s = view.panel, view.s
+  active = await db.read(view.actor)
+  if active and active["due_at"] <= time.time():
+    await db.settle(view.actor)
+    active = await db.read(view.actor)
+  recent = await db.history(view.actor)
+  await view.section_header("Away Missions")
+  if active:
+    a = active["deployment"]
+    phases = PHASES[a["mission"]["discipline"]]
+    elapsed = rules.DURATION - (active["due_at"] - time.time())
+    phase = min(len(phases)-1, max(0, int(elapsed * len(phases) / rules.DURATION)))
+    p.add_text(f"## {a['mission']['title']} • {DISCIPLINES[a['mission']['discipline']]}\n> {a['mission']['brief']}\n**Mission Status:** {phases[phase]}"
+               f"\n**Report Expected:** <t:{active['due_at']}:R>.")
+    p.add_separator()
+    if s.mode == "launch":
+      await beam(p, view.files, a["crew"])
+    else:
+      await view.picture(", ".join(a["names"]), art.away_team, a["crew"], ROLES)
+    p.add_text("\n".join(f"**{role}**: {who}" + (" • Transporter Lock" if a["lock"] == i else "")
+                         for i, (role, who) in enumerate(zip(ROLES, a["names"]))))
+    p.add_row(view.go("Refresh Status", home(s)))
+  else:
+    p.add_text(INTRO)
+    detail = ("Lower risk • 1–2 possible Pattern Buffers", "Moderate risk • 1–4 possible Buffers • Universal Upgrade Units",
+              "Highest risk • 2–6 possible Buffers • Up to 2 Universal Upgrade Units")
+    view.choose("Choose a Difficulty", [option(i, label, detail[i]) for i, label in enumerate(DIFFICULTIES)],
+                lambda d: home(s).child("orders", qty=int(d)), label="Today’s Simulations", remember=False)
+  if recent:
+    row = recent[0]
+    p.add_notices(f"## Latest Report:\n{row['title']} • {OUTCOMES[row['outcome']]}")
+    p.add_row(view.go("View Mission Report", home(s).child("mission_report", key=str(row["id"])), PRIMARY),
+              view.go("Mission Log", home(s).child("mission_log")))
+
+
+async def orders(view):
+  p, s = view.panel, view.s
+  day = rules.today()
+  ids = tuple(rules.orders(day, s.qty))
+  await view.section_header("Away Missions", DIFFICULTIES[s.qty])
+  p.add_text(f"Simulations change <t:{rules.next_reset(day)}:R>. Choose one assignment for your away team.")
+  for n in ids:
+    m = MISSIONS[n]
+    p.add_separator()
+    index = m["discipline"]
+    discipline = DISCIPLINES[index]
+    filename = f"{discipline.lower()}.png"
+    view.files.append(pub.file(await art.render(art.discipline_icon, index), filename))
+    text = f"### {m['title']} • {discipline}\n> {m['brief']}\n**Bonus trait**: {m['bonus']}"
+    p.add_section(discord.ui.TextDisplay(text),
+                  accessory=discord.ui.Thumbnail(url=f"attachment://{filename}", description=discipline))
+  options = [option(n, MISSIONS[n]["title"], DISCIPLINES[MISSIONS[n]["discipline"]]) for n in ids]
+  view.choose("Choose an Assignment", options, lambda n: s.child("mission_team", deployment=Team(day, int(n))),
+              remember=False)
+
+
+def match_legend(view, markers):
+  visible = set(markers)
+  view.legend(*(f"{symbol} {label}" for symbol, label in MATCH_LABELS.items() if symbol in visible))
+
+
+def team_text(roster, team):
+  m = team.mission
+  rows = []
+  for i, key in enumerate(team.crew):
+    if not key:
+      rows.append(f"**{ROLES[i]}**: Choose a crewmember\n{' • '.join(m['roles'][i])}")
+      continue
+    matches = rules.matches(m, i, key)
+    traits = matches or ["No matching traits"]
+    bonus = f" • {m['bonus']} bonus" if m["bonus"] in rules.TRAITS[key] else ""
+    rows.append(f"**{ROLES[i]}**: {name(key)}{warning(roster, key)}\n"
+                f"{marker(matches)} {' • '.join(traits)}{bonus} • +{rules.points(m, i, key)}%")
+  return "\n\n".join(rows)
+
+
+def forecast(panel, team):
+  d = team.mission["difficulty"]
+  panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Traits and rarity raise it to a maximum of {rules.CAP[d]}%.")
+  panel.add_separator()
+  panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: "
+                 f"{100*rules.loss_probability(team):.1f}%")
+
+
+async def team_screen(view):
+  p, s, r = view.panel, view.s, view.r
+  t = s.deployment
+  require(t.day == rules.today(), "Simulations have changed. Go back and choose today’s training scenarios.")
+  require(not r.deployment, "An away team is already deployed. Check Away Missions for its status.")
+  m = t.mission
+  pub.heading(p, m["title"])
+  stale = any(k and not rules.eligible(r, k, t.safe) for k in t.crew)
+  if stale:
+    t = replace(t, crew=tuple(k if rules.eligible(r, k, t.safe) else "" for k in t.crew), lock=None)
+    s = replace(s, deployment=t)
+    p.add_notices("Your collection changed. Choose a replacement for each vacant position.")
+  p.add_text(intro(m) + f"\n**Bonus trait**: {m['bonus']} • +3% per matching crewmember")
+  p.add_separator()
+  await staging(view, t)
+  p.add_text(team_text(r, t))
+  match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
+  full = all(t.crew)
+  suggested = rules.recommend(r, t)
+  if not full and not suggested:
+    p.add_notices("There aren’t enough different characters for this team. Try a different lineup or review Safety Protocols.")
+  forecast(p, t)
+  if t.safe:
+    p.add_notices("### Safety Protocols On\nOnly duplicates can deploy. Choose one variant per character.")
+  else:
+    p.add_notices(SAFETY)
+  p.add_row(*(view.go(("Change " if t.crew[i] else "Choose ") + role,
+                      s.child("mission_pick", deployment=t, qty=i, mode="best")) for i, role in enumerate(ROLES)))
+  reset = replace(t, crew=("", "", ""), lock=None)
+  if t.safe:
+    toggle = view.go("Disable Safety Protocols", s.child("mission_safety", deployment=t))
+  else:
+    crew = tuple(k if rules.eligible(r, k, True) else "" for k in t.crew)
+    toggle = view.go("Enable Safety Protocols", replace(s, deployment=replace(t, safe=True, crew=crew, lock=None)))
+  p.add_row(toggle, view.go("Clear Team", replace(s, deployment=reset), disabled=not any(t.crew)))
+  if full:
+    p.add_row(view.go("Review Deployment", s.child("mission_review", deployment=t), PRIMARY))
+  else:
+    p.add_row(view.go("Fill Recommended", replace(s, deployment=replace(t, crew=suggested or t.crew)),
+                      PRIMARY, not suggested))
+
+
+async def safety(view):
+  p, s = view.panel, view.s
+  pub.heading(p, "Disable Safety Protocols?")
+  p.add_text(SAFETY + "\n\nThis applies to this deployment only. Future missions will reset with safeties on.")
+  p.add_row(view.go("Disable for This Mission", replace(s.back, deployment=replace(s.deployment, safe=False)), DANGER))
+
+
+async def pick(view):
+  from .hub import matches
+  p, s, r = view.panel, view.s, view.r
+  t, i = s.deployment, s.qty
+  m = t.mission
+  pub.heading(p, f"Choose {ROLES[i]}")
+  info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {' • '.join(m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
+          f"\n\n{'Duplicates only' if t.safe else '⚠️ Last copies eligible'} • Other assigned characters are excluded.")
+  if s.query:
+    info += f"\n\n**Search**: {discord.utils.escape_markdown(s.query)}"
+  p.add_text(info)
+  keys = [k for k in rules.candidates(r, t, i) if matches(k, s.query)]
+  if s.mode == "alpha":
+    keys.sort(key=lambda k: name(k).casefold())
+  elif s.mode == "traits":
+    keys = [k for k in keys if rules.matches(m, i, k)]
+  page = min(s.page, max(0, (len(keys)-1)//20))
+  here = keys[page*20:page*20+20]
+  if here:
+    match_legend(view, (marker(rules.matches(m, i, k)) for k in here))
+    await view.picture(", ".join(map(name, here)), art.roster, here, list(map(name, here)),
+                       ROLES[i], f"{len(keys)} Eligible / Page {page+1}", keys=here)
+  else:
+    await view.picture("No matching Holos", art.no_results)
+  options = []
+  for k in here:
+    traits = rules.matches(m, i, k)
+    count = "⚠️ Last Copy" if r.count(k) == 1 else f"{r.count(k)} copies"
+    detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
+    options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
+  view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
+              label=ROLES[i], remember=False)
+  modes = {"best": "Recommended", "traits": "Matching Traits", "alpha": "All Eligible • A to Z"}
+  view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
+              lambda mode: replace(s, mode=mode, page=0))
+  p.add_row(view.go("Clear", replace(s, query="", page=0), disabled=not s.query),
+            view.prompt("Search", "Name, series, trait, or rarity", s.query, lambda q: replace(s, query=q, page=0)))
+  if len(keys) > 20:
+    view.pages(len(keys))
+  if t.crew[i]:
+    p.add_row(view.go("Clear Position", replace(s.back, deployment=t.assign(i, ""))))
+
+
+async def review(view):
+  p, s, r = view.panel, view.s, view.r
+  t = s.deployment
+  balance = await pattern_buffers.balance(view.actor)
+  if not balance and t.lock is not None:
+    t = replace(t, lock=None)
+    s = replace(s, deployment=t)
+  expected = db.review(r, t)
+  pub.heading(p, "Deployment Review")
+  p.add_text(f"## {t.mission['title']}\n{intro(t.mission)}")
+  p.add_separator()
+  await staging(view, t)
+  p.add_text(team_text(r, t))
+  match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
+  last = [name(k) for i, k in enumerate(t.crew) if r.count(k) == 1 and i != t.lock]
+  risk = "Last Copies" if len(last) > 1 else "Last Copy"
+  forecast(p, t)
+  safety = "### Safety Protocols On" if t.safe else "### ⚠️ Safety Protocols Disabled"
+  if last:
+    safety += (f"\n❗**{risk}** • " + ", ".join(last) +
+               "\n\nA loss permanently removes that variant from your collection and clears its assignments. "
+               "Enhancements and Lifetime Archive records are preserved.")
+  else:
+    safety += "\nA casualty permanently costs one copy. Your last copies are safe."
+  p.add_notices(safety + "\n\nDeployed copies are reserved for three hours. If you send a duplicate, one copy also stays safe aboard.")
+
+  p.add_notices("**Transporter Lock**: Spend 1 Pattern Buffer to guarantee one return. No change to success odds."
+                f"\n\n**Pattern Buffers**: {balance} • **Cost**: {int(t.lock is not None)}")
+  if t.lock is not None:
+    p.add_text(f"**Guaranteed return**: {name(t.crew[t.lock])}")
+  choices = [option("none", "No Transporter Lock", "No Pattern Buffer cost", t.lock is None)]
+  if balance:
+    choices += [option(i, name(k), f"{ROLES[i]}{warning(r, k)}", i == t.lock) for i, k in enumerate(t.crew)]
+    view.choose("Choose a Transporter Lock", choices,
+                lambda value: replace(s, deployment=replace(t, lock=None if value == "none" else int(value))))
+  else:
+    p.add_row(discord.ui.Select(placeholder="Transporter Lock requires 1 Pattern Buffer", options=choices, disabled=True))
+
+  async def launch(interaction):
+    await db.launch(view.actor, t, expected)
+    return replace(home(s), mode="launch"), ""
+
+  p.add_row(view.go(f"Energize • Risk {risk}" if last else "Energize", launch,
+                    DANGER if last else PRIMARY, disabled=t.lock is not None and not balance))
+
+
+async def log(view):
+  p, s = view.panel, view.s
+  pub.heading(p, "Mission Log")
+  rows = await db.history(view.actor, s.page)
+  options = []
+  for row in rows[:20]:
+    day = datetime.fromtimestamp(row["due_at"], timezone.utc).strftime("%b %d, %Y • %H:%M UTC")
+    options.append(option(row["id"], row["title"], f"{day} • {OUTCOMES[row['outcome']]}"))
+  view.choose("Choose a Mission Report", options, lambda key: s.child("mission_report", key=key), remember=False)
+  if s.page or len(rows) > 20:
+    p.add_row(view.go("Previous", replace(s, page=s.page-1), disabled=not s.page),
+              view.go("Next", replace(s, page=s.page+1), disabled=len(rows) <= 20))
+
+
+def loot(result):
+  rewards = []
+  if result["holo"]:
+    rewards.append(f"🚀 **{name(result['holo'])}** • {result['acquisition']['label']}")
+  for key, emoji, title in (
+      ("universal", "💽", "Universal Upgrade Unit"),
+      ("buffers", "✨", "Pattern Buffer"),
+  ):
+    n = result[key]
+    if n:
+      rewards.append(f"{emoji} **{n}** {title}{'s' if n > 1 else ''}")
+  if result["badge"]:
+    badge = result["badge"]
+    match = " • Wishlist Match" if badge["wanted"] else ""
+    rewards.append(f"🛡️ **{badge['name']}** • {PRESTIGE_TIERS[badge['tier']]}{match}")
+  rewards.extend(f"{item['emoji']} {item['name']}" for item in result["crystals"])
+  return "\n".join(rewards)
+
+
+async def report(view):
+  p, s = view.panel, view.s
+  row = await db.read(view.actor, s.key)
+  require(row, "That mission report is unavailable.")
+  await report_body(p, view.files, row)
+  if s.back.kind == "mission_log":
+    p.add_row(view.go("Away Missions", home(s), PRIMARY))
+
+
+async def report_message(row, *, announcement=None, full=False):
+  """The DM and on-demand report share one layout and the same saved result."""
+  compact = not full and not announcement
+  p = BadgeContainer(color=pub.GOLD)
+  files = []
+  await report_body(p, files, row, compact=compact)
+  if announcement:
+    p.add_row(discord.ui.Button(label="Report Announcement", url=announcement))
+  elif compact:
+    p.add_row(pub.ViewReport(), pub.OpenHolodeck())
+  return dict(view=pub.public(p), files=files, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def report_body(p, files, row, *, compact=False):
+  a, result = row["deployment"], row["result"]
+  m = a["mission"]
+  outcome = OUTCOMES[result["outcome"]]
+  pub.heading(p, "Mission Report")
+  p.add_text(f"## {m['title']} • {outcome}\n> {m['brief']}")
+  p.add_separator()
+  p.add_text(f"-# {DIFFICULTIES[m['difficulty']]} • {DISCIPLINES[m['discipline']]} • <t:{row['due_at']}:f>")
+  p.add_separator()
+  if compact:
+    p.add_text(f"**Away team deployed by** <@{row['owner_id']}>")
+  else:
+    await beam(p, files, a["crew"], result["returning"])
+    p.add_separator()
+    p.add_text(result["narrative"])
+  p.add_separator()
+  keys = a["crew"] + ([result["holo"]] if result["holo"] else [])
+  alt = [("🚀" if i == 3 else "💀" if i in result["lost"] else "✅") + " " + name(k) for i, k in enumerate(keys)]
+  data = await art.render(art.mission_portraits, keys, result["lost"], outcome)
+  filename = "away-team.png"
+  files.append(pub.file(data, filename))
+  pub.gallery(p, ", ".join(alt), filename)
+  if compact:
+    entries = []
+    if result["returning"]:
+      entries.append("✅ Returned.")
+    if result["lost"]:
+      entries.append("💀 Killed in action.")
+    if result["holo"]:
+      entries.append("🚀 Recovered Holo.")
+    if entries:
+      p.add_notices("-# Legend: " + " ".join(entries))
+  else:
+    p.add_text(result["status"])
+  materials = loot(result) or "No materials recovered."
+  p.add_notices(f"### Recovered Materials\n{materials}")
+
+
+SCREENS = {"away": away, "orders": orders, "mission_team": team_screen, "mission_safety": safety,
+           "mission_pick": pick, "mission_review": review, "mission_log": log, "mission_report": report}

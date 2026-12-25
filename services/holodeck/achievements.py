@@ -5,6 +5,19 @@ from collections import Counter
 from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, ROOT, family
 
 DEFINITIONS = json.loads((ROOT / "achievements.json").read_text(encoding="utf-8"))
+for tier, title in enumerate(("Illuminated", "Aurum", "Celestial", "Radiance", "Resonance", "Transcendent"), 1):
+  DEFINITIONS.append(dict(id=f"enhancement_{tier}", approved=True, kind="enhancement", value=tier,
+                          title=title, description=f"Enhance a Holo to {title} for the first time."))
+
+for milestone, title, description in (
+  ("away_success", "First Landing", "Complete a successful Away Mission."),
+  ("away_exceptional", "Above and Beyond", "Achieve an Exceptional Success on an Away Mission."),
+  ("away_hard", "Against the Odds", "Succeed on a Critical Away Mission."),
+  ("away_lock", "Pattern Acquired", "Save a crewmember with a Transporter Lock."),
+  ("away_recruit", "One More to Beam Up", "Bring a new crewmember back from an Away Mission."),
+):
+  DEFINITIONS.append(dict(id=milestone, approved=True, kind=milestone, value=1, title=title, description=description))
+
 ACTIVE = {r["id"]: r for r in DEFINITIONS if r["approved"] is True}
 # A changed approval list or rule requires another history pass. Copy edits do not.
 RULES = sorted((key, row["kind"], row["value"]) for key, row in ACTIVE.items())
@@ -57,6 +70,11 @@ def event(kind, d):
     facts.update(matched=d["matched"], delivery=d["matched"] and d["source"]=="trade",
                  returning=d["label"]=="Welcome Back!", duplicate=d["label"]=="Additional Copy",
                  gift=d.get("gift",False))
+  elif kind == "away_complete":
+    success = d["outcome"] in ("success", "exceptional")
+    facts.update(away_success=success, away_exceptional=d["outcome"] == "exceptional",
+                 away_hard=success and d["difficulty"] == 2, away_lock=d["rescued"] is not None,
+                 away_recruit=bool(d["holo"]))
   elif kind == "sent":
     facts["give"] = d.get("gift",False)
   elif kind == "trade_complete":
@@ -135,7 +153,8 @@ def replay(roster, events, facts):
         past.copies[key] = remaining
       else:
         past.copies.pop(key,None)
-      past.prime[family(key)] = d.get("prime")
+      if d.get("source") != "enhancement":
+        past.prime[family(key)] = d.get("prime")
     elif kind == "prime" and key in CARDS:
       past.prime[family(key)] = key
     if kind in ("seat","swap","title","prime","trade_complete"):
@@ -177,11 +196,14 @@ async def record(db, roster, kind=None, details=None):
   else:
     facts.update(event(kind,details))
     metrics &= TOTALS.get(kind,set())
+  if kind in (None, "enhancement"):
+    facts["enhancement"] = max(roster.enhancements.values(), default=0)
   facts.update(await totals(db,roster.owner,metrics))
   for row in pending:
     if qualifies(row,facts):
       metric = (row["kind"],row["value"]) if isinstance(row["value"],str) else row["kind"]
       metadata = {"title":row["title"], "description":row["description"], "historical":kind is None,
+                  "dm":roster.achievement_dms,
                   "art":pictures.get(metric) or artwork(row, roster, kind, details)}
       await db.execute("""INSERT INTO holo_accomplishments(owner_id,milestone,reward)
                           VALUES (%s,%s,%s)
@@ -192,6 +214,12 @@ async def record(db, roster, kind=None, details=None):
 def artwork(row, roster, kind=None, details=None):
   """Prefer relevant collected variants, including those traded away."""
   rule, value = row["kind"], row["value"]
+  if kind == "away_complete" and rule.startswith("away_"):
+    return [details["holo"]] if rule == "away_recruit" else details["crew"]
+  if rule == "enhancement":
+    if kind == "enhancement":
+      return [details["symbol"]]
+    return [key for key, tier in roster.enhancements.items() if tier >= value and key in CARDS][:1]
   if rule == "group":
     keys = []
     for group in value:

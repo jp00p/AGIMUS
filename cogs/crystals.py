@@ -164,7 +164,7 @@ class Crystals(commands.Cog):
       payload = dict(view=public_view, files=files)
 
     counts = Counter(c["crystal_name"] for c in crystals)
-    summary = " · ".join(f"{name} ×{number}" for name, number in counts.items())
+    summary = " • ".join(f"{name} ×{number}" for name, number in counts.items())
     try:
       announcement = await gelrak_v.send(**payload)
       link = f"Your results were posted at {announcement.jump_url}"

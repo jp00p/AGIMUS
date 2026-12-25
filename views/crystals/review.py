@@ -32,7 +32,7 @@ async def review_badge(view: CrystalHubView, interaction, title, command, notice
 async def preview(view: CrystalHubView, title, badge, crystal):
   view.current_effect(badge)
   if crystal:
-    view.panel.add_text(f"### {crystal['emoji'] or ''} {crystal['crystal_name']} · {crystal['rarity_name']}\n{crystal['description']}")
+    view.panel.add_text(f"### {crystal['emoji'] or ''} {crystal['crystal_name']} • {crystal['rarity_name']}\n{crystal['description']}")
   await view.show_badge(badge, title, crystal=crystal, clear=True)
 
 
@@ -129,5 +129,5 @@ async def receipt(view: CrystalHubView, interaction, badge, crystal, changed, ti
   while origin.previous and origin.previous.name != "hub":
     origin = origin.previous
   section = "manifest" if origin.name == "manifest" else "collection"
-  detail = f"**{name}** · **{badge['badge_name']}** [{PRESTIGE_TIERS[screen.prestige]}]"
+  detail = f"**{name}** • **{badge['badge_name']}** [{PRESTIGE_TIERS[screen.prestige]}]"
   await view.receipt(interaction, title, detail, section)
