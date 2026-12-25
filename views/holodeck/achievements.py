@@ -1,4 +1,4 @@
-"""Public achievement cards and delivery of committed unlocks."""
+"""Private achievement cards and delivery of committed unlocks."""
 import json
 
 import discord
@@ -28,53 +28,60 @@ def strip(keys):
   return image
 
 
-async def notice(owner, awards, *, ping_on_badge):
+async def notice(awards):
   panel = BadgeContainer(color=pub.GOLD)
   pub.heading(panel, "Holodeck Achievement Unlocked!" if len(awards)==1 else "Holodeck Achievements Unlocked!")
-  count = len(awards)
-  panel.add_text(f"### <@{owner}> • {count} achievements" if count > 1 else f"### <@{owner}>")
   files = []
   shown = []
   for award in awards:
     panel.add_separator()
-    panel.add_text(f"## {award['title']}\n{award['description']}")
+    history = "\n\n-# Earned retroactively" if award["historical"] else ""
+    panel.add_text(f"## {award['title']}\n{award['description']}{history}")
     keys = [k for k in award.get("art",[]) if k in CARDS]
     if keys and keys not in shown:
       shown.append(keys)
       filename = f"achievement-{len(files)}.png"
       files.append(pub.file(await art.render(strip, keys), filename))
       pub.gallery(panel, ", ".join(map(name, keys)), filename)
-  panel.add_row(pub.OpenHolodeck())
-  mentions = discord.AllowedMentions.none()
-  if ping_on_badge and any(not a["historical"] for a in awards):
-    mentions.users = [discord.Object(id=int(owner))]
-  payload = dict(view=pub.public(panel), allowed_mentions=mentions)
+  panel.add_separator()
+  panel.add_text("Manage these DMs in `/holodeck` → **Notification Settings**.")
+  payload = dict(view=pub.public(panel), allowed_mentions=discord.AllowedMentions.none())
   if files:
     payload["files"] = files
   return payload
 
 
-async def deliver(cursor, channel):
+async def deliver(cursor, bot):
   """Serialize senders across processes. Release the session lock before returning the connection."""
   await cursor.execute("SELECT GET_LOCK(CONCAT('holo:',LEFT(DATABASE(),55)),0) AS acquired")
   if not (await cursor.fetchone())["acquired"]:
     return
   try:
-    await cursor.execute("""SELECT a.owner_id,a.milestone,a.reward,u.ping_on_badge
+    await cursor.execute("""SELECT a.owner_id,a.milestone,a.reward,u.receive_notifications,u.holo_achievement_dms
                             FROM holo_accomplishments a
                             LEFT JOIN users u ON u.discord_id=a.owner_id
                             WHERE a.announced_at IS NULL AND JSON_EXTRACT(a.reward,'$.historical') IS NOT NULL
                             ORDER BY a.earned_at,a.owner_id,a.milestone LIMIT 120""")
-    pending = [r for r in await cursor.fetchall() if r["milestone"] in ACTIVE]
+    pending = await cursor.fetchall()
     if not pending:
       return
     owner = pending[0]["owner_id"]
     batch = [r for r in pending if r["owner_id"] == owner][:6]
-    awards = [json.loads(r["reward"]) for r in batch]
-    for item,award in zip(batch,awards):
-      definition = ACTIVE[item["milestone"]]
-      award.update(title=definition["title"], description=definition["description"])
-    await channel.send(**await notice(owner, awards, ping_on_badge=batch[0]["ping_on_badge"]))
+    awards = []
+    if batch[0]["receive_notifications"] and batch[0]["holo_achievement_dms"]:
+      for item in batch:
+        award = json.loads(item["reward"])
+        rule = ACTIVE.get(item["milestone"])
+        if rule and (award["historical"] or award.get("dm", True)):
+          award.update(title=rule["title"], description=rule["description"])
+          awards.append(award)
+    if awards:
+      try:
+        user = bot.get_user(int(owner)) or await bot.fetch_user(int(owner))
+        await user.send(**await notice(awards))
+      except (discord.Forbidden, discord.NotFound):
+        # Closed DMs and deleted accounts are terminal delivery outcomes.
+        pass
     slots = ",".join(["%s"]*len(batch))
     await cursor.execute(f"""UPDATE holo_accomplishments SET announced_at=CURRENT_TIMESTAMP
                              WHERE owner_id=%s AND milestone IN ({slots}) AND announced_at IS NULL""",

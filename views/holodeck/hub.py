@@ -22,7 +22,7 @@ from views.crystals.components import PrivateView, button, PRIMARY
 from views.shared.components import BadgeContainer
 from views.shared.navigation import hub_links
 from . import public as pub
-from . import trading, wishlist
+from . import missions, trading, wishlist
 
 MODES = {"prime": "Prime Holos", "owned": "Owned Variants", "missing": "Missing Variants",
          "spares": "Duplicates", "recent": "Recent Acquisitions", "archive": "Lifetime Archive",
@@ -49,6 +49,16 @@ PROGRAM_GIFS = (
   "https://i.imgur.com/REAq5Kw.gif",
 )
 PROGRAM_DISPLAY_SECONDS = 2.0
+ENHANCEMENT_GIFS = ("https://i.imgur.com/YSwvM4T.gif", "https://i.imgur.com/gRBMTV1.gif")
+ENHANCEMENT_DISPLAY_SECONDS = 2.0
+ENHANCEMENT_SCOPE = "Enhancements apply to *every copy* of a Variant you ***own or collect later.***"
+
+
+def enhancement_progress():
+  panel = BadgeContainer(color=pub.GOLD)
+  pub.heading(panel, "Rendering holographic projection...")
+  panel.add_gallery(discord.MediaGalleryItem(url=random.choice(ENHANCEMENT_GIFS), description="Holographic projection"))
+  return pub.public(panel)
 
 
 def program_progress(program, quantity):
@@ -82,6 +92,7 @@ class Screen:
   preview_layout: bool = False
   slot: str = ""
   draft: "trading.Draft | None" = None
+  deployment: "missions.Team | None" = None
   side: str = ""
   receipt_title: str = ""
   receipt_text: str = ""
@@ -93,7 +104,7 @@ class Screen:
     link = f"Your results were posted at {message.jump_url}"
     if interaction.channel_id == message.channel.id:
       return cls(), link
-    return cls("receipt", receipt_title=title, receipt_text=f"{detail} {link}"), ""
+    return cls("receipt", receipt_title=title, receipt_text=f"{detail}\n\n{link}"), ""
 
   def ancestor(self, kind):
     screen = self
@@ -191,7 +202,34 @@ class Hub(PrivateView):
     self.image = None
     self.keys = []
     self.public_grid = None
+    self.public_legend = []
+    self.pending_legend = None
     self.running_program = False
+    self.rendering_preview = False
+
+  def legend(self, *entries, anchor=None):
+    """Anchor one page-specific legend to its explanatory text."""
+    if entries:
+      self.pending_legend = (anchor or self.panel.items[-1], "-# Legend: " + " ".join(entries))
+
+  def finish_legend(self):
+    if not self.pending_legend:
+      return
+    anchor, text = self.pending_legend
+    panel = self.panel
+
+    def size(component):
+      children = component.get("components", ())
+      return 1 + sum(size(child) for child in children) + int(bool(component.get("accessory")))
+
+    # Include navigation, nested controls and section accessories in Discord's limit.
+    if size(panel.to_component_dict()) + 2 > 40:
+      anchor.content += "\n\n" + text
+      return
+    index = panel.items.index(anchor) + 1
+    for offset, item in enumerate((discord.ui.Separator(), discord.ui.TextDisplay(text))):
+      discord.ui.Container.add_item(panel, item)
+      panel.items.insert(index + offset, panel.items.pop())
 
   async def build(self):
     if self.s.kind == "receipt":
@@ -200,7 +238,9 @@ class Hub(PrivateView):
       self.panel.add_toggle_row(button("Close", self.close), self.go("Back to Holodeck", Screen(), PRIMARY))
       return self
     self.r = await db.read(self.actor)
-    if self.s.kind in wishlist.SCREENS:
+    if self.s.kind in missions.SCREENS:
+      await missions.SCREENS[self.s.kind](self)
+    elif self.s.kind in wishlist.SCREENS:
       await wishlist.SCREENS[self.s.kind](self)
     elif self.s.kind in trading.SCREENS:
       await trading.SCREENS[self.s.kind](self)
@@ -215,8 +255,10 @@ class Hub(PrivateView):
     if self.s.back and self.s.back.kind != "hub":
       nav.append(self.go("Back to Main", Screen(), PRIMARY))
     if self.s.kind == "hub":
+      self.panel.add_row(self.go("Notification Settings", self.s.child("notifications")))
       self.panel.add_row(*hub_links(self, self.actor, holodeck=True, home=True))
     self.panel.add_toggle_row(*nav)
+    self.finish_legend()
     return self
 
   async def on_error(self, error, item, interaction):
@@ -226,7 +268,7 @@ class Hub(PrivateView):
         (discord.utils.utcnow() - interaction.created_at).total_seconds())
       self.busy = False
       return
-    if self.running_program:
+    if self.running_program or self.rendering_preview:
       self.stop()
     else:
       self.busy = False
@@ -240,6 +282,13 @@ class Hub(PrivateView):
         raise
 
   async def report_failure(self, interaction):
+    if self.rendering_preview:
+      panel = BadgeContainer(color=pub.GOLD)
+      pub.heading(panel, "Preview Interrupted")
+      panel.add_text("Reopen Enhancements to try the preview again.")
+      panel.add_row(pub.OpenHolodeck())
+      await interaction.edit_original_response(view=pub.public(panel), attachments=[])
+      return
     if self.running_program:
       panel = BadgeContainer(color=pub.GOLD)
       pub.heading(panel, "Program Interrupted")
@@ -248,6 +297,10 @@ class Hub(PrivateView):
       await interaction.edit_original_response(view=pub.public(panel), attachments=[])
       return
     send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+    if self.s.kind in missions.SCREENS:
+      await send("AGIMUS couldn't open that screen. Check Away Missions for your team’s status and saved reports.",
+                 ephemeral=True)
+      return
     await send("AGIMUS couldn't finish that request. Check Recent and your balance before retrying.", ephemeral=True)
 
   async def change(self, i, target):
@@ -315,11 +368,16 @@ class Hub(PrivateView):
       return screen, ""
     return apply
 
-  async def picture(self, description, draw, *args, keys=()):
-    self.image = await art.render(draw, *args)
+  async def picture(self, description, draw, *args, keys=(), levels=None):
+    if draw in (art.single,art.roster):
+      levels = self.r.enhancements if levels is None else levels
+      self.image = await art.enhanced(draw,args,levels)
+    else:
+      self.image = await art.render(draw, *args)
+    filename = "holodeck.webp" if self.image.startswith(b"RIFF") else "holodeck.png"
     self.keys = list(dict.fromkeys(k for k in keys if k))
-    self.files.append(pub.file(self.image))
-    pub.gallery(self.panel, description)
+    self.files.append(pub.file(self.image,filename))
+    pub.gallery(self.panel, description,filename)
     if draw in (art.banner, art.cast):
       self.panel.add_separator()
 
@@ -332,8 +390,8 @@ class Hub(PrivateView):
     if subtitle:
       self.panel.add_text(f"## {subtitle}")
 
-  def pages(self, size, *controls):
-    total = max(1, (size + 19) // 20)
+  def pages(self, size, *controls, per_page=20):
+    total = max(1, (size + per_page - 1) // per_page)
     page = min(self.s.page, total - 1)
     self.panel.add_row(self.go("Previous", replace(self.s, page=page-1), disabled=page == 0),
                        self.go("Next", replace(self.s, page=page+1), disabled=page+1 == total), *controls)
@@ -361,7 +419,7 @@ class Hub(PrivateView):
           else:
             image = await art.render(art.poster, lineup, i.user.display_name, custom)
         return await self.publish(i, "", title, image, [key for key in lineup if key], custom=custom)
-      image = await art.render(art.roster, *self.public_grid) if self.public_grid else self.image
+      image = await art.enhanced(art.roster,self.public_grid,self.r.enhancements) if self.public_grid else self.image
       return await self.publish(i, "", title, image, self.keys)
     empty_crew = self.s.kind == "crew" and not self.keys
     return self.go("Post to Channel", post, PRIMARY, empty_crew or not destination(self.i))
@@ -370,7 +428,8 @@ class Hub(PrivateView):
     channel = destination(i, place)
     db.require(channel, "This channel is unavailable for posting.")
     panel = BadgeContainer(color=pub.GOLD)
-    files = [pub.file(image)]
+    filename = "holodeck.webp" if image.startswith(b"RIFF") else "holodeck.png"
+    files = [pub.file(image,filename)]
     if results:
       await pub.materialized(panel, files, i.user, self.s.program, results)
     else:
@@ -384,11 +443,14 @@ class Hub(PrivateView):
       elif self.s.kind == "grid":
         panel.add_text(f"**Shared by {i.user.mention}**")
       elif self.s.kind == "detail" and not self.r.count(self.s.key):
-        panel.add_text(f"**Catalog Preview** • Shared by {i.user.mention}")
+        panel.add_text(f"**Database Preview** • Shared by {i.user.mention}")
       else:
         panel.add_text(f"**Owned By {i.user.mention}**")
       panel.add_separator()
-      pub.gallery(panel, ", ".join(map(name, keys)) or title)
+      pub.gallery(panel, ", ".join(map(name, keys)) or title,filename)
+      if self.s.kind == "grid" and self.public_legend:
+        panel.add_separator()
+        panel.add_text("-# Legend: " + " ".join(self.public_legend))
     if len(set(keys)) > 1:
       panel.add_row(pub.InspectMany(keys))
     panel.add_row(*([pub.Inspect(keys[0])] if len(set(keys)) == 1 and self.s.kind != "detail" else []), pub.OpenHolodeck())
@@ -403,35 +465,219 @@ class Hub(PrivateView):
       return Screen.completion(i, msg, "Program Complete", detail)
     return Screen(), f"Your post is at {msg.jump_url}"
 
+  async def earned(self):
+    rows = await db.earned_achievements(self.actor)
+    p = self.panel
+    await self.section_header("Holodeck Achievements")
+    if rows:
+      page = min(self.s.page, (len(rows)-1)//5)
+      p.add_text(f"## {len(rows):,} earned • Most recent first")
+      for date, entry in rows[page*5:page*5+5]:
+        p.add_notices(f"### {entry['title']}\n{entry['description']}\n\n-# Earned {date:%b %d, %Y}")
+      if len(rows) > 5:
+        self.pages(len(rows), per_page=5)
+    else:
+      p.add_text("No achievements earned yet. Collect Holos and enhance your Variants to get started.")
+
+  async def notifications(self):
+    p = self.panel
+    pub.heading(p, "Notification Settings")
+    p.add_text("Choose which Holodeck updates to receive by DM. Notifications must also be enabled in `/settings`.")
+    preferences = (
+      ("achievement_dms", "Achievements", "Receive a card for new achievements, including those earned retroactively."),
+      ("trade_dms", "Holo Trading", "Receive a receipt and a link to the announcement when a trade or gift is completed."),
+      ("mission_dms", "Away Missions", "Receive the full mission report and a link to its public announcement."),
+    )
+    for setting, title, detail in preferences:
+      enabled = getattr(self.r, setting)
+      p.add_notices(f"## {title}\n{detail}")
+      p.add_row(self.go("Notifications On" if enabled else "Notifications Off",
+                        self.update(self.s, setting, value=not enabled), PRIMARY if enabled else discord.ButtonStyle.secondary))
+
+  async def enhancements(self):
+    s, r, p = self.s, self.r, self.panel
+    await self.section_header("Enhancements")
+    categories = {"ready": "Ready to Enhance", "upgraded": "Enhanced", "max": "Fully Enhanced"}
+    mode = s.mode if s.mode in categories else "ready"
+    groups = {}
+    for k in r.copies:
+      if k == CAPTAIN or not r.count(k):
+        continue
+      level = r.enhancements.get(k, 0)
+      ready = level < len(db.COSTS) and (r.universal_enhancements or r.duplicates(k) >= db.COSTS[level])
+      if not {"ready": ready, "upgraded": level, "max": level == len(db.COSTS)}[mode]:
+        continue
+      if s.query.casefold().strip() in f"{family(k)} {name(k)}".casefold():
+        groups.setdefault(family(k), []).append(k)
+    help_text = {
+      "ready": "Choose a character to see which variants you can upgrade now.",
+      "upgraded": "Choose a character to review enhanced variants and see which can advance another tier.",
+      "max": "Choose a character to view variants that have reached the final enhancement tier.",
+    }[mode]
+    info = ""
+    if s.query:
+      info += f"\n**Search:** {discord.utils.escape_markdown(s.query)}"
+    gap = "\n\n" if s.query else "\n"
+    if s.group:
+      keys = sorted(groups.get(s.group, ()), key=name)
+      page = min(s.page, max(0, (len(keys)-1)//20))
+      here = keys[page*20:page*20+20]
+      primes = set(r.prime.values()).intersection(here)
+      prime_hint = "⭐ marks your Prime. " if primes else ""
+      p.add_text(f"## {s.group} • {categories[mode]}\n{info}{gap}Choose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
+      if here:
+        self.legend(f"{prime_hint}🟡 counts indicate copies you own.")
+        await self.picture("Matching variants", art.roster, here, list(map(name, here)), s.group,
+                           art.grid_detail(self.i.user.display_name, len(keys), page), (),
+                           {k:r.count(k) for k in here}, primes)
+        if len(keys) == 1:
+          k = here[0]
+          tier = db.ENHANCEMENTS[r.enhancements.get(k, 0)]
+          p.add_row(self.go(f"{name(k)} • {tier}", s.child("upgrade", key=k), PRIMARY))
+        else:
+          options = [option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0)]) for k in here]
+          self.choose("Choose a Variant", options, lambda k: s.child("upgrade", key=k), remember=False)
+        if len(keys) > 20:
+          self.pages(len(keys))
+      else:
+        p.add_notices("No variants match this category anymore. Go back to choose another character.")
+      return
+    p.add_text(info + f"{gap}{help_text}\n\n{ENHANCEMENT_SCOPE}")
+    names = sorted(groups, key=str.casefold)
+    page = min(s.page, max(0, (len(names)-1)//20))
+    if names:
+      self.legend("🔵 counts indicate matching variants.")
+      here = names[page*20:page*20+20]
+      keys = [max(groups[g], key=lambda k: (r.enhancements.get(k, 0), k == r.prime.get(g))) for g in here]
+      await self.picture("Matching characters", art.roster, keys, here, categories[mode],
+                         f"{self.i.user.display_name} / {len(names)} Characters / Page {page+1}",
+                         (), None, (), (), {k:len(groups[family(k)]) for k in keys})
+    else:
+      await self.picture("No Results", art.no_results)
+      if mode == "ready" and not s.query:
+        p.add_text("Collect more duplicates or earn Universal Upgrade Units on Away Missions.")
+    self.choose("Category", [option(k, label, selected=k == mode) for k,label in categories.items()],
+                lambda v: s if v == mode else replace(s, mode=v, page=0, back=s), remember=False)
+    if names:
+      self.choose("Choose a Character", [option(k, family(k), f"{len(groups[family(k)])} matching") for k in keys],
+                  lambda k: s.child("enhancements", group=family(k), mode=mode, query=s.query), remember=False)
+    p.add_toggle_row(self.go("Clear",replace(s,query="",page=0,back=s),disabled=not s.query),
+                     self.prompt("Search","Character or Variant",s.query,lambda q: replace(s,query=q,page=0,back=s)))
+    if len(names) > 20:
+      self.pages(len(names))
+
+  async def upgrade(self):
+    s, r, p = self.s, self.r, self.panel
+    k = s.key
+    db.require(k != CAPTAIN and r.count(k), "This Holo is unavailable.")
+    level = r.enhancements.get(k,0)
+    preview = s.mode in ("preview","copies","universal")
+    if preview:
+      db.require(level == s.qty and level < len(db.COSTS), "Reopen this Holo to see its current Enhancement.")
+    shortfall = 0
+    if level < len(db.COSTS) and not r.universal_enhancements:
+      shortfall = max(0, db.COSTS[level] - r.duplicates(k))
+    if shortfall:
+      needed = f"{shortfall} more duplicate{'s' if shortfall != 1 else ''}"
+      guidance = (f"You need **{needed}** of this Variant or **1 Universal Upgrade Unit** "
+                  "to preview the next holographic projection.")
+      db.require(not preview, guidance)
+    shown = level + int(preview)
+    pub.heading(p, name(k))
+    title = "Next Enhancement" if preview else "Current Enhancement"
+    effects = (
+      "", "Cool transporter beams illuminate the figure from behind.",
+      "Antique gold trim frames the card and portrait.",
+      "A nebula and starfield take the place of the transporter beams.",
+      "Stars drift across the nebula behind a solar halo.",
+      "Stars orbit the halo as a golden pulse radiates from the transporter pad.",
+      "A holographic sheen sweeps across the card and a Solar Crest pulses in the footer.",
+    )
+    description = f"\n> {effects[shown]}" if preview else ""
+    p.add_text(f"## {title}: *{db.ENHANCEMENTS[shown]}*{description}\n\n{ENHANCEMENT_SCOPE}")
+    p.add_separator()
+    p.add_text(f"-# **Owned:** {r.count(k)} • **Available duplicates:** {r.duplicates(k)} • **Universal Upgrade Units:** {r.universal_enhancements}")
+    p.add_separator()
+    await self.picture(name(k), art.single, k, await art.owner_plate(self.i.user), levels={k:shown})
+    if level == len(db.COSTS):
+      p.add_notices("Fully enhanced.")
+      return
+    cost = db.COSTS[level]
+    price = f"{cost} duplicate{'s' if cost != 1 else ''}"
+    if not preview:
+      async def show_preview(i):
+        if not i.response.is_done():
+          await i.response.defer()
+        await i.edit_original_response(view=enhancement_progress(), attachments=[])
+        self.rendering_preview = True
+        clock = asyncio.get_running_loop().time
+        ready = clock() + ENHANCEMENT_DISPLAY_SECONDS
+        target = s.child("upgrade", key=k, mode="preview", qty=level)
+        try:
+          view = await Hub(i, target).build()
+        except TradeConflict as error:
+          view = await Hub(i, Screen("enhancements"), str(error)).build()
+        await asyncio.sleep(max(0, ready - clock()))
+        await self.swap(i, view)
+
+      if shortfall:
+        p.add_notices(guidance)
+      p.add_row(button("Preview Next Enhancement", show_preview, PRIMARY, disabled=bool(shortfall)))
+    elif s.mode == "preview":
+      p.add_row(self.go("Use Universal Upgrade Unit", s.child("upgrade", key=k, mode="universal", qty=level),
+                        PRIMARY, not r.universal_enhancements),
+                self.go(f"Spend {price}", s.child("upgrade", key=k, mode="copies", qty=level), PRIMARY, r.duplicates(k)<cost))
+    else:
+      expected = (tuple(r.copies[k]),r.universal_enhancements)
+      universal = s.mode == "universal"
+      payment = "1 Universal Upgrade Unit" if universal else price
+      left = r.count(k) - (0 if universal else cost)
+      db.require(left > 0 and (r.universal_enhancements if universal else r.duplicates(k) >= cost), "Review your available upgrades.")
+      p.add_notices(f"Spend **{payment}**? You'll keep **{left}** {'copy' if left == 1 else 'copies'}.\n\nThis upgrade is permanent. "
+                    "Pending trades are checked again at acceptance.")
+
+      async def commit(i):
+        await db.enhance(self.actor, k, level, s.mode, expected)
+        return s.back.back, f"Unlocked **{db.ENHANCEMENTS[level+1]}** for **{name(k)}**."
+
+      p.add_row(self.go("Confirm Enhancement", commit, PRIMARY))
+
   async def hub(self):
     r, p = self.r, self.panel
     await self.picture("Holodeck", art.banner, "Holodeck")
-    p.add_text("Welcome to the Holodeck! Collect your favorite characters, pick their Prime variants, and put together a crew.")
+    welcome = "Welcome to the Holodeck! Collect your favorite characters, pick their Prime variants, and put together a crew."
     if not r.last:
-      p.add_notices("Captain DeSoto will meet you at your next Echelon Level with a welcome Holo and 3 Pattern Buffers.")
+      welcome += "\n\nCaptain DeSoto will meet you at your next Echelon Level with a welcome Holo and 3 Pattern Buffers."
+    p.add_text(welcome)
     p.add_separator()
-    for section, help_text in (
-      ("Roster", "Browse your Holos, choose Primes, and manage trade availability."),
+    sections = (
+      ("Achievements", "Review your earned achievements."),
       ("Database", "Explore the full catalog, find missing variants, and browse by Program."),
-      ("The Arch", "Run a Program to generate up to four Holos. Each Holo costs 1–3 Pattern Buffers depending on the Program."),
+      ("Roster", "Browse your Holos, choose Primes, and manage trade availability."),
       ("Dustbuster Club", "Pick six favorites for a landing party. Multiple Variants are welcome."),
       ("Bridge Crew", "Assign nine stations and share a full-length crew portrait of your Senior Staff."),
       ("Wishlist", "Track a specific Holo, find any version of a character, or collect the whole set."),
       ("Trading", "Swap Holos with a crewmate or review an incoming offer."),
-    ):
-      p.add_text(f"### {section}\n{help_text}")
+      ("Enhancements", "Upgrade your Holos using duplicates or Universal Upgrade Units."),
+      ("Away Missions", "Send three different characters on a mission and review their reports."),
+      ("The Arch", "Run a Program to generate up to four Holos. Each Holo costs 1–3 Pattern Buffers depending on the Program."),
+    )
+    p.add_text("\n".join(f"### {section}\n{help_text}" for section, help_text in sections))
     balance = await pattern_buffers.balance(self.actor)
     p.add_separator()
     p.add_text(f"### `{len(r.prime):,}` Characters • `{len(r.copies):,}` Variants • `{sum(map(len, r.copies.values())):,}` Holos\n"
                f"**Lifetime Archive**: **`{len(r.archive.intersection(CARDS)):,} / {len(CARDS):,}`** • **Pattern Buffers**: **`{balance:,}`**")
     deck, trade = destination(self.i, DECK), destination(self.i, BAZAAR)
-    p.add_row(self.go("Roster", self.s.child("grid", by_character=True, mode="owned", owned_only=True), PRIMARY),
+    p.add_row(self.go("Achievements", self.s.child("earned"), PRIMARY),
               self.go("Database", self.s.child("grid", by_character=True, mode="catalog"), PRIMARY),
-              self.go("The Arch", self.s.child("arch"), PRIMARY, not deck))
+              self.go("Roster", self.s.child("grid", by_character=True, mode="owned", owned_only=True), PRIMARY))
     p.add_row(self.go("Dustbuster Club", self.s.child("crew", team="club"), PRIMARY),
               self.go("Bridge Crew", self.s.child("crew", team="bridge"), PRIMARY))
     p.add_row(self.go("Wishlist", self.s.child("wishlist"), PRIMARY),
               self.go("Trading", self.s.child("trade"), PRIMARY, not trade))
+    p.add_row(self.go("Enhancements", self.s.child("enhancements", mode="ready"), PRIMARY),
+              self.go("Away Missions", self.s.child("away"), PRIMARY),
+              self.go("The Arch", self.s.child("arch"), PRIMARY, not deck))
     p.add_notices("\n\n".join(note for note in (
       f"The Arch needs access to {pub.location(DECK)}." if not deck else "",
       f"Trading needs access to {pub.location(BAZAAR)}." if not trade else "") if note))
@@ -475,7 +721,10 @@ class Hub(PrivateView):
         return s, str(error)
       items.sort(key=lambda x: -RARITIES.index(x["rarity"]))
       owner = await art.owner_plate(i.user) if len(items) == 1 else None
-      image = await art.render(art.results, items, owner)
+      if len(items)==1:
+        image = await art.enhanced(art.single,(items[0]["symbol"],owner),self.r.enhancements)
+      else:
+        image = await art.render(art.results, items, owner)
       await asyncio.sleep(max(0, ready - asyncio.get_running_loop().time()))
       try:
         return await self.publish(i, DECK, title, image, [v["symbol"] for v in items], results=items)
@@ -571,15 +820,13 @@ class Hub(PrivateView):
     character_default = None
     if s.side:
       help_text = ("Choose one of your unlocked Holos, then select how many copies to offer." if s.side == "offer"
-                   else "Choose from your crewmate's available Holos. "
-                        "Grey portraits are missing from your collection.")
+                   else "Choose from your crewmate's available Holos.")
       selected = getattr(s.draft, s.side)
       opposite = s.draft.request if s.side == "offer" else s.draft.offer
-      if selected:
-        chosen = ", ".join(f"{name(k)} ×{n}" for k, n in selected.items())
-        help_text += f"\n\n**{s.side.title()}:** {chosen}"
-        if characters:
-          help_text += "\nChoose **Back** to keep these Holos and edit either side."
+      if len(selected) >= db.MAX_VARIANTS:
+        help_text += " All five slots are filled. Change a quantity here or go back to remove a variant."
+      elif selected and characters:
+        help_text += " Choose **Back** to keep these Holos and edit either side."
     elif s.slot:
       help_text = "Choose a character, then select an owned variant to assign to this position."
     elif characters:
@@ -607,42 +854,23 @@ class Hub(PrivateView):
         "catalog": "Browse every Holo. Select one to see its card and collection status.",
       }[s.mode]
     mark_primes = bool(s.group) or (roster and not s.wish_browse and (characters or s.mode in ("owned", "catalog")))
-    legend = []
-    if mark_primes:
-      legend.append("⭐ marks your Prime.")
-    if s.side == "request":
-      legend.append("✨ marks Wishlist matches in the menu.")
-    elif (roster or s.group) and not s.owned_only and not (s.side or s.slot):
-      legend.append("✨ marks missing Wishlist matches.")
-    if characters:
-      if s.side:
-        help_text += " Choose a character to see eligible variants."
-        legend.append("🟢 counts indicate eligible variants.")
-      else:
-        legend.append("🔵 counts indicate distinct variants you own.")
-    elif s.mode != "missing" or s.group or s.side or s.slot:
-      if s.side:
-        help_text += " The menu shows how many are available to trade."
-      legend.append("🟡 counts include the copy you keep." if s.mode == "spares" else "🟡 counts indicate copies you own.")
+    if s.side:
+      help_text += (" Choose a character to see eligible variants." if characters else
+                    " The menu shows how many are available to trade.")
     has_fields = s.wish_browse or s.owned_only or database or (s.group and not (s.side or s.slot))
     if has_fields:
       help_text += "\n\nSearch all fields together (e.g. `Kirk Rare`) or choose a field below."
     elif roster or s.side:
       help_text += "\n\nSearch by name, series, trait, or rarity. Combine terms like `Kirk Rare` to narrow the results."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
-    if show_flags:
-      legend.extend(f"{label}." for label in TRADE_FLAGS.values())
     if s.query:
       help_text += f"\n\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
     if roster:
       help_text = ("## Characters" if characters else "## All Variants") + "\n" + help_text
     if s.program != "all":
-      help_text += f"\nProgram: `{PROGRAMS[s.program][0]}`"
+      help_text += f"\n\nProgram: `{PROGRAMS[s.program][0]}`"
     if character_default:
       help_text += f"\n\n**Character default**: {character_default}"
-    if legend:
-      help_text += "\n\n-# Legend: " + " ".join(legend)
-    p.add_text(help_text)
     if characters and s.mode not in ("recent", "spares"):
       keys = []
       for group, members in FAMILIES.items():
@@ -669,9 +897,8 @@ class Hub(PrivateView):
       keys = [k for k in keys if r.count(k)]
     if s.side:
       keys = [k for k in keys if k not in opposite and trading.limit(r, k, s.side)]
-      if len(selected) >= 5:
+      if len(selected) >= db.MAX_VARIANTS:
         keys = [k for k in keys if k in selected]
-        p.add_text("All five slots are filled. Change a quantity here or go back to remove a variant.")
 
     if not s.wish_browse and s.program != "all":
       keys = [k for k in keys if s.program in memberships(k)]
@@ -695,6 +922,11 @@ class Hub(PrivateView):
     self.sort_grid(keys)
     page = min(s.page, max(0, (len(keys)-1)//20))
     here = keys[20*page:20*page+20]
+    p.add_text(help_text)
+    help_item = p.items[-1]
+    if s.side and selected:
+      chosen = ", ".join(f"{name(k)} ×{n}" for k, n in selected.items())
+      p.add_notices(f"**Current {s.side.title()}:** {chosen}")
     if roster or s.side:
       p.add_separator()
     if here:
@@ -718,16 +950,51 @@ class Hub(PrivateView):
         else:
           descriptions = [f"{character_label(k)} • {variants[k]}/{len(FAMILIES[family(k)])} variants owned" for k in here]
         detail_text = f"{self.i.user.display_name} / {len(keys):,} Characters / Page {page+1}"
+      if missing:
+        subject = "characters" if characters else "variants"
+        self.public_legend.append(f"Grey portraits indicate missing {subject}.")
+      if primes - missing:
+        self.public_legend.append("⭐ marks the owner's Prime.")
+      if variants is not None and any(variants.values()):
+        self.public_legend.append("🔵 counts indicate distinct variants owned.")
+      elif variants is None and any(counts.values()):
+        self.public_legend.append("🟡 counts indicate copies owned.")
       grid_args = (here, labels, title, detail_text, missing, counts, primes)
       flags = {}
       if show_flags:
         flags = {k: [r.flags.get(k, "spares")] for k in here if counts[k] and k != CAPTAIN}
+      legend = []
+      if missing:
+        legend.append("Grey portraits are missing from your collection.")
+      if primes - missing:
+        legend.append("⭐ marks your Prime.")
+      if wishes & missing:
+        legend.append("✨ marks missing Wishlist matches.")
+      elif characters:
+        if s.side:
+          menu_match = s.side == "request" and any(
+            self.r.wants(v) for k in here for v in grouped[family(k)])
+        else:
+          menu_match = any(r.wants(v) and not r.count(v) for k in here for v in FAMILIES[family(k)])
+        if menu_match:
+          legend.append("✨ marks Wishlist matches in the menu.")
+      elif any(self.r.wants(k) for k in here):
+        legend.append("✨ marks Wishlist matches in the menu.")
+      if characters and any(variants.values()):
+        legend.append("🟢 counts indicate eligible variants." if s.side else
+                      "🔵 counts indicate distinct variants you own.")
+      elif not characters and any(counts.values()):
+        legend.append("🟡 counts include the copy you keep." if s.mode == "spares" else
+                      "🟡 counts indicate copies you own.")
+      visible_flags = {flag for group in flags.values() for flag in group}
+      legend.extend(f"{label}." for flag, label in TRADE_FLAGS.items() if flag in visible_flags)
+      self.legend(*legend, anchor=help_item)
       grid_args = (*grid_args, wishes, variants, flags)
       if s.side and characters:
         grid_args = (*grid_args, art.TRADE_GREEN)
       if (wishes or flags) and not (s.side or s.slot):
         self.public_grid = (*grid_args[:7], (), variants)
-      await self.picture(", ".join(descriptions), art.roster, *grid_args, keys=here)
+      await self.picture(", ".join(descriptions), art.roster, *grid_args, keys=here, levels=r.enhancements)
     elif s.owned_only and not r.copies:
       welcome = "" if r.last else "You'll receive your first Holo at your next Echelon Level. "
       p.add_notices(f"Your Roster is empty. {welcome}"
@@ -878,6 +1145,8 @@ class Hub(PrivateView):
         actions.append(self.go("View Variants", variants))
       if owned and prime != key:
         actions.append(self.go("Make Prime", self.update(s, "prime", key=key), PRIMARY))
+    if owned and key != CAPTAIN:
+      actions.append(self.go("Enhance Holo" if r.enhancements.get(key,0) < len(db.COSTS) else "View Enhancement", s.child("upgrade", key=key)))
     actions.append(self.share(name(key)))
     if key != CAPTAIN and not owned:
       actions.append(self.go("Manage Wishlist Entry" if r.wants(key) else "Add to Wishlist", s.child("wish_edit", key=key)))

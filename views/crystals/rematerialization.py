@@ -56,13 +56,13 @@ async def choose_rarity(view, notice):
   panel.add_notices(f"Choose **{REQUIRED} unattuned Crystals** of one rarity. Mix Crystal types, then choose **Pattern Buffers** or **1 random Crystal** of the next rarity. Unobtanium only returns Buffers.")
   names = ("Common", "Uncommon", "Rare", "Legendary", "Mythic", "Unobtanium")
   rates = [f"{name} {BUFFER_PAYOUTS[rank]}" for rank, name in enumerate(names, 1)]
-  panel.add_text("**Pattern Buffers per batch**\n" + " · ".join(rates[:3]) + "\n" + " · ".join(rates[3:]))
+  panel.add_text("**Pattern Buffers per batch**\n" + " • ".join(rates[:3]) + "\n" + " • ".join(rates[3:]))
   rows = await exchanges.tiers(view.actor)
   if not rows:
     panel.add_notices("You don't have enough eligible Crystals in any rarity yet.")
     return
   options = [
-    discord.SelectOption(label=f"{rarity_label(row['name'])} · {row['available']:,} available",
+    discord.SelectOption(label=f"{rarity_label(row['name'])} • {row['available']:,} available",
                          value=str(row["rarity_rank"]), emoji=row["emoji"],
                          description=buffer_label(BUFFER_PAYOUTS[row["rarity_rank"]]) +
                          (f" or 1 {rarity_label(row['target_name'])} Crystal" if row["target_name"] else ""))
@@ -140,7 +140,7 @@ def choose_quantity(view, session, choice, notice):
   maximum = min(choice["available"], REQUIRED - len(session["items"]))
   view.panel.add_separator()
   crystal_detail(view.panel, view.files, choice, session["source_emoji"], session["source_name"])
-  view.panel.add_notices(f"**{choice['available']:,}** available · **{len(session['items'])}/{REQUIRED}** selected")
+  view.panel.add_notices(f"**{choice['available']:,}** available • **{len(session['items'])}/{REQUIRED}** selected")
   options = [discord.SelectOption(label=f"Add {n}", value=str(n)) for n in range(1, maximum + 1)]
 
   async def select(interaction, value):

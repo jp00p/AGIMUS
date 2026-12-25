@@ -28,6 +28,12 @@ class Roster:
   new_trade: str = "spares"
   character_defaults: dict = field(default_factory=dict)
   wishlist_trade: str = "spares"
+  enhancements: dict = field(default_factory=dict)
+  universal_enhancements: int = 0
+  achievement_dms: bool = True
+  mission_dms: bool = False
+  trade_dms: bool = True
+  deployment: dict = field(default_factory=dict, init=False)
 
   def __post_init__(self, auto_lock):
     # Legacy profiles stored only the Auto-Lock toggle. Preserve opt-outs.
@@ -71,11 +77,45 @@ class Roster:
     return (key in self.wishes or ("any:" + group in self.wishes and group not in self.prime)
             or ("missing:" + group in self.wishes and key not in self.copies))
 
+  def remove_copy(self, key, instance):
+    group = family(key)
+    self.copies[key].remove(instance)
+    if not self.copies[key]:
+      del self.copies[key]
+      self.flags.pop(key, None)
+      if self.prime.get(group) == key:
+        del self.prime[group]
+        replacement = next((v for v in FAMILIES[group] if self.count(v)), None)
+        if replacement:
+          self.prime[group] = replacement
+      for cast in self.teams.values():
+        for slot, seat in list(cast.items()):
+          if seat["pin"] == key or (seat["family"] == group and group not in self.prime):
+            del cast[slot]
+      self.clear_overlapping_followers()
+
+  def spendable(self, key):
+    """Reserve the exact deployed instance and, under Safety Protocols, one at home."""
+    copies = self.copies.get(key, ())
+    if key not in self.deployment.get("crew", ()):
+      return copies
+    reserved = self.deployment["instances"][self.deployment["crew"].index(key)]
+    home = [i for i in copies if i != reserved]
+    return home[1:] if key in self.deployment["protected"] else home
+
+  def duplicates(self, key):
+    return min(len(self.spendable(key)), max(0, self.count(key) - 1))
+
   def available(self, key):
-    return requestable(key, self.count(key), self.flags.get(key))
+    limit = requestable(key, self.count(key), self.flags.get(key))
+    if key in self.deployment.get("crew", ()):
+      limit = min(limit, max(0, self.count(key) - 1 - int(key in self.deployment["protected"])))
+    return limit
 
   async def save(self, db):
-    prefs = {k: getattr(self, k) for k in ("prime", "teams", "titles", "wishes", "flags", "wishlist_trade", "new_trade", "character_defaults")}
+    fields = ("prime", "teams", "titles", "wishes", "flags", "wishlist_trade", "new_trade",
+              "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms")
+    prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
       ON DUPLICATE KEY UPDATE preferences=%s
@@ -119,9 +159,15 @@ class Roster:
 
 async def load(db, owner):
   owner = str(owner)
-  await db.execute("SELECT preferences,last_level FROM holo_profiles WHERE owner_id=%s", (owner,))
-  profile = await db.fetchone()
-  roster = Roster(owner, (profile or {}).get("last_level") or 0, **(json.loads(profile["preferences"]) if profile else {}))
+  await db.execute("""SELECT p.preferences, p.last_level, u.holo_achievement_dms, a.deployment
+                      FROM users u LEFT JOIN holo_profiles p ON p.owner_id=u.discord_id
+                      LEFT JOIN holo_away_missions a ON a.active_owner=u.discord_id
+                      WHERE u.discord_id=%s""", (owner,))
+  profile = await db.fetchone() or {}
+  preferences = json.loads(profile.get("preferences") or "{}")
+  preferences["achievement_dms"] = bool(profile.get("holo_achievement_dms", True))
+  roster = Roster(owner, profile.get("last_level") or 0, **preferences)
+  roster.deployment = json.loads(profile.get("deployment") or "{}")
   await db.execute("SELECT id,symbol FROM holo_instances WHERE owner_id=%s ORDER BY id", (owner,))
   for item in await db.fetchall():
     roster.copies.setdefault(item["symbol"], []).append(item["id"])
@@ -235,7 +281,15 @@ async def edit(owner, action, **params):
       require(key in r.copies, "That Holo is no longer on your roster.")
     if action in ("flag", "bulk_trade", "character_trade", "new_trade"):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
-    if action == "wishlist_trade":
+    if action == "trade_dms":
+      r.trade_dms = bool(params["value"])
+    elif action == "mission_dms":
+      r.mission_dms = bool(params["value"])
+    elif action == "achievement_dms":
+      r.achievement_dms = bool(params["value"])
+      await db.execute("UPDATE users SET holo_achievement_dms=%s WHERE discord_id=%s",
+                       (r.achievement_dms, owner))
+    elif action == "wishlist_trade":
       require(params["value"] in ("spares", "locked", "defaults"), "Choose a Wishlist trade preference.")
       r.wishlist_trade = params["value"]
     elif action == "new_trade":
@@ -339,7 +393,7 @@ def describe(r, quantities, outgoing):
   lines = []
   require(len(quantities) <= MAX_VARIANTS, "Use up to five variants per side.")
   for key, qty in sorted(quantities.items()):
-    limit = r.count(key) if outgoing and r.flags.get(key) != "locked" else r.available(key)
+    limit = len(r.spendable(key)) if outgoing and r.flags.get(key) != "locked" else r.available(key)
     require(key != CAPTAIN and 1 <= qty <= min(10, limit), f"{name(key)} is no longer available in that quantity.")
     last = qty == r.count(key)
     impacts = []
@@ -348,7 +402,7 @@ def describe(r, quantities, outgoing):
         impacts.append("Prime")
       for team, slots in TEAMS.items():
         impacts.extend(slot for slot, k in zip(slots, r.lineup(team)) if k == key)
-    lines.append(dict(key=key, ids=r.copies[key][-qty:], last=last, impacts=impacts))
+    lines.append(dict(key=key, ids=r.spendable(key)[-qty:], last=last, impacts=impacts))
   return lines
 
 def terms(a, b, offer, request):
@@ -401,7 +455,8 @@ async def wishlist_matches(roster):
   slots = ",".join(["%s"] * len(wanted))
   async with AgimusDB(dictionary=True) as cursor:
     await cursor.execute(f"""
-      SELECT p.owner_id, p.preferences FROM holo_profiles p
+      SELECT p.owner_id, p.preferences, a.deployment FROM holo_profiles p
+      LEFT JOIN holo_away_missions a ON a.active_owner=p.owner_id
       WHERE p.owner_id <> %s AND EXISTS (
         SELECT 1 FROM holo_instances i WHERE i.owner_id=p.owner_id AND i.symbol IN ({slots})
       )
@@ -412,6 +467,7 @@ async def wishlist_matches(roster):
       if prefs.get("wishes"):
         owner = str(row["owner_id"])
         partners[owner] = Roster(owner, **prefs)
+        partners[owner].deployment = json.loads(row["deployment"] or "{}")
     if not partners:
       return []
     owners = ",".join(["%s"] * len(partners))
@@ -525,3 +581,56 @@ async def backfill_achievements(owner):
     await achievements.record(db, roster)
     await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
                         VALUES (%s,'achievement_scan','{}',%s)""", receipt)
+
+
+ENHANCEMENTS = ("Standard", "Illuminated", "Aurum", "Celestial", "Radiance", "Resonance", "Transcendent")
+COSTS = (1, 1, 2, 3, 5, 8)
+
+
+async def enhance(owner, key, level, method, expected):
+  owner = str(owner)
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner)
+    r = await load(db, owner)
+    require(key in CARDS and key != CAPTAIN and r.count(key), "Choose an owned, non-Special Holo.")
+    require(0 <= level < len(COSTS) and level == r.enhancements.get(key, 0),
+            "This Enhancement changed. Reopen the Holo.")
+    require((tuple(r.copies[key]), r.universal_enhancements) == expected,
+            "Your collection changed. Review the upgrade again.")
+    ids = []
+    if method == "universal":
+      require(r.universal_enhancements > 0, "No Universal Upgrade Units available.")
+      r.universal_enhancements -= 1
+    else:
+      cost = COSTS[level]
+      require(method == "copies" and r.duplicates(key) >= cost, "You need more available duplicates.")
+      # Preserve the newest instances used by pending trade offers where possible.
+      ids = r.spendable(key)[:cost]
+      for instance in ids:
+        await db.execute("DELETE FROM holo_instances WHERE id=%s AND owner_id=%s AND symbol=%s", (instance, owner, key))
+        require(db.rowcount == 1, "Inventory changed. Review the upgrade again.")
+        r.copies[key].remove(instance)
+      await r.log(db, "sent", dict(symbol=key, ids=ids, source="enhancement"))
+    r.enhancements[key] = level + 1
+    await r.save(db)
+    await r.log(db, "enhancement", dict(symbol=key, level=level+1, method=method, consumed=ids,
+                                      universal_remaining=r.universal_enhancements))
+
+
+async def earned_achievements(owner):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT milestone, reward, earned_at FROM holo_accomplishments
+                        WHERE owner_id=%s ORDER BY earned_at DESC, milestone""", (str(owner),))
+    return [(row["earned_at"], achievements.ACTIVE.get(row["milestone"]) or json.loads(row["reward"]))
+            for row in await db.fetchall()]
+
+
+async def trade_notifications(sender, recipient):
+  async with AgimusDB(dictionary=True) as cursor:
+    await cursor.execute("""
+      SELECT u.discord_id, p.preferences FROM users u
+      LEFT JOIN holo_profiles p ON p.owner_id=u.discord_id
+      WHERE u.discord_id IN (%s,%s) AND u.receive_notifications=1
+    """, (sender, recipient))
+    return {str(row["discord_id"]) for row in await cursor.fetchall()
+            if json.loads(row["preferences"] or "{}").get("trade_dms", True)}

@@ -345,7 +345,7 @@ class CrystalixScreens:
     name = parts[0]["mix_name"]
     status = "Harmonized" if active else "Inactive"
     heading = "###" if summary else "##"
-    text = f"{heading} {name} · `[{status}]`\n{CRYSTALIX_TAGLINE}"
+    text = f"{heading} {name} • `[{status}]`\n{CRYSTALIX_TAGLINE}"
     if summary:
       text += "\n\n" + " + ".join(f"{p['emoji']} {p['name']}" for p in parts)
     self.icon_row(self.view.panel, self.view.files, text, name, await crystalix_icon(parts, ICON_DIR))
@@ -401,7 +401,7 @@ class CrystalixScreens:
     lines = [heading]
     for part in parts:
       label = part["name"]
-      text = f"### {part['emoji']} {label} · {rarity_label(part['rarity'])}"
+      text = f"### {part['emoji']} {label} • {rarity_label(part['rarity'])}"
       if show_source:
         text += f" [{self.source_label(part)}]"
       if part["description"]:
@@ -522,7 +522,7 @@ class CrystalixScreens:
     if picking_badge and tiers and screen.prestige not in tiers:
       self.view.screen = screen = replace(screen, prestige=tiers[-1], page=0, query="")
       self.view.prestige = screen.prestige
-    self.view.heading(f"Crystalixes · {title}", "crystalix", tier=picking_badge and bool(tiers))
+    self.view.heading(f"Crystalixes • {title}", "crystalix", tier=picking_badge and bool(tiers))
     if picking_badge:
       await self.first_badge(choices, by_tier, tiers, badge_first)
     else:
@@ -716,7 +716,7 @@ class CrystalixScreens:
       title = "Crystals Unvixed" if unvix else "Crystalix Created"
       detail = (f"**{self.preview_name}** was unvixed. Its components are back in your inventory."
                 if unvix else f"You created **{self.preview_name}**.")
-      await self.view.receipt(interaction, title, f"{detail} Your results were posted at {url}", section="crystalix")
+      await self.view.receipt(interaction, title, f"{detail}\n\nYour results were posted at {url}", section="crystalix")
       return
     result = manage.child("crystalix", step="returned" if unvix else "reveal", badge_id=manage.badge_id,
                           instance=instance, result_name=self.preview_name, announcement=url)

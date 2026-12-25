@@ -3,10 +3,12 @@ from utils.check_user_access import user_check
 
 
 INHERITED = {
+  "zed_ops complete_mission": "zed_ops grant_crystal_buffer_patterns",
   "zed_ops set_xp": "zed_ops set_bonus_xp",
   "zed_ops set_level_up_mentions": "zed_ops set_bonus_xp",
   "zed_ops grant_tuvix_orchids": "zed_ops grant_crystal_buffer_patterns",
   "zed_ops grant_holo": "zed_ops grant_crystal_buffer_patterns",
+  "zed_ops grant_holo_enhancements": "zed_ops grant_crystal_buffer_patterns",
   "zed_ops remove_holo": "zed_ops grant_crystal_buffer_patterns",
   "zed_ops inspect_holo": "zed_ops grant_crystal_buffer_patterns",
   "zed_ops holo_history": "zed_ops grant_crystal_buffer_patterns",

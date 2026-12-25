@@ -3,56 +3,71 @@ import json
 
 import discord
 
-from queries import admin_ops as queries
+from queries import admin_ops as queries, away_missions
 from utils.admin_access import permitted
 from queries import holodeck as db
 from queries.echelon_xp import xp_transaction
 from queries.trade_transactions import lock_trade_users
-from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, PROGRAMS, family, name
+from services.holodeck.catalog import CAPTAIN, CARDS, PROGRAMS, family, name
+
+
+# Keep autocomplete catalog searches independent of the inventory database.
+HOLO_OPTIONS = sorted(
+  (name(k).casefold(), k, f"{name(k)} • {card['series']} • {card['rarity']}",
+   f"{family(k)} {name(k)} {card['series']} {card['rarity']}".casefold())
+  for k, card in CARDS.items()
+)
 
 
 async def choices(ctx):
-  command = str(ctx.command)
+  command = f"zed_ops {ctx.command.name}"
   if not ctx.interaction.guild or not permitted(command, ctx.interaction.user.id):
     return []
   owner = ctx.options.get("user")
-  removing = command == "zed_ops remove_holo"
-  if removing and not owner:
-    return []
-  roster = await db.read(getattr(owner, "id", owner)) if removing else None
+  roster = None
+  if command == "zed_ops remove_holo":
+    if not owner:
+      return []
+    roster = await db.read(getattr(owner, "id", owner))
   query = (ctx.value or "").casefold().strip()
+  terms = query.split()
   matches = []
-  for key in roster.copies if roster else CARDS:
-    if key not in CARDS or (key == CAPTAIN and command not in ("zed_ops inspect_holo", "zed_ops holo_history")):
+  for title, key, label, search in HOLO_OPTIONS:
+    if key == CAPTAIN and command not in ("zed_ops inspect_holo", "zed_ops holo_history"):
       continue
-    card = CARDS[key]
-    label = f"{name(key)} • {card['series']} • {card['rarity']}"
-    search = f"{family(key)} {label}".casefold()
-    if all(term in search for term in query.split()):
-      if roster:
-        label += f" ×{roster.count(key)}"
-      title = name(key).casefold()
-      matches.append((title != query, not title.startswith(query), title, key, label))
+    if roster and not roster.spendable(key):
+      continue
+    if terms and not all(term in search for term in terms):
+      continue
+    if roster:
+      label += f" ×{roster.count(key)}"
+    matches.append((title != query, not title.startswith(query), title, key, label))
+    if not query and len(matches) == 25:
+      break
   return [discord.OptionChoice(name=row[-1][:100], value=row[-2]) for row in sorted(matches)[:25]]
 
 
-def remove_copy(r, key):
-  group = family(key)
-  instance = r.copies[key].pop()
-  if not r.copies[key]:
-    del r.copies[key]
-    r.flags.pop(key, None)
-    if r.prime.get(group) == key:
-      del r.prime[group]
-      replacement = next((v for v in FAMILIES[group] if r.count(v)), None)
-      if replacement:
-        r.prime[group] = replacement
-    for cast in r.teams.values():
-      for slot, seat in list(cast.items()):
-        if seat["pin"] == key or (seat["family"] == group and group not in r.prime):
-          del cast[slot]
-    r.clear_overlapping_followers()
-  return instance
+async def mission_choices(ctx):
+  guild = ctx.interaction.guild
+  if not guild or not permitted("zed_ops complete_mission", ctx.interaction.user.id):
+    return []
+  query = (ctx.value or "").casefold().strip()
+  options = []
+  for row in await away_missions.active_teams():
+    member = guild.get_member(int(row["active_owner"]))
+    if not member or member.bot:
+      continue
+    label = f"{member.display_name} (@{member.name})"
+    if query in label.casefold():
+      options.append(discord.OptionChoice(name=label[:100], value=f"{member.id}:{row['id']}"))
+    if len(options) == 25:
+      break
+  return options
+
+
+async def complete_mission(member, deployment, actor):
+  await away_missions.settle(member.id, expedited_id=deployment, admin=actor)
+  return "Mission complete. The report is available in **Away Missions**."
 
 
 def history_line(row):
@@ -64,6 +79,10 @@ def history_line(row):
   source = data.get("source")
   if source == "admin":
     detail = f"{'Granted' if incoming else 'Removed'} by <@{data['admin']}>"
+  elif source == "away_mission":
+    detail = "Recovered on an Away Mission" if incoming else "Lost on an Away Mission"
+  elif source == "enhancement":
+    detail = "Consumed for Holo Enhancement"
   elif data.get("partner"):
     kind = "Gift" if data.get("gift") else "Trade"
     detail = f"{kind} {'from' if incoming else 'to'} <@{data['partner']}>"
@@ -93,7 +112,7 @@ async def history(cursor, owner, key, page):
   return "\n".join(lines)
 
 
-async def change(owner, actor, interaction_id, action, key, confirm=False, page=1):
+async def change(owner, actor, interaction_id, action, key, confirm=False, page=1, copies=1):
   async with xp_transaction() as cursor:
     if action == "history":
       return await history(cursor, owner, key, page)
@@ -116,15 +135,19 @@ async def change(owner, actor, interaction_id, action, key, confirm=False, page=
     receipt = f"admin:{interaction_id}"
     db.require(not await queries.has_receipt(cursor, owner, receipt), "Already processed.")
     if action == "grant":
-      await r.receive(cursor, key, "admin", admin=actor)
+      db.require(1 <= copies <= 100, "Grant between 1 and 100 copies.")
+      for _ in range(copies):
+        await r.receive(cursor, key, "admin", admin=actor)
       await r.save(cursor)
-      await r.log(cursor, "admin_grant", dict(symbol=key, admin=actor), receipt)
-      return f"Granted {title}. Copies: {count} → {count+1}."
+      await r.log(cursor, "admin_grant", dict(symbol=key, admin=actor, copies=copies), receipt)
+      return f"Granted {title}. Copies: {count} → {r.count(key)}."
 
     db.require(action == "remove" and count, "This member does not own that Holo.")
     before = {team: r.lineup(team) for team in r.teams}
     prime = r.prime.get(group)
-    instance = remove_copy(r, key)
+    db.require(r.spendable(key), "This copy is reserved until the Away Mission ends.")
+    instance = r.spendable(key)[-1]
+    r.remove_copy(key, instance)
     impact = f"{title} • Copies: {count} → {count-1}."
     if prime != r.prime.get(group):
       impact += f"\nNew Prime: {name(r.prime[group]) if group in r.prime else 'None'}."
@@ -140,3 +163,17 @@ async def change(owner, actor, interaction_id, action, key, confirm=False, page=
     await r.log(cursor, "sent", dict(symbol=key, ids=[instance], source="admin", admin=actor,
                                     teams=r.teams, prime=r.prime.get(group), gift=False), receipt)
     return f"Removed one copy. {impact}"
+
+
+async def grant_enhancements(owner, actor, interaction_id, amount):
+  db.require(1 <= amount <= 1000000, "Choose a positive amount up to 1,000,000.")
+  async with xp_transaction() as cursor:
+    await lock_trade_users(cursor, owner)
+    receipt = f"admin:{interaction_id}"
+    db.require(not await queries.has_receipt(cursor, owner, receipt), "Already processed.")
+    r = await db.load(cursor, owner)
+    r.universal_enhancements += amount
+    await r.save(cursor)
+    await r.log(cursor, "enhancement_grant", dict(admin=actor, amount=amount,
+                                                balance=r.universal_enhancements), receipt)
+    return f"Granted {amount:,} Universal Upgrade Unit{'s' if amount != 1 else ''}. Balance: {r.universal_enhancements:,}."

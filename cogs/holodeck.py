@@ -3,11 +3,13 @@ import logging
 
 import discord
 from discord.ext import commands, tasks
+from pymysql.err import OperationalError
 
-from common.channel_utils import get_channel_id
-from queries import holodeck as db
+from queries import away_missions, holodeck as db
 from utils.database import AgimusDB
-from views.holodeck.hub import Hub, Screen
+from common.channel_utils import get_channel_id
+from views.holodeck.hub import DECK, Hub, Screen
+from views.holodeck.missions import report_message
 from views.holodeck.public import persistent_controls
 from views.holodeck.achievements import deliver
 
@@ -34,12 +36,15 @@ class Holodeck(commands.Cog):
     if self.launcher is None:
       self.launcher = persistent_controls()
       self.bot.add_view(self.launcher)
+    if not self.returns.is_running():
+      self.returns.start()
     if not self.history.is_running():
       self.history.start()
     if not self.announcements.is_running():
       self.announcements.start()
 
   def cog_unload(self):
+    self.returns.cancel()
     self.history.cancel()
     self.announcements.cancel()
     if self.launcher:
@@ -54,11 +59,57 @@ class Holodeck(commands.Cog):
 
   @tasks.loop(seconds=15)
   async def announcements(self):
-    channel = self.bot.get_channel(get_channel_id("holodeck-4"))
-    if channel is None:
-      return
     async with AgimusDB(dictionary=True) as cursor:
       try:
-        await deliver(cursor, channel)
+        await deliver(cursor, self.bot)
       except discord.HTTPException:
         logging.exception("Holodeck achievement delivery failed. The batch remains queued.")
+
+  @tasks.loop(seconds=30)
+  async def returns(self):
+    try:
+      await self.process_returns()
+    except OperationalError as error:
+      if error.args[0] not in (1205, 1213, 2002, 2003, 2006, 2013):
+        raise
+      logging.warning("Away Missions will retry after a database interruption: %s", error)
+
+  async def process_returns(self):
+    for owner in await away_missions.due():
+      try:
+        await away_missions.settle(owner)
+      except Exception:
+        # Isolate one failed transaction so other teams can still return.
+        logging.exception("Away Mission settlement failed for %s. The mission remains pending.", owner)
+
+    for _ in range(20):
+      notice = await away_missions.claim_notice()
+      if not notice:
+        break
+      owner = int(notice["owner_id"])
+      row = await away_missions.read(owner, notice["id"])
+      result = row["result"]
+      announcement = result.get("announcement")
+      if not announcement:
+        channel = self.bot.get_channel(get_channel_id(DECK))
+        if channel is None:
+          logging.error("Cannot deliver Away Mission reports to #%s. Check channel configuration.", DECK)
+          break
+        try:
+          message = await channel.send(**await report_message(row))
+        except discord.HTTPException:
+          logging.exception("Away Mission announcement failed for %s. Delivery will be retried.", owner)
+          continue
+        await away_missions.save_announcement(notice["id"], message)
+        announcement = message.jump_url
+      if notice["enabled"] and result.get("dm_requested", True):
+        try:
+          user = self.bot.get_user(owner) or await self.bot.fetch_user(owner)
+          await user.send(**await report_message(row, announcement=announcement))
+        except (discord.Forbidden, discord.NotFound):
+          # Closed DMs and deleted accounts are terminal delivery outcomes.
+          pass
+        except discord.HTTPException:
+          logging.exception("Away Mission DM failed for %s. Delivery will be retried.", owner)
+          continue
+      await away_missions.finish_notice(notice["id"])

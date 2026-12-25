@@ -47,7 +47,9 @@ async def home(view):
   counts = {k: len(groups[family(k)]) for k in here}
   total = sum(map(len, groups.values()))
   p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Matching Variant{'s' if total != 1 else ''}**\n"
-             "Choose a character to edit your wishes.\n\n-# Legend: 🟣 counts indicate missing variants that match.")
+             "Choose a character to edit your wishes.")
+  if here:
+    view.legend("✨ marks Wishlist matches.", "🟣 counts indicate missing variants that match.")
   labels = [character_label(k) for k in here]
   await view.picture(", ".join(f"{character_label(k)} ×{counts[k]}" for k in here), art.roster,
                      here, labels, "My Wishlist", f"{view.i.user.display_name} / Page {page+1}",
@@ -85,10 +87,13 @@ async def variants(view, keys, title):
   if not here:
     await view.picture("No Results", art.no_results)
     return
+  wishes = {k for k in here if r.wants(k)}
+  if wishes:
+    view.legend("✨ marks variants on your Wishlist.")
   captions = [name(k) for k in here]
   await view.picture(", ".join(captions), art.roster, here, captions, title,
                      art.grid_detail(view.i.user.display_name, len(keys), page), set(here), None, (),
-                     {k for k in here if r.wants(k)})
+                     wishes)
   view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                 for k in here], lambda k: s.child("wish_edit", key=k), remember=False)
   view.sort_menu()
@@ -110,8 +115,6 @@ async def find(view):
     return
   if s.query:
     summary += f"\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
-  if size > 1:
-    summary += "\n\n-# Legend: ✨ marks variants on your Wishlist."
   if summary:
     p.add_text(summary.strip())
   if size == 1:
@@ -203,7 +206,7 @@ async def guide(view):
       p.add_notices("### Matching Variants\n" + "\n".join(map(line, order[:-1])))
     p.add_notices("### Full Catalog\n" + line("all"))
   else:
-    p.add_text(f"**Program**: `{PROGRAMS[s.program][0]}`\n\n-# Legend: ✨ marks variants on your Wishlist.")
+    p.add_text(f"**Program**: `{PROGRAMS[s.program][0]}`")
     await variants(view, pools[s.program], "Wishlist Matches")
   view.choose("Choose a Program", [option(k, PROGRAMS[k][0], f"{len(pools[k])} matching",
                                          s.mode == "preview" and s.program == k) for k in order],

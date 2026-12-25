@@ -150,8 +150,26 @@ class ManageHolo(discord.ui.Button):
     await inspect_holo(interaction, keys[0] if keys else None)
 
 
+class ViewReport(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="View Full Report", style=discord.ButtonStyle.secondary, custom_id="agimus:holodeck:report")
+
+  async def callback(self, interaction):
+    from queries import away_missions
+    from .missions import report_message
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    row = await away_missions.public_report(interaction.message.id)
+    if row:
+      await interaction.followup.send(ephemeral=True, **await report_message(row, full=True))
+      return
+    panel = BadgeContainer(color=GOLD)
+    heading(panel, "Mission Report")
+    panel.add_text("This mission report is unavailable.")
+    await interaction.followup.send(view=public(panel), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
 def persistent_controls():
-  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo()),
+  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), timeout=None)
 
 
@@ -170,7 +188,7 @@ async def materialized(panel, files, member, program, items):
   title = PROGRAMS[program][0]
   panel.add_text(f"<@{member.id}> executed Program #{number} `{title}` and generated {count} new {noun}!")
   panel.add_separator()
-  gallery(panel, ", ".join(name(item["symbol"]) for item in items))
+  gallery(panel, ", ".join(name(item["symbol"]) for item in items), files[0].filename)
   for index, item in enumerate(items):
     filename = f"holo-{index}.png"
     files.append(file(await art.render(art.thumbnail, item["symbol"]), filename))
@@ -179,14 +197,16 @@ async def materialized(panel, files, member, program, items):
                       accessory=discord.ui.Thumbnail(url=f"attachment://{filename}"))
 
 
-async def level_section(panel, items, files, controls):
+async def level_section(panel, items, files, controls, member):
   if not items:
     return
-  key = items[0]["symbol"]
-  # Large batches share the component budget with badge, buffer, and orchid controls.
-  compact = len(items) > 3
-  if not compact:
-    files.append(file(await art.render(art.thumbnail, key), "headshot.png"))
+  owner = await art.owner_plate(member)
+  roster = await db.read(member.id)
+  shown = items[:5]
+  image = (await art.enhanced(art.single, (shown[0]["symbol"], owner), roster.enhancements)
+           if len(shown) == 1 else await art.render(art.results, shown, owner))
+  filename = "level-holos.webp" if image.startswith(b"RIFF") else "level-holos.png"
+  files.append(file(image, filename))
   panel.add_separator()
   panel.add_text("# 👥 Holo Details")
   for index, item in enumerate(items[:5]):
@@ -199,11 +219,9 @@ async def level_section(panel, items, files, controls):
       text += f"\n\n-# Tradability: {setting} • {item['requestable']} requestable"
     if index == 4 and len(items) > 5:
       text += f"\nPlus {len(items) - 5} more in your Roster."
-    if index == 0 and not compact:
-      panel.add_section(discord.ui.TextDisplay(text, id=number),
-                        accessory=discord.ui.Thumbnail(url="attachment://headshot.png"))
-    else:
-      panel.add_text(text, id=number)
+    if index == 0:
+      gallery(panel, ", ".join(name(entry["symbol"]) for entry in shown), filename)
+    panel.add_text(text, id=number)
   eligible = any(item["symbol"] != CAPTAIN for item in items[:5])
   controls.append(AddHoloToWishlist(disabled=not eligible))
 
@@ -228,5 +246,5 @@ async def introduce(channel, member, crystals):
                     f"Spend them at **The Arch** or the **Replicator**. Replication results appear in {lab}.",
                     "\n*“Now, if you'll excuse me, I've got some very \"important\" cargo to deliver.”*")
   panel.add_row(OpenHolodeck(), crystals)
-  await channel.send(view=public(panel), file=file(await art.render(art.single, CAPTAIN, await art.owner_plate(member))),
+  await channel.send(view=public(panel), file=file(await art.render(art.authorization, CAPTAIN, member.display_name)),
                      allowed_mentions=discord.AllowedMentions.none())

@@ -27,7 +27,8 @@ COLORS = dict(zip(RARITIES, (GOLD, "#edf2fc", "#83e490", "#c594ff", PINK, "#75d6
 FONT = "fonts/lcars3.ttf"
 BODY = "fonts/FiraCode-Regular.ttf"
 
-PORTRAITS = Path("images/holodeck/stt_portraits")
+IMAGE_ROOT = Path("images/holodeck")
+PORTRAITS = IMAGE_ROOT / "stt_portraits"
 
 
 @lru_cache(maxsize=72)
@@ -37,6 +38,15 @@ def sprite(key, head=False):
     image = source.convert("RGBA")
   if head:
     return image
+  if key == "tucker_offduty_crew" and image.size == (512, 1024):
+    # Align the foreground props with the kneeling pose on the original sprite.
+    candle = image.crop((295, 762, 350, 917))
+    image = image.crop((0, 0, 512, 851))
+    image.paste((0, 0, 0, 0), (276, 761, 383, 851))
+    lamp = image.crop((45, 690, 247, 851))
+    image.paste((0, 0, 0, 0), (45, 690, 247, 851))
+    image.alpha_composite(lamp.resize((124, 96), Image.Resampling.LANCZOS), (92, 690))
+    image.alpha_composite(candle, (389, 635))
   # Ignore barely visible export noise when measuring a body, retaining soft edges.
   box = image.getchannel("A").point(lambda value: 255 if value >= 24 else 0).getbbox()
   # An exported drop shadow can extend well below the visible footprint.
@@ -107,13 +117,16 @@ def rarity(im, rank, cx, cy, size, width):
   pill_text(im, cx, cy, rank, size, width, COLORS[rank], badge=icon(rank, int(size*.72)))
 
 
-def portrait(im, key, x, y, size, *, missing=False):
+def portrait(im, key, x, y, size, *, missing=False, level=0, phase=0):
   # Mask the entire tile so hair or costume edges cannot cover the gold corners.
   radius = size//7
   tile = Image.new("RGB", (size,size), PANEL)
   if key:
     face = ImageOps.contain(sprite(key, True), (size-8,size-8), Image.Resampling.LANCZOS)
     tile.paste(face, ((size-face.width)//2,size-face.height-4), face)
+    if level and not missing:
+      from .enhancements import head
+      tile = head(key,size,level,phase)
     if missing:
       # Dim the composited portrait without modifying the cached source or rarity stripe.
       tile = ImageOps.grayscale(tile).point(lambda v: round(.8*v)).convert("RGB")
@@ -124,6 +137,10 @@ def portrait(im, key, x, y, size, *, missing=False):
   box = (0,0,size-1,size-1)
   ImageDraw.Draw(mask).rounded_rectangle(box,radius,255)
   ImageDraw.Draw(tile).rounded_rectangle(box,radius,outline="#909090" if missing else GOLD,width=4)
+  if level >= 2 and not missing:
+    edge = ImageDraw.Draw(tile)
+    edge.rounded_rectangle(box,radius,outline="#b57a2c",width=2)
+    edge.rounded_rectangle((5,5,size-6,size-6),radius-5,outline="#fff1b6",width=2)
   im.paste(tile,(x,y),mask)
 
 
@@ -412,12 +429,12 @@ def no_results():
   return im
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE):
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, *, levels=None, phase=0):
   h = 141+((len(keys)+4)//5)*218
   im = canvas(1140,h,title,page)
   for i,(k,label) in enumerate(zip(keys,captions)):
     x,y = 46+(i%5)*210,107+(i//5)*218
-    portrait(im, k, x+20, y, 159, missing=k in missing)
+    portrait(im, k, x+20, y, 159, missing=k in missing, level=(levels or {}).get(k,0), phase=phase)
     if trade_flags and trade_flags.get(k):
       flags = trade_flags[k]
       colors = {"locked": "#ff786d", "spares": "#ffcc58", "open": "#71dfa0"}
@@ -575,3 +592,96 @@ def encode(draw, *args):
 
 async def render(draw, *args):
   return await asyncio.to_thread(encode, draw, *args)
+
+
+async def enhanced(draw, args, levels):
+  from .enhancements import encode as encode_enhanced
+  return await asyncio.to_thread(encode_enhanced, draw, args, levels)
+
+
+def away_team(keys, roles):
+  """Use the Bridge Crew stage and station plates for three field positions."""
+  im = canvas(1320, 784, "Away Team", "In the field")
+  pen = ImageDraw.Draw(im)
+  targets = stage(keys, 380, 473)
+  backdrop = basic.backdrop().crop((180, 130, 680, 730)).resize((392, 484), Image.Resampling.LANCZOS)
+  mask = Image.new("L", backdrop.size)
+  ImageDraw.Draw(mask).rounded_rectangle((0, 0, 391, 483), 25, 255)
+  for i, key in enumerate(keys):
+    cx = 246 + i*414
+    pen.rounded_rectangle((cx-199, 105, cx+198, 736), 28, "#10141d", "#896634", 3)
+    im.paste(backdrop, (cx-196, 108), mask)
+    place(im, key, cx-190, 115, 380, 473, targets[i])
+    for x in (cx-170, cx+104):
+      pen.line((x, 632, x+66, 632), "#a87f46", 2)
+    text(im, cx, 632, roles[i], 37, 184, GOLD)
+    text(im, cx, 688, name(key), 46, 358, "white")
+  return im
+
+
+@lru_cache(maxsize=4)
+def discipline_icon(index):
+  discipline = ("command", "science", "engineering", "diplomacy")[index]
+  with Image.open(IMAGE_ROOT / "disciplines" / f"{discipline}.png") as insignia:
+    return insignia.convert("RGBA")
+
+
+@lru_cache(maxsize=7)
+def mission_icon(code, size=43):
+  with Image.open(Path("fonts/twemoji") / f"{code}.png") as icon_image:
+    return icon_image.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+
+
+def mission_portraits(keys, lost, outcome, *, levels=None, phase=0):
+  """The fourth portrait is a recovered Holo, never a deployed slot."""
+  width = 100 + len(keys)*222
+  im = canvas(width, 362, "Away Team", outcome)
+  pen = ImageDraw.Draw(im)
+  for slot, key in enumerate(keys):
+    cx = 161 + 222*slot
+    portrait(im, key, cx-79, 116, 159, level=(levels or {}).get(key, 0), phase=phase)
+    x, y = cx + 65, 260
+    dead = slot in lost
+    fill = "#000000" if dead else "#275fa2" if slot == 3 else "#38944c"
+    edge = "#aeb6c1" if dead else VARIANT_BLUE if slot == 3 else TRADE_GREEN
+    pen.ellipse((x-30, y-30, x+30, y+30), fill, outline=edge, width=3)
+    if dead or slot == 3:
+      icon_image = mission_icon("1f480" if dead else "1f680", 39)
+      im.paste(icon_image, (x-19, y-19), icon_image)
+    else:
+      pen.line([(x-15, y), (x-5, y+11), (x+15, y-13)], "white", width=7, joint="curve")
+    text(im, cx, 311, name(key), 31, 206, "#f7f9ff")
+  return im
+
+
+def authorization(key, display_name):
+  """Render a personalized command clearance for the first Holodeck visit."""
+  im = Image.new("RGB", (1000, 440), BLACK)
+  pen = ImageDraw.Draw(im)
+  pen.rounded_rectangle((0, 0, 999, 439), 54, fill=GOLD)
+  pen.rounded_rectangle((16, 16, 983, 423), 40, fill="#090e18")
+  for x, y, width, color in ((89, 0, 116, PINK), (753, 424, 96, "#ba9afa")):
+    pen.rectangle((x, y, x+width, y+15), fill=BLACK)
+    pen.rectangle((x+6, y+2, x+width-6, y+13), fill=color)
+  glow = Image.radial_gradient("L").resize((370, 392))
+  im.paste(ImageOps.colorize(glow, "#946132", "#090e18", mid="#30283e"), (24, 24),
+           glow.point(lambda n: 255 if n < 220 else (255-n)*7))
+  for i in range(9):
+    x, y = 56+38*i, 60+39*i
+    pen.line((x, 36, x, 396), fill="#574432")
+    pen.line((36, y, 381, y), fill="#574432")
+  pen.ellipse((76, 362, 340, 396), fill="#382c24", outline=GOLD)
+  place(im, key, 91, 56, 234, 323)
+  text(im, 434, 84, "U.S.S. HOOD   /   NCC-42296", 24, 506, GOLD, BODY, "lm")
+  pen.line((434, 116, 944, 116), fill="#806036", width=2)
+  text(im, 432, 171, "Captain Robert DeSoto", 75, 510, anchor="lm")
+  text(im, 436, 230, "C O M M A N D I N G   O F F I C E R", 18, 510, GOLD, BODY, "lm")
+  pen.rounded_rectangle((432, 275, 945, 368), 16, fill=GOLD)
+  text(im, 570, 321, "Access Granted", 52, 244, BLACK)
+  pen.line((710, 290, 710, 353), fill=BLACK, width=2)
+  label = display_name
+  for token in reversed(emoji_list(display_name)):
+    label = label[:token["match_start"]]+label[token["match_end"]:]
+  text(im, 827, 321, label.strip() or "Crew", 48, 209, BLACK)
+  text(im, 436, 394, "HOLODECK AUTHORIZATION", 18, 505, IVORY, BODY, "lm")
+  return im
