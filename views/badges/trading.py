@@ -4,7 +4,7 @@ from functools import partial
 
 import discord
 
-from views.shared.loading import loading_page
+from views.shared.loading import check_navigation, loading_page
 
 from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_badge_instances, db_get_trade_requested_badge_instances, save_badge_selections
 from queries.trade_transactions import TradeConflict
@@ -258,6 +258,7 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     view = TradeDraftView(self.cog, self.user_id, self.partner, choices, self.draft,
                           query=self.query if query is None else query, page=self.page if page is None else page)
     await view.render(tiers)
+    check_navigation(self)
     view.private_message = await interaction.edit_original_response(view=view, attachments=[], files=[view.banner])
     self.stop()
 

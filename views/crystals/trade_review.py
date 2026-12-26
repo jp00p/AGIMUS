@@ -5,7 +5,7 @@ from pathlib import Path
 from views.shared.components import BadgeContainer
 import discord
 
-from views.shared.loading import show_loading
+from views.shared.loading import loading_page, show_loading
 
 from common.db import get_user
 from common.logs import logger
@@ -117,6 +117,7 @@ class TradeControls(PrivateView):
       return False
     return True
 
+  @loading_page
   async def back(self, interaction):
     if self.command.endswith("incoming") and "inbox" in self.picks:
       from views.crystals.hub import CrystalHubView
@@ -263,17 +264,20 @@ class CrystalTradeView(TradeControls):
   async def choose_side(self, interaction):
     await self.open_side(interaction, side=interaction.data["values"][0])
 
+  @loading_page
   async def open_side(self, interaction, *, side):
     self.picks["side"] = side
     trade, rows = await trades.get_trade(self.trade["id"], self.actor)
     await self.replace(interaction, trade, rows, side_page(rows, side))
 
+  @loading_page
   async def choose_tier(self, interaction):
     rank = int(interaction.data["values"][0])
     self.picks[self.side] = rank
     await open_picker(interaction, self.trade["id"], self.side, rank, picks=self.picks)
     self.stop()
 
+  @loading_page
   async def navigate(self, interaction, delta):
     trade, rows = await trades.get_trade(self.trade["id"], self.actor)
     await self.replace(interaction, trade, rows, self.page + delta)
@@ -417,6 +421,7 @@ class InventoryPicker(TradeControls):
     self.nav(panel, self.back_to_types if type_id is not None else self.review)
     self.add_item(panel)
 
+  @loading_page
   async def browse(self, interaction, type_id, page=0):
     await open_picker(interaction, self.trade_id, self.side, self.rank, type_id, page, picks=self.picks)
     self.stop()

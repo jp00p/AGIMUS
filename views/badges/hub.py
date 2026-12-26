@@ -5,7 +5,7 @@ from io import BytesIO
 
 import discord
 
-from views.shared.loading import loading_page
+from views.shared.loading import check_navigation, loading_page
 from PIL import Image
 
 from views.badges.actions import BadgeActions
@@ -313,6 +313,7 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
                         query=self.query if query is None else query,
                         page=self.page if page is None else page)
     await view.render(notice, destination=destination, interaction=interaction)
+    check_navigation(self)
     view.private_message = await interaction.edit_original_response(view=view, attachments=[], files=view.files)
     self.stop()
 
@@ -453,6 +454,7 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
     page = (self.page + offset) % self.page_count
     view = BadgeResultView(self.cog, self.user_id, self.request, self.pages, embed=self.embed,
                            destination=self.destination, actions=self.actions, page=page)
+    check_navigation(self)
     view.private_message = await interaction.edit_original_response(view=view, attachments=[], files=view.current_files())
     self.stop()
     self.pages = ()

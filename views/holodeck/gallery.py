@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import discord
 
-from views.shared.loading import loading
+from views.shared.loading import check_navigation, loading
 
 from rendering.holodeck import cards as art
 from services.holodeck.catalog import CARDS
@@ -71,6 +71,7 @@ class Turn(discord.ui.Button):
       current = discord.ui.DesignerView(panel, timeout=None, store=False)
       async with loading(current, interaction):
         payload = await gallery.render(target)
+        check_navigation(current)
         await interaction.edit_original_response(attachments=[], **payload)
         gallery.page = target
     finally:
