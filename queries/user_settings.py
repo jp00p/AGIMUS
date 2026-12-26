@@ -28,13 +28,6 @@ async def db_toggle_badge_pings(user_id: str, toggle: bool):
     await db.execute(sql, vals)
 
 
-async def db_toggle_wishlist_dms(user_id: str, toggle: bool):
-  sql = "UPDATE users SET wishlist_dm_enabled = %s WHERE discord_id = %s"
-  vals = (toggle, user_id)
-  async with AgimusDB(dictionary=True) as db:
-    await db.execute(sql, vals)
-
-
 async def db_toggle_wordcloud_flag(user_id: str, toggle: bool):
   async with AgimusTransactionDB() as db:
     await db.begin()

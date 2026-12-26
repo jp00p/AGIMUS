@@ -66,7 +66,8 @@ def render_report(mission, outcome, crew, *, lost=(), rescued=None, remaining, r
   rows, losses = [], []
   for i, name in enumerate(names):
     if i in lost:
-      rows.append(f"💀 {name} • Killed in Action")
+      warning = "" if remaining[i] else " • ❗ Was Last Copy"
+      rows.append(f"💀 {name} • Killed in Action{warning}")
       detail = f"{remaining[i]:,} remaining" if remaining[i] else "Last copy lost"
       losses.append(f"{name} • 1 copy permanently removed • {detail}")
     elif i == rescued:

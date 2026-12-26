@@ -22,6 +22,7 @@ class Roster:
   prime: dict = field(default_factory=dict)
   teams: dict = field(default_factory=lambda: {"club": {}, "bridge": {}})
   titles: dict = field(default_factory=dict)
+  favorites: dict = field(default_factory=dict)
   wishes: dict = field(default_factory=dict)
   flags: dict = field(default_factory=dict)
   auto_lock: InitVar[bool] = True
@@ -60,17 +61,19 @@ class Roster:
 
   def prime_conflict(self, key):
     group = family(key)
-    return self.assigned_slot("bridge", key) and any(
-      seat["family"] == group and not seat["pin"] for seat in self.teams["bridge"].values()
-    ) and self.prime.get(group) != key
+    return self.prime.get(group) != key and any(
+      self.assigned_slot(team, key) and any(
+        seat["family"] == group and not seat["pin"] for seat in cast.values()
+      ) for team, cast in self.teams.items()
+    )
 
   def clear_overlapping_followers(self):
-    # A replacement Prime after a trade may already occupy a pinned station.
-    bridge = self.teams["bridge"]
-    pinned = {seat["pin"] for seat in bridge.values() if seat["pin"]}
-    for slot, seat in list(bridge.items()):
-      if not seat["pin"] and self.prime.get(seat["family"]) in pinned:
-        del bridge[slot]
+    # A replacement Prime after a trade may already occupy a pinned position.
+    for cast in self.teams.values():
+      pinned = {seat["pin"] for seat in cast.values() if seat["pin"]}
+      for slot, seat in list(cast.items()):
+        if not seat["pin"] and self.prime.get(seat["family"]) in pinned:
+          del cast[slot]
 
   def wants(self, key):
     group = family(key)
@@ -113,7 +116,7 @@ class Roster:
     return limit
 
   async def save(self, db):
-    fields = ("prime", "teams", "titles", "wishes", "flags", "wishlist_trade", "new_trade",
+    fields = ("prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
               "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms")
     prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
@@ -131,6 +134,8 @@ class Roster:
     label = ("Additional Copy" if self.count(key) else "Welcome Back!" if key in self.archive
              else "New Variant!" if any(k in self.archive for k in FAMILIES[group]) else "New Character!")
     matched = self.wants(key)
+    if matched:
+      self.favorites[key] = True
     if instance is None:
       await db.execute("INSERT INTO holo_instances(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
       instance = db.lastrowid
@@ -306,14 +311,37 @@ async def edit(owner, action, **params):
       group = params["group"]
       targets = r.character_targets(group)
       require(targets and targets == params.pop("expected"), "Your collection changed. Review this character again.")
+      if "expected_counts" in params:
+        require(all(r.count(k) == n for k, n in params.pop("expected_counts").items()),
+                "Your copy counts changed. Review this character again.")
       require(r.character_defaults.get(group) == params.pop("expected_default"),
               "The character default changed. Review this character again.")
       r.character_defaults[group] = params["value"]
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
+    elif action == "character_favorites":
+      members = FAMILIES.get(params["group"], ())
+      require(members, "This character is no longer in the catalog.")
+      owned = {k for k in members if r.count(k)}
+      saved = set(members).intersection(r.favorites)
+      require((owned, saved) == params.pop("expected"),
+              "Your collection or favorites changed. Reopen Character Favorites to review them.")
+      if params["value"]:
+        r.favorites.update(dict.fromkeys(owned, True))
+        params["count"] = len(owned - saved)
+      else:
+        for k in saved:
+          r.favorites.pop(k)
+        params["count"] = len(saved)
+    elif action == "favorite":
+      require(key in CARDS and r.count(key), "Choose a Holo in your Roster.")
+      if params["value"]:
+        r.favorites[key] = True
+      else:
+        r.favorites.pop(key, None)
     elif action == "prime":
       require(not r.prime_conflict(key),
-              "This variant is pinned on the Bridge. Pin the station following this character's Prime or clear one of the two stations first.")
+              "This would assign the same variant twice. Check Bridge Crew and Dustbuster Club and clear or pin the position following this Prime first.")
       r.prime[family(key)] = key
     elif action == "flag":
       require(key != CAPTAIN, "Captain DeSoto stays aboard.")
@@ -359,7 +387,7 @@ async def edit(owner, action, **params):
       require(slot in TEAMS[team], "Choose a valid position.")
       cast = r.teams[team]
       if key:
-        pin = team == "club" or params["pin"]
+        pin = params.get("pin", True)
         target = key if pin else r.prime.get(family(key))
         require(target and r.count(target), "Choose an owned variant.")
         if "expected" in params:
@@ -371,6 +399,9 @@ async def edit(owner, action, **params):
             cast[source] = cast[slot]
         cast[slot] = {"family": family(key), "pin": target if pin else None}
       else:
+        if "expected_key" in params:
+          require(r.assigned_slot(team, params.pop("expected_key")) == slot,
+                  "This assignment changed. Review the current lineup before clearing it.")
         cast.pop(slot, None)
     elif action == "swap":
       other = params["other"]

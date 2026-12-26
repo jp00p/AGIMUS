@@ -40,7 +40,6 @@ from commands.peptalk import peptalk
 from commands.reports import reports
 from commands.scores import scores
 from commands.setwager import setwager
-from commands.shimoda import shimoda
 from commands.speak import speak, speak_embed
 from commands.spongebob import spongebob
 from commands.sub_rosa import sub_rosa
@@ -153,7 +152,6 @@ from tasks.birthdays import birthdays_task
 from tasks.hoodiversaries import hoodiversary_task
 from tasks.scheduler import Scheduler
 from tasks.weyounsday import weyounsday_task
-# from tasks.wrapped_generation import wrapped_generation_task
 from tasks.arena import arena_task
 
 
@@ -514,7 +512,6 @@ scheduled_tasks = [
   exception_report_task(bot),
   hoodiversary_task(bot),
   weyounsday_task(bot),
-  # wrapped_generation_task(bot)
   arena_task(bot),
 ]
 scheduler = Scheduler()

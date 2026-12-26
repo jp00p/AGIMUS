@@ -6,9 +6,8 @@ from discord import option
 from discord.ext import commands
 
 from common.config_utils import config
-from common.db import get_user
 from common.discord_bot import bot
-from common.emoji_utils import get_emoji
+from views.shared.media_list import show_media_list
 from common.logs import logger
 from utils.check_channel_access import access_check
 from utils.media_utils import get_media_file, get_media_metadata
@@ -48,43 +47,7 @@ async def drop_list(ctx: discord.ApplicationContext):
   logger.info(
     f"{Fore.RED}Firing `/drop list` command, requested by {ctx.author.name}!{Fore.RESET}")
 
-  drop_names = drop_data.keys()
-  drop_pages = ['']
-
-  for drop_name in drop_names:
-    # 4000 char to give a reasonable buffer for the 4096 char limit for embed description field
-    # N.B., the longest drop name at time of authoring is "He Just Kept Talking In One Long Incredibly Unbroken Sentence" at 61 chars
-    # there may be a more precise and long term reliable way to do this using `embed.len()` but modifying the `embed` after it's constructed seems like a PITA --thousand
-    if len(drop_pages[-1]) > 4000:
-      drop_pages.append('')
-    sep = '\n' if len(drop_pages[-1]) > 0 else ''
-    drop_pages[-1] += f"{sep}{drop_name}"
-
-  # Aggy's avatar for the footer
-  avatar_asset = bot.user.avatar
-  avatar_url = avatar_asset.with_size(128).url
-
-  for page_idx in range(len(drop_pages)):
-    embed = discord.Embed(
-      title=f"List of Drops",
-      description=drop_pages[page_idx],
-      color=discord.Color.blue(),
-    )
-    embed.set_footer(
-      text=f"Page {page_idx+1} of {len(drop_pages)}", icon_url=avatar_url)
-    user = await get_user(ctx.author.id)
-    if user['receive_notifications']:
-      try:
-        await ctx.author.send(embed=embed)
-        # Don't do this notice more than once, that would be silly
-        if page_idx == 0:
-          await ctx.respond(f"{get_emoji('tendi_smile_happy')} Sent you a DM with the full List of Drops!", ephemeral=True)
-        else:
-          pass  # noop
-      except BaseException as e:
-        await ctx.respond(embed=embed, ephemeral=True)
-    else:
-      await ctx.respond(embed=embed, ephemeral=True)
+  await show_media_list(ctx, "Drops", drop_data)
 
 
 @drop.command(

@@ -1,9 +1,7 @@
 import asyncio
 import json
-import traceback
 
 import discord
-from colorama import Back, Fore
 from discord.ext import commands, tasks
 
 from common.channel_utils import get_channel_id
@@ -386,14 +384,17 @@ class RoleSelects(commands.Cog):
       role_select_data = await query.fetchall()
     return role_select_data
 
-  @commands.command()
-  @commands.has_permissions(administrator=True)
-  async def q_update_role_messages(self, ctx:discord.ApplicationContext, clear=False):
-    logger.info(f'{ctx.author.display_name} is running the top secret {Back.RED}{Fore.WHITE}UPDATE ROLE MESSAGES{Fore.RESET}{Back.RESET} command!')
-    try:
-      await ctx.message.delete()
-    except (discord.NotFound, AttributeError):
-      pass
+  @commands.slash_command(
+    name="q_update_role_messages",
+    description="Refresh the server role selection messages.",
+    default_member_permissions=discord.Permissions(administrator=True)
+  )
+  async def q_update_role_messages(self, ctx: discord.ApplicationContext, clear: bool = False):
+    if not ctx.guild or ctx.guild != self.bot.current_guild or not ctx.author.guild_permissions.administrator:
+      await ctx.respond("Only server administrators can refresh role messages.", ephemeral=True)
+      return
+    await ctx.defer(ephemeral=True)
+    logger.info(f"{ctx.author.display_name} is refreshing role messages.")
 
     if clear:
       for role_message in await self.get_role_select_db_data():
@@ -408,14 +409,7 @@ class RoleSelects(commands.Cog):
     await self.ensure_role_select_messages()
     self.role_select_messages = await self.load_role_select_messages()
 
-  @q_update_role_messages.error
-  async def q_update_role_messages_error(self, ctx, error):
-    if isinstance(error, commands.MissingPermissions):
-      await ctx.author.send("You think you're clever! Access denied.")
-    else:
-      await ctx.send('Sensoars indicate some kind of ...*error* has occured!')
-      logger.info(traceback.format_exc())
-      logger.error(error)
+    await ctx.followup.send("Role messages refreshed.", ephemeral=True)
 
   def build_role_select_embed(self, message_name, post):
     embed_description = post['embed']['description']

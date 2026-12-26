@@ -186,7 +186,7 @@ class Badges(commands.Cog):
       batch = [discord.File(BytesIO(data), filename=name) for name, data in pages[start:start + 10]]
       try:
         message = await destination.send(
-          view=public_report(embed, [f.filename for f in batch]),
+          view=public_report(embed, [f.filename for f in batch], request),
           files=batch, allowed_mentions=discord.AllowedMentions.none()
         )
       except discord.HTTPException as error:

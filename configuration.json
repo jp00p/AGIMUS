@@ -360,12 +360,6 @@
       "crontab": "15 8 * * WED",
       "enabled": true
     },
-    "wrapped_generation": {
-      "channels": [],
-      "crontab": "*/3 * * * *",
-      "enabled": false,
-      "maintainer_user_id": 735658100958298154
-    },
     "arena": {
       "channels": [
         "tsunkatse-arena"
@@ -1358,7 +1352,6 @@
   "roles": {
     "agimus_maintainers": "AGIMUS Acolyte",
     "badge_traders": "Badge Trader",
-    "shimoda_pollsters": "T'Pollsters",
     "reaction_roles_enabled": true,
     "promotion_roles": {
       "required_rank_xp": {

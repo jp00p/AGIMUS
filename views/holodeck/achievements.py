@@ -1,4 +1,5 @@
 """Private achievement cards and delivery of committed unlocks."""
+from views.shared.notification_dms import send_notification
 import json
 
 import discord
@@ -43,8 +44,6 @@ async def notice(awards):
       filename = f"achievement-{len(files)}.png"
       files.append(pub.file(await art.render(strip, keys), filename))
       pub.gallery(panel, ", ".join(map(name, keys)), filename)
-  panel.add_separator()
-  panel.add_text("Manage these DMs in `/holodeck` → **Notification Settings**.")
   payload = dict(view=pub.public(panel), allowed_mentions=discord.AllowedMentions.none())
   if files:
     payload["files"] = files
@@ -78,7 +77,7 @@ async def deliver(cursor, bot):
     if awards:
       try:
         user = bot.get_user(int(owner)) or await bot.fetch_user(int(owner))
-        await user.send(**await notice(awards))
+        await send_notification(user, "achievement_dms", **await notice(awards))
       except (discord.Forbidden, discord.NotFound):
         # Closed DMs and deleted accounts are terminal delivery outcomes.
         pass

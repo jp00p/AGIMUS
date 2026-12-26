@@ -53108,7 +53108,7 @@
   {
     "id": "set_8fa99f2e10b1",
     "category": "Every variant",
-    "title": "Wesley • The Complete Collection",
+    "title": "Wes Hot American Summer",
     "description": "Collect all 10 launch variants of Wesley.",
     "kind": "set",
     "value": [
@@ -150813,6 +150813,104 @@
       "punk_rocker_crew"
     ],
     "tier": "Launch",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "set_uxbridge_shimoda",
+    "approved": true,
+    "kind": "set",
+    "value": [
+      "uxbridge_kevin_crew",
+      "jim_shimoda_crew"
+    ],
+    "title": "Uxbridge-Shimoda",
+    "description": "Collect both Kevin Uxbridge and Jim Shimoda."
+  },
+  {
+    "id": "set_the_boy",
+    "category": "Friends of DeSoto",
+    "title": "The Boy!?",
+    "description": "Collect Wesley Crusher and Enterprise-D Picard.",
+    "kind": "set",
+    "value": [
+      "wesley_sweater_crew",
+      "picard_captain_crew"
+    ],
+    "tier": "Optional",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "set_my_son",
+    "category": "Friends of DeSoto",
+    "title": "My Son!",
+    "description": "Collect Wesley Crusher and Dr. Crusher.",
+    "kind": "set",
+    "value": [
+      "wesley_sweater_crew",
+      "crusher_first_contact_crew"
+    ],
+    "tier": "Optional",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "bridge_friend_of_desoto",
+    "category": "Friends of DeSoto",
+    "title": "A Friend of DeSoto",
+    "description": "Assign Commander Riker and Captain Robert DeSoto to your Bridge Crew together.",
+    "kind": "bridge_pair",
+    "value": [
+      "riker_s2_commander_crew",
+      "desoto_captain_crew"
+    ],
+    "tier": "Optional",
+    "source": "Bridge Crew",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "coverage_greatest_trek",
+    "category": "Friends of DeSoto",
+    "title": "The Greatest Trek",
+    "description": "Collect at least one Holo from each of the 11 represented Star Trek TV series.",
+    "kind": "coverage",
+    "value": [
+      "series",
+      [
+        "DS9",
+        "DSC",
+        "ENT",
+        "LDX",
+        "PIC",
+        "SFA",
+        "SNW",
+        "TAS",
+        "TNG",
+        "TOS",
+        "VOY"
+      ]
+    ],
+    "tier": "Optional",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "set_entrepreneurs_entrepreneur",
+    "category": "Friends of DeSoto",
+    "title": "The Entrepreneur's Entrepreneur",
+    "description": "Collect Entrepreneur Quark and Grand Nagus Rom.",
+    "kind": "set",
+    "value": [
+      "quark_entrepreneur_crew",
+      "rom_grandnagus_crew"
+    ],
+    "tier": "Optional",
     "source": "Archive",
     "approved": true,
     "notes": ""

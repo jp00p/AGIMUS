@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 import random
 import traceback
 from pathlib import Path
@@ -243,7 +244,7 @@ class Trade(commands.Cog):
       )
 
       if active_trade.get("status") == "active":
-        embed.set_footer(text="Because the trade was active, we've let them know you canceled the request.")
+        embed.set_footer(text="Your active trade has been canceled.")
 
         user_settings = await get_user(requestee.id)
         if user_settings and user_settings.get("receive_notifications"):
@@ -264,7 +265,7 @@ class Trade(commands.Cog):
               value=requested_badge_names
             )
             notification.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-            await requestee.send(embed=notification)
+            await send_notification(requestee, "badge_trade", embed=notification)
           except discord.Forbidden:
             pass
 
@@ -355,7 +356,7 @@ class Trade(commands.Cog):
           value=requested_badge_names
         )
         requestee_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-        await requestee.send(embed=requestee_embed)
+        await send_notification(requestee, "badge_trade", embed=requestee_embed)
       except discord.Forbidden:
         pass
 
@@ -444,9 +445,11 @@ class Trade(commands.Cog):
     if requestor_user and requestor_user.get("receive_notifications"):
       try:
         dm_embed = success_embed.copy()
+        # The receipt can reuse the posted image without uploading a second copy.
+        dm_embed.set_image(url=message.attachments[0].url)
         dm_embed.add_field(name="View Confirmation", value=message.jump_url, inline=False)
         dm_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-        await requestor.send(embed=dm_embed)
+        await send_notification(requestor, "badge_trade", embed=dm_embed)
       except discord.Forbidden:
         pass
 
@@ -476,7 +479,7 @@ class Trade(commands.Cog):
         embed.add_field(name=f"Offered by {requestor.display_name}", value=offered_badge_names)
         embed.add_field(name=f"Requested from {requestee.display_name}", value=requested_badge_names)
         embed.set_footer(text="Thank you and have a nice day!")
-        await requestor.send(embed=embed)
+        await send_notification(requestor, "badge_trade", embed=embed)
       except discord.Forbidden:
         pass
 
@@ -507,7 +510,7 @@ class Trade(commands.Cog):
           embed.add_field(name=f"Offered by {requestor.display_name}", value=offered_badge_names)
           embed.add_field(name=f"Requested from {requestee.display_name}", value=requested_badge_names)
           embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-          await requestee.send(embed=embed)
+          await send_notification(requestee, "badge_trade", embed=embed)
         except discord.Forbidden:
           pass
 
@@ -525,7 +528,7 @@ class Trade(commands.Cog):
           embed.add_field(name=f"Offered by {requestor.display_name}", value=offered_badge_names)
           embed.add_field(name=f"Requested from {requestee.display_name}", value=requested_badge_names)
           embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-          await requestor.send(embed=embed)
+          await send_notification(requestor, "badge_trade", embed=embed)
         except discord.Forbidden:
           pass
 
@@ -548,7 +551,7 @@ class Trade(commands.Cog):
       embed.add_field(name=f"{prestige_tier} badges offered by {requestor.display_name}", value=offered_badge_names)
       embed.add_field(name=f"{prestige_tier} badges requested from {requestee.display_name}", value=requested_badge_names)
       embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages.")
-      await requestor.send(embed=embed)
+      await send_notification(requestor, "badge_trade", embed=embed)
     except discord.Forbidden:
       pass
 

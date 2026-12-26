@@ -429,7 +429,18 @@ def no_results():
   return im
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, *, levels=None, phase=0):
+@lru_cache(maxsize=1)
+def favorite_marker():
+  marker = Image.new("RGBA", (132, 132))
+  pen = ImageDraw.Draw(marker)
+  pen.ellipse((2, 2, 129, 129), fill=BLACK, outline=GOLD, width=7)
+  pen.polygon([(27, 45), (49, 62), (66, 33), (83, 62), (105, 45),
+               (96, 82), (36, 82)], fill=GOLD)
+  pen.rounded_rectangle((36, 87, 96, 97), 4, fill=GOLD)
+  return marker.resize((44, 44), Image.Resampling.LANCZOS)
+
+
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), *, levels=None, phase=0):
   h = 141+((len(keys)+4)//5)*218
   im = canvas(1140,h,title,page)
   for i,(k,label) in enumerate(zip(keys,captions)):
@@ -457,6 +468,9 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
         if not shift:
           draw.line((cx+5, cy-6, cx+5, cy-1), fill=BLACK, width=3)
         draw.rounded_rectangle((cx-9, cy-2, cx+9, cy+11), radius=2, fill=BLACK)
+    if k in favorites:
+      crown = favorite_marker()
+      im.paste(crown, (x+6, y+117), crown)
     copies = counts.get(k, 0) if counts else 0
     if variants is not None and variants.get(k,0):
       badge = variant_badge(variants[k], badge_color)

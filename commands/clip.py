@@ -6,9 +6,8 @@ from discord import option
 from discord.ext import commands
 
 from common.config_utils import config
-from common.db import get_user
 from common.discord_bot import bot
-from common.emoji_utils import get_emoji
+from views.shared.media_list import show_media_list
 from common.logs import logger
 from utils.check_channel_access import access_check
 from utils.media_utils import get_media_file, get_media_metadata
@@ -42,21 +41,7 @@ clip = bot.create_group("clip", "Clip Commands!")
 )
 async def clips_list(ctx:discord.ApplicationContext):
   logger.info(f"{Fore.RED}Firing `/clips list` command, requested by {ctx.author.name}!{Fore.RESET}")
-  clips_list = "\n".join(clip_data)
-  embed = discord.Embed(
-    title="List of Clips",
-    description=clips_list,
-    color=discord.Color.blue()
-  )
-  user = await get_user(ctx.author.id)
-  if user['receive_notifications']:
-    try:
-      await ctx.author.send(embed=embed)
-      await ctx.respond(f"{get_emoji('tendi_smile_happy')} Sent you a DM with the full List of Clips!", ephemeral=True)
-    except Exception:
-      await ctx.respond(embed=embed, ephemeral=True)
-  else:
-    await ctx.respond(embed=embed, ephemeral=True)
+  await show_media_list(ctx, "Clips", clip_data)
 
 
 # clip_post() - Entrypoint for `/clip post` command

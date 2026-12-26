@@ -1,6 +1,7 @@
 # cogs/crystals.py
 from __future__ import annotations
 
+from views.shared.notification_dms import send_notification
 from collections import Counter
 
 import discord
@@ -110,7 +111,7 @@ class Crystals(commands.Cog):
         uid = int(notice["user_discord_id"])
         try:
           target = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-          await target.send(view=auto_views.waiting_notice(notice))
+          await send_notification(target, "auto_attach", view=auto_views.waiting_notice(notice))
         except (discord.Forbidden, discord.NotFound):
           logger.info("Auto Attach waiting DM unavailable for %s", uid)
         except discord.HTTPException:

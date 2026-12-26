@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 from datetime import datetime, timedelta
 
 import discord
@@ -32,5 +33,5 @@ async def handle_alerts(message:discord.Message):
     logger.info(f"{Fore.LIGHTCYAN_EX}{Style.BRIGHT}{alertworthy_user.display_name}{Style.RESET_ALL} is active on the Discord! {Fore.LIGHTCYAN_EX}{Style.BRIGHT}Sending alerts!{Style.RESET_ALL}{Fore.RESET}")
     for recipient_id in alert_recipients:
       recipient_user = await bot.fetch_user(recipient_id)
-      await recipient_user.send(f"Hey {recipient_user.display_name}, looks like **{alertworthy_user.display_name}** is active on the Discord!\n{message.jump_url}")
+      await send_notification(recipient_user, "alerts", f"Hey {recipient_user.display_name}, looks like **{alertworthy_user.display_name}** is active on the Discord!\n{message.jump_url}")
     

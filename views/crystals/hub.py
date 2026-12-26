@@ -4,6 +4,8 @@ from functools import partial
 
 import discord
 
+from views.shared.loading import show_loading
+
 from queries import badge_instances as badges
 from views.crystals import rules as sets, crystalixes
 from views.shared.components import BadgeContainer, badge_metadata
@@ -168,13 +170,13 @@ class CrystalHubView(PrivateView):
 
   async def move(self, interaction, screen, notice=""):
     if not interaction.response.is_done():
-      await interaction.response.defer()
+      await show_loading(self, interaction)
     await self.swap(interaction, await self.build(interaction, screen, notice))
 
   async def back(self, interaction):
     screen = self.screen
     if screen.editing_rule:
-      await interaction.response.defer()
+      await show_loading(self, interaction)
       await self.swap(interaction, await sets.build(self.user, screen.editing_rule))
       return
     previous = screen.previous or Screen(prestige=screen.prestige)
