@@ -1,4 +1,5 @@
 """Private offer and request editor with snapshot-based trade review."""
+from views.shared.notification_dms import send_notification
 import json
 import logging
 from dataclasses import dataclass, field, replace
@@ -46,35 +47,25 @@ def warning(entry):
   return "⚠️ Last copy" + (f" • Affects: {impacts}" if impacts else "")
 
 
-async def add_side(panel, files, heading, rows, empty="", *, levels=None):
+async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None):
   """Keep large trades within the component and attachment limits."""
   panel.add_separator()
   panel.add_text(f"## {heading}")
   if not rows:
     panel.add_text(empty)
     return
-  if levels is not None:
-    counts = {key: n for key, n, _ in rows}
-    keys = list(counts)
-    total = sum(counts.values())
-    detail = f"{total} Holo{'s' if total != 1 else ''}"
-    args = (keys, list(map(name, keys)), heading, detail, (), counts)
-    data = await art.enhanced(art.roster, args, levels)
-    extension = "webp" if data.startswith(b"RIFF") else "png"
-    filename = f"trade-side-{len(files)}.{extension}"
-    files.append(pub.file(data, filename))
-    pub.gallery(panel, ", ".join(f"{name(k)} ×{n}" for k, n in counts.items()), filename)
-  if levels is not None or len(rows) > 2:
-    panel.add_text("\n".join(description(k, n) + (f" • {note}" if note else "") for k, n, note in rows))
-    return
-  for key, count, note in rows:
-    filename = f"trade-holo-{len(files)}.png"
-    files.append(pub.file(await art.render(art.thumbnail, key), filename))
-    body = f"### {name(key)}\n`{rarity_label(CARDS[key]['rarity'])}` • **Copies:** `{count}`"
-    if note:
-      body += f" • {note}"
-    panel.add_section(discord.ui.TextDisplay(body),
-                      accessory=discord.ui.Thumbnail(url=f"attachment://{filename}"))
+  counts = {key: n for key, n, _ in rows}
+  keys = list(counts)
+  total = sum(counts.values())
+  detail = f"{total} Holo{'s' if total != 1 else ''}"
+  # The circular counter shows the quantity in this trade, independent of inventory.
+  args = (keys, list(map(name, keys)), grid_title or heading, detail, (), None, (), (), counts, None, "#bfc3ca")
+  data = await art.enhanced(art.roster, args, levels or {})
+  extension = "webp" if data.startswith(b"RIFF") else "png"
+  filename = f"trade-side-{len(files)}.{extension}"
+  files.append(pub.file(data, filename))
+  pub.gallery(panel, ", ".join(f"{name(k)} ×{n}" for k, n in counts.items()), filename)
+  panel.add_text("\n".join(description(k, n) + (f" • {note}" if note else "") for k, n, note in rows))
 
 
 def channel(i):
@@ -98,10 +89,20 @@ async def announce(i, sender, recipient, sides, title, notify=False):
   for owner, side in zip((sender, recipient), sides):
     if side:
       rows = [(entry["key"], len(entry["ids"]), "") for entry in side]
-      await add_side(panel, files, f"From <@{owner}>", rows)
+      title_side = "Offer" if owner == sender else "Request"
+      if not sides[1]:
+        title_side = "Gift"
+      elif not notify:
+        member = i.guild.get_member(int(owner))
+        if member:
+          title_side = f"From {member.display_name}"
+      await add_side(panel, files, f"From <@{owner}>", rows, grid_title=title_side)
   if notify:
     panel.add_notices("Open **Holodeck → Trading** and choose the offer under **Active Trades** to review it.")
-  panel.add_row(pub.OpenHolodeck())
+  if notify:
+    panel.add_row(pub.OpenHolodeck())
+  else:
+    pub.details_controls(panel, [entry["key"] for side in sides for entry in side], pub.OpenHolodeck())
   mentions = discord.AllowedMentions.none()
   if notify:
     mentions.users = [discord.Object(id=int(recipient))]
@@ -127,11 +128,10 @@ async def receipts(i, sender, recipient, sides, title, url):
       if side:
         rows = [(entry["key"], len(entry["ids"]), "") for entry in side]
         await add_side(panel, files, heading, rows, levels={})
-    panel.add_notices("Manage these DMs in `/holodeck` → **Notification Settings**.")
     panel.add_row(discord.ui.Button(label="Trade Announcement", url=url))
     try:
       user = i.guild.get_member(int(owner)) or await i.client.fetch_user(int(owner))
-      await user.send(view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())
+      await send_notification(user, "trade_dms", view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       logging.getLogger(__name__).warning("Could not deliver Holo receipt to %s", owner, exc_info=True)
 
@@ -268,23 +268,11 @@ async def draft(v):
   buttons = []
   for side, label in (("offer", "Offer"), ("request", "Request")):
     items = getattr(d, side)
-    p.add_separator()
-    p.add_text(f"## Your {label}")
-    if not items:
-      p.add_text("No Holos offered yet." if side == "offer" else "Leave this side empty to send a gift.")
-    else:
-      keys = list(items)
-      owner = v.r if side == "offer" else partner
-      total = sum(items.values())
-      detail = f"{total} Holo{'s' if total != 1 else ''}"
-      args = (keys, list(map(name, keys)), f"Your {label}", detail, (), items)
-      data = await art.enhanced(art.roster, args, owner.enhancements)
-      extension = "webp" if data.startswith(b"RIFF") else "png"
-      filename = f"trade-{side}.{extension}"
-      v.files.append(pub.file(data, filename))
-      pub.gallery(p, ", ".join(f"{name(k)} ×{n}" for k, n in items.items()), filename)
-      p.add_text("\n".join(description(k, n) for k, n in items.items()))
-
+    owner = v.r if side == "offer" else partner
+    empty = "No Holos offered yet." if side == "offer" else "Leave this side empty to send a gift."
+    rows = [(k, n, "") for k, n in items.items()]
+    await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None)
+    if items:
       def remove(k, side=side, items=items):
         new = replace(d, **{side: {a:b for a,b in items.items() if a != k}})
         return replace(s, draft=new)

@@ -4,20 +4,18 @@ import discord
 from discord.ext import commands
 
 from views.shared.components import BadgeContainer
+from views.shared import notification_dms as dms
 from common.channel_utils import get_channel_id
 from common.db import get_user
 from common.logs import logger
 from queries.user_settings import (
   db_toggle_xp,
   db_toggle_tagging,
-  db_toggle_notifications,
   db_toggle_badge_pings,
-  db_toggle_wishlist_dms,
   db_toggle_wordcloud_flag,
   db_toggle_loudbot_flag,
   db_purge_loudbot_shouts,
   db_set_crystal_autoharmonize,
-  db_toggle_pattern_buffer,
 )
 
 
@@ -29,8 +27,6 @@ CATEGORY_MEDIA_URLS = {
   "xp": "https://i.imgur.com/upuEFlq.png",
   "notifications": "https://i.imgur.com/XMnho37.png",
   "badge_pings": "https://i.imgur.com/zTl1R3p.png",
-  "wishlist_dms": "https://i.imgur.com/XMnho37.png",
-  "pattern_buffer": "https://i.imgur.com/fN6zDz8.png",
   "crystallization": "https://i.imgur.com/Kkwa9ub.png",
   "wordcloud": "https://i.imgur.com/xNeoDSD.png",
   "loudbot": "https://i.imgur.com/wq34YDD.png",
@@ -43,8 +39,6 @@ SETTINGS_CATEGORIES = [
   ("XP", "Opt-in or Opt-out of the XP System", "xp"),
   ("Notifications", "Enable or Disable DMs from AGIMUS", "notifications"),
   ("Level Up Mentions", "Manage level-up and badge award pings", "badge_pings"),
-  ("Wishlist Tagging DMs", "Enable or Disable DMs on adding/removing Wishlist Items", "wishlist_dms"),
-  ("Pattern Buffer DMs", "Opt-in or Opt-out of Pattern Buffer DMs", "pattern_buffer"),
   ("Crystallization", "Configure Crystal Auto-Harmonization Behavior", "crystallization"),
   ("Wordcloud", "Enable or Disable Wordcloud Logging", "wordcloud"),
   ("Loudbot", "Enable or Disable Loudbot Auto-Responses and Logging", "loudbot"),
@@ -77,11 +71,9 @@ CATEGORY_TEXT = {
   "notifications": {
     "title": "AGIMUS Notifications",
     "body": (
-      "AGIMUS may occasionally want to send you a Direct Message with useful information.\n\n"
-      "Some examples include sending Drops/Clips lists when requested and notably, DMs are used in the Badge Trading System "
-      "to give alerts when a trade has been initiated or one of your existing trades has been canceled."
+      "Pausing delivery keeps your individual DM preferences."
     ),
-    "footer": "Select your preference below."
+    "footer": "Choose one DM category or toggle all categories below. Changes save immediately."
   },
   "badge_pings": {
     "title": "Level Up Mentions",
@@ -89,27 +81,6 @@ CATEGORY_TEXT = {
       "Choose whether AGIMUS pings you for Echelon level-ups and Badge Awards in {badge_channel_mention}.\n\n"
       "With mentions disabled, your name still appears in these posts without a ping. "
       "Other mentions and DMs are unaffected."
-    ),
-    "footer": "Select your preference below."
-  },
-  "wishlist_dms": {
-    "title": "Wishlist Tagging DMs",
-    "body": (
-      "When you add or remove a Badge from your Wishlist using the ✅ reaction in the Badge Awards channel, "
-      "AGIMUS can send you a Direct Message confirming the update.\n\n"
-      "Disable this setting if you would prefer not to receive those Wishlist reaction confirmation DMs. "
-      "This does not affect Wishlist behavior or other AGIMUS notifications. The general Notifications setting "
-      "must also be enabled for AGIMUS to send these DMs."
-    ),
-    "footer": "Select your preference below."
-  },
-  "pattern_buffer": {
-    "title": "Pattern Buffer Notifications",
-    "body": (
-      "Pattern Buffers are rewards given by the XP System. This setting will only apply if you have enabled the XP System. "
-      "Opt in if you would like to receive a notification when you receive a Pattern Buffer.\n\n"
-      "This setting only applies to notifications about Pattern Buffers. If you would like to receive other notifications, "
-      "please use the Notifications setting."
     ),
     "footer": "Select your preference below."
   },
@@ -168,10 +139,6 @@ def _is_enabled_for_category(user_details: dict, category: str) -> bool | None:
     return bool(user_details.get("receive_notifications"))
   if category == "badge_pings":
     return bool(user_details.get("ping_on_badge", True))
-  if category == "wishlist_dms":
-    return bool(user_details.get("wishlist_dm_enabled", True))
-  if category == "pattern_buffer":
-    return bool(user_details.get("pattern_buffer"))
   if category == "crystallization":
     val = user_details.get("crystal_autoharmonize")
     if val is None:
@@ -228,6 +195,16 @@ class SettingsActionDropdown(discord.ui.Select):
 
   async def callback(self, interaction: discord.Interaction):
     await self.settings_view.apply_setting(interaction, self.key, self.values[0])
+
+
+class DMSettingButton(discord.ui.Button):
+  def __init__(self, view, label, kind, enabled, style):
+    self.settings_view = view
+    self.selection = f"{kind}:{int(enabled)}"
+    super().__init__(label=label, style=style, disabled=view._busy)
+
+  async def callback(self, interaction):
+    await self.settings_view.apply_setting(interaction, "notifications", self.selection)
 
 
 class SettingsCloseButton(discord.ui.Button):
@@ -293,27 +270,18 @@ class SettingsView(discord.ui.DesignerView):
       ], "Choose your preference")
 
     if key == "notifications":
-      return ([
-        discord.SelectOption(label="Enable Notifications", description="Allow AGIMUS to send you DMs"),
-        discord.SelectOption(label="Disable Notifications", description="Prevent AGIMUS from sending you DMs"),
-      ], "Choose your preference")
+      _, flags = self.dm_state
+      options = []
+      for kind, (label, detail) in dms.CATEGORIES.items():
+        action = "Disable" if flags[kind] else "Enable"
+        options.append(discord.SelectOption(label=f"{action} {label}", description=detail,
+                                            value=f"{kind}:{int(not flags[kind])}"))
+      return options, "Change a DM category"
 
     if key == "badge_pings":
       return ([
         discord.SelectOption(label="Enable Mentions", description="Ping you for level-ups and badge awards."),
         discord.SelectOption(label="Disable Mentions", description="Keep level-ups and badge awards silent."),
-      ], "Choose your preference")
-
-    if key == "wishlist_dms":
-      return ([
-        discord.SelectOption(label="Enable Wishlist DMs", description="Send DMs when Wishlist reaction items change."),
-        discord.SelectOption(label="Disable Wishlist DMs", description="Do not send Wishlist reaction confirmation DMs."),
-      ], "Choose your preference")
-
-    if key == "pattern_buffer":
-      return ([
-        discord.SelectOption(label="Enable Pattern Buffer DM", description="Opt-in to the Pattern Buffer DM"),
-        discord.SelectOption(label="Disable Pattern Buffer DM", description="Opt-out of the Pattern Buffer DM"),
       ], "Choose your preference")
 
     if key == "crystallization":
@@ -345,6 +313,9 @@ class SettingsView(discord.ui.DesignerView):
     ], "Choose your preference")
 
   def _set_status_note_for_current_category(self):
+    if self.category == "notifications":
+      self._clear_note()
+      return
     if self.category == "crystallization":
       val = self.user_details.get("crystal_autoharmonize")
       if val is None:
@@ -399,9 +370,23 @@ class SettingsView(discord.ui.DesignerView):
       body = body.replace("{badge_channel_mention}", self._badge_channel_mention_fast())
 
     media_url = CATEGORY_MEDIA_URLS[self.category]
-
     container = BadgeContainer(color=discord.Color.red().value)
     container.add_item(discord.ui.TextDisplay(f"# {title}\n{body}"))
+
+    if self.category == "notifications":
+      active, flags = self.dm_state
+      status = "On" if active else "Paused"
+      container.add_text(f"## Delivery: {status}")
+      container.add_row(DMSettingButton(self, "Pause Delivery" if active else "Resume Delivery",
+                                        "all", not active, discord.ButtonStyle.secondary if active else discord.ButtonStyle.primary))
+      container.add_notices(f"## DM Categories • {sum(flags.values())} of {len(flags)} selected")
+      for title_group, keys in dms.GROUPS:
+        lines = [f"### {title_group}"]
+        for key in keys:
+          label, detail = dms.CATEGORIES[key]
+          marker = "🟢" if flags[key] else "🔴"
+          lines.append(f"{marker} **{label}** • {detail}")
+        container.add_text("\n".join(lines))
 
     container.add_item(discord.ui.Separator())
     try:
@@ -443,6 +428,18 @@ class SettingsView(discord.ui.DesignerView):
       action_row.add_item(SettingsActionDropdown(self, key=self.category, disabled=controls_disabled))
       container.add_item(action_row)
 
+    if self.category == "notifications":
+      if all(flags.values()) or not any(flags.values()):
+        enabled = all(flags.values())
+        label = "All Enabled" if enabled else "All Disabled"
+        container.add_row(DMSettingButton(self, label, "every", not enabled, dms.toggle_style(enabled)))
+      else:
+        # Mixed preferences have no single on/off state. Offer either direction explicitly.
+        container.add_toggle_row(
+          DMSettingButton(self, "Enable All", "every", True, discord.ButtonStyle.success),
+          DMSettingButton(self, "Disable All", "every", False, discord.ButtonStyle.secondary)
+        )
+
     close_row = discord.ui.ActionRow()
     close_row.add_item(SettingsCloseButton(self))
     container.add_item(close_row)
@@ -461,10 +458,7 @@ class SettingsView(discord.ui.DesignerView):
       return True
 
     try:
-      try:
-        await interaction.response.defer(invisible=True)
-      except TypeError:
-        await interaction.response.defer()
+      await interaction.response.defer()
       return True
     except discord.errors.NotFound:
       return False
@@ -500,6 +494,8 @@ class SettingsView(discord.ui.DesignerView):
     await self._edit_original(interaction)
 
     async with self._interaction_lock:
+      if category == "notifications":
+        self.dm_state = await dms.preferences(self.user_discord_id)
       self.category = category
       self._clear_note()
       if self.category != "home":
@@ -542,28 +538,15 @@ class SettingsView(discord.ui.DesignerView):
         await db_toggle_xp(user_id, False)
 
     elif key == "notifications":
-      if selection == "Enable Notifications":
-        await db_toggle_notifications(user_id, True)
-      elif selection == "Disable Notifications":
-        await db_toggle_notifications(user_id, False)
+      kind, value = selection.split(":")
+      await dms.set_preference(user_id, kind, value == "1")
+      self.dm_state = await dms.preferences(user_id)
 
     elif key == "badge_pings":
       if selection == "Enable Mentions":
         await db_toggle_badge_pings(user_id, True)
       elif selection == "Disable Mentions":
         await db_toggle_badge_pings(user_id, False)
-
-    elif key == "wishlist_dms":
-      if selection == "Enable Wishlist DMs":
-        await db_toggle_wishlist_dms(user_id, True)
-      elif selection == "Disable Wishlist DMs":
-        await db_toggle_wishlist_dms(user_id, False)
-
-    elif key == "pattern_buffer":
-      if selection == "Enable Pattern Buffer DM":
-        await db_toggle_pattern_buffer(user_id, True)
-      elif selection == "Disable Pattern Buffer DM":
-        await db_toggle_pattern_buffer(user_id, False)
 
     elif key == "crystallization":
       selection_map = {
@@ -592,7 +575,8 @@ class SettingsView(discord.ui.DesignerView):
       elif selection == "Disable Tagging":
         await db_toggle_tagging(user_id, False)
 
-    self.user_details = await get_user(user_id)
+    if key != "notifications":
+      self.user_details = await get_user(user_id)
 
     async with self._interaction_lock:
       self._clear_note()

@@ -23,7 +23,7 @@ async def badge_art(user_id, badge, tier):
   return buffer_image_to_discord_file(frames[0], "badge.png")
 
 
-def report_card(embed, filenames):
+def report_card(embed, filenames, *, caption=""):
   card = BadgeContainer(color=embed.color if embed.color in (discord.Color.red(), discord.Color.orange()) else BADGE_ACCENT)
   card.add_text(f"# {embed.title}")
   card.add_separator()
@@ -34,7 +34,7 @@ def report_card(embed, filenames):
   for field in embed.fields:
     card.add_text(f"**{field.name}:** {field.value}")
   if filenames:
-    card.add_badge_preview(*(discord.MediaGalleryItem(url=f"attachment://{name}") for name in filenames))
+    card.add_badge_preview(*(discord.MediaGalleryItem(url=f"attachment://{name}") for name in filenames), caption=caption)
   if embed.footer and embed.footer.text:
     card.add_text(embed.footer.text)
   return card

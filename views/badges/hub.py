@@ -4,6 +4,8 @@ from functools import lru_cache, partial
 from io import BytesIO
 
 import discord
+
+from views.shared.loading import loading_page
 from PIL import Image
 
 from views.badges.actions import BadgeActions
@@ -289,8 +291,8 @@ class BadgeHubView(PrivateControls, discord.ui.DesignerView):
     finally:
       self.busy = False
 
+  @loading_page
   async def go(self, interaction, *, request=None, query=None, page=None):
-    await interaction.response.defer()
     request = self.request if request is None else request
     tiers = await unlocked_prestige_tiers(self.user_id)
     notice = ""
@@ -406,14 +408,14 @@ async def send_badge_confirmation(interaction, section, embed, *, file=None, pre
 
 
 class BadgeResultView(PrivateControls, discord.ui.DesignerView):
-  def __init__(self, cog, user_id, request, pages=(), *, embed=None, destination=None, actions=None):
+  def __init__(self, cog, user_id, request, pages=(), *, embed=None, destination=None, actions=None, page=0):
     super().__init__(timeout=600)
     self.cog = cog
     self.user_id = user_id
     self.request = request
     self.pages = pages
     self.embed = embed
-    self.page = 0
+    self.page = page
     self.busy = False
     self.destination = destination
     self.actions = actions
@@ -446,12 +448,14 @@ class BadgeResultView(PrivateControls, discord.ui.DesignerView):
   def current_files(self):
     return [discord.File(BytesIO(data), filename=name) for name, data in self.current_batch()]
 
+  @loading_page
   async def turn(self, interaction, *, offset):
-    await interaction.response.defer()
-    self.page = (self.page + offset) % self.page_count
-    self.rebuild()
-    self.private_message = await interaction.edit_original_response(view=self, attachments=[], files=self.current_files())
-    self.busy = False
+    page = (self.page + offset) % self.page_count
+    view = BadgeResultView(self.cog, self.user_id, self.request, self.pages, embed=self.embed,
+                           destination=self.destination, actions=self.actions, page=page)
+    view.private_message = await interaction.edit_original_response(view=view, attachments=[], files=view.current_files())
+    self.stop()
+    self.pages = ()
 
   async def home(self, interaction):
     await self.cog.open_hub(interaction, self.request.prestige, section=self.request.section)

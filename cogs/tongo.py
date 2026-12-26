@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 import asyncio
 import math
 import random
@@ -323,7 +324,7 @@ class Tongo(commands.Cog):
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
           card.footer = "Note: You can use `/settings` to enable or disable these messages."
-          await requestee.send(view=card.view())
+          await send_notification(requestee, "badge_trade", view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestee.display_name}, they have their DMs closed.")
 
@@ -339,7 +340,7 @@ class Tongo(commands.Cog):
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
           card.footer = "Note: You can use `/settings` to enable or disable these messages."
-          await requestor.send(view=card.view())
+          await send_notification(requestor, "badge_trade", view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestor.display_name}, they have their DMs closed.")
 
@@ -569,7 +570,7 @@ class Tongo(commands.Cog):
         color=discord.Color.red()
       )
       canceled_card.footer = "Note: You can use `/settings` to enable or disable these messages."
-      await active_chair.send(view=canceled_card.view())
+      await send_notification(active_chair, "tongo", view=canceled_card.view())
     except discord.Forbidden:
       logger.info(f"Unable to Tongo auto-cancel message to {active_chair.display_name}, they have their DMs closed.")
 
@@ -603,7 +604,7 @@ class Tongo(commands.Cog):
 
         dm_card = build_confront_dm_card(member, badges_received, wishlist_filenames_received, channel_message.jump_url, dividends_rewarded)
         try:
-          await member.send(view=dm_card.view())
+          await send_notification(member, "tongo", view=dm_card.view())
         except discord.Forbidden:
           logger.info(f"Unable to DM {member.display_name} — DMs closed.")
       else:
@@ -612,7 +613,7 @@ class Tongo(commands.Cog):
 
         dm_card = build_confront_dm_card(member, [], [], channel_message.jump_url, dividends_rewarded)
         try:
-          await member.send(view=dm_card.view())
+          await send_notification(member, "tongo", view=dm_card.view())
         except discord.Forbidden:
           logger.info(f"Unable to DM {member.display_name} — DMs closed.")
 
@@ -653,7 +654,7 @@ class Tongo(commands.Cog):
 
       # DM
       try:
-        await member.send(view=build_liquidation_dm_card(member, reward).view())
+        await send_notification(member, "tongo", view=build_liquidation_dm_card(member, reward).view())
       except discord.Forbidden:
         logger.info(f"Unable to DM {member.display_name} about liquidation — DMs closed.")
 

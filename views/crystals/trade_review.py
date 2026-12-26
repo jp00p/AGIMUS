@@ -1,8 +1,11 @@
+from views.shared.notification_dms import send_notification
 from functools import partial
 from pathlib import Path
 
 from views.shared.components import BadgeContainer
 import discord
+
+from views.shared.loading import show_loading
 
 from common.db import get_user
 from common.logs import logger
@@ -107,7 +110,7 @@ class TradeControls(PrivateView):
   async def interaction_check(self, interaction):
     if not await super().interaction_check(interaction):
       return False
-    await interaction.response.defer()
+    await show_loading(self, interaction)
     self.target = await destination(interaction, self.command)
     if not self.target:
       await self.return_to(interaction, "hub")
@@ -487,7 +490,7 @@ def receipt_parts(trade, rows, detail, labels, footer="", *, public=False, messa
       while text:
         room = limit - used
         piece = text.encode("utf-16-le")[:room * 2].decode("utf-16-le", errors="ignore")
-        if len(pages[-1]) == 9 or not piece or (piece != text and pages[-1]):
+        if len(pages[-1]) == (9 if public else 8) or not piece or (piece != text and pages[-1]):
           pages.append([])
           used = 0
           continue
@@ -577,7 +580,7 @@ async def notify_trader(bot, recipient, trade, rows, detail, footer="", *, messa
   try:
     target = bot.get_user(int(recipient)) or await bot.fetch_user(int(recipient))
     for view, files in receipt_parts(trade, rows, detail, labels, footer, message_link=message_link):
-      await target.send(view=view, files=files)
+      await send_notification(target, "crystal_trade", view=view, files=files)
   except (discord.Forbidden, discord.NotFound):
     pass
 
