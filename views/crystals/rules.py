@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from views.shared.components import BadgeContainer
 import discord
 
-from views.shared.loading import show_loading
+from views.shared.loading import loading_page, show_loading
 
 from queries import crystal_auto_attach as auto
 from services.crystals.auto_attach import BadgeSet, rule_settings
@@ -82,6 +82,7 @@ class AutoAttachView(PrivateView):
   async def home(self, interaction, *, notice=""):
     await self.return_to(interaction, "auto", prestige=self.prestige, notice=notice)
 
+  @loading_page
   async def back(self, interaction):
     screen = self.screen
     if screen.previous:
@@ -143,6 +144,7 @@ class AutoAttachView(PrivateView):
     elif last:
       self.panel.add_page_count(page, last + 1)
 
+  @loading_page
   async def go(self, interaction, **changes):
     if changes.get("name") and changes["name"] != self.screen.name:
       changes["previous"] = self.screen
@@ -382,6 +384,7 @@ class AutoAttachView(PrivateView):
     if not enabled:
       self.panel.add_notices("No Badges can be updated with these settings. Choose another Crystal or change the options.")
 
+  @loading_page
   async def change_set(self, interaction):
     from views.crystals.hub import CrystalHubView, Screen as HubScreen
     screen = self.screen

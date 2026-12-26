@@ -4,7 +4,7 @@ from functools import partial
 
 import discord
 
-from views.shared.loading import show_loading
+from views.shared.loading import loading
 
 from queries import badge_instances as badges
 from views.crystals import rules as sets, crystalixes
@@ -169,15 +169,17 @@ class CrystalHubView(PrivateView):
       self.nav(self.panel, self.back)
 
   async def move(self, interaction, screen, notice=""):
-    if not interaction.response.is_done():
-      await show_loading(self, interaction)
-    await self.swap(interaction, await self.build(interaction, screen, notice))
+    if interaction.response.is_done():
+      await self.swap(interaction, await self.build(interaction, screen, notice))
+      return
+    async with loading(self, interaction, screen.name):
+      await self.swap(interaction, await self.build(interaction, screen, notice))
 
   async def back(self, interaction):
     screen = self.screen
     if screen.editing_rule:
-      await show_loading(self, interaction)
-      await self.swap(interaction, await sets.build(self.user, screen.editing_rule))
+      async with loading(self, interaction, "edit_rule"):
+        await self.swap(interaction, await sets.build(self.user, screen.editing_rule))
       return
     previous = screen.previous or Screen(prestige=screen.prestige)
     if previous.name in ("collection", "hub") or (previous.name == "crystalix" and not previous.step):

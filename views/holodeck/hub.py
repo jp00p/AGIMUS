@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import discord
 
-from views.shared.loading import loading
+from views.shared.loading import loading, navigation_stage
 
 from views.shared.announcements import announcement_channel
 from common.channel_utils import get_channel_id
@@ -263,7 +263,9 @@ class Hub(PrivateView):
       self.panel.add_text(self.s.receipt_text)
       self.panel.add_toggle_row(button("Close", self.close), self.go("Back to Holodeck", Screen(), PRIMARY))
       return self
+    navigation_stage("roster read")
     self.r = await db.read(self.actor)
+    navigation_stage("layout")
     if self.s.kind in missions.SCREENS:
       await missions.SCREENS[self.s.kind](self)
     elif self.s.kind in wishlist.SCREENS:
@@ -359,7 +361,7 @@ class Hub(PrivateView):
         target, notice = await target(i)
         await self.swap(i, await Hub(i, target, notice).build())
       else:
-        async with loading(self, i):
+        async with loading(self, i, getattr(target, "kind", "action"), timed=not callable(target)):
           notice = ""
           if callable(target):
             target, notice = await target(i)
@@ -426,6 +428,7 @@ class Hub(PrivateView):
     return apply
 
   async def picture(self, description, draw, *args, keys=(), levels=None):
+    navigation_stage("image render")
     if draw in (art.single,art.roster):
       levels = self.r.enhancements if levels is None else levels
       self.image = await art.enhanced(draw,args,levels)
@@ -441,7 +444,9 @@ class Hub(PrivateView):
   async def section_header(self, title, subtitle=""):
     """Keep decorative banners separate from the artwork used by Post to Channel."""
     filename = f"{title.lower().replace(' ', '-')}-banner.png"
+    navigation_stage("banner render")
     self.files.append(pub.file(await art.render(art.banner, title), filename))
+    navigation_stage("layout")
     pub.gallery(self.panel, title, filename)
     self.panel.add_separator()
     if subtitle:

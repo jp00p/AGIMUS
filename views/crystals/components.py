@@ -4,6 +4,8 @@ from pathlib import Path
 
 import discord
 
+from views.shared.loading import check_navigation
+
 from common.channel_utils import get_channel_id
 from common.config_utils import config
 from utils.check_channel_access import perform_channel_check
@@ -123,6 +125,7 @@ class PrivateView(discord.ui.DesignerView):
         file.close()
 
   async def swap(self, interaction, view):
+    check_navigation(self)
     await view.display(interaction)
     self.stop()
 
