@@ -520,5 +520,5 @@ for task in scheduled_tasks:
 scheduler.start()
 
 # Engage!
-setup_exception_logging()
+setup_exception_logging(bot)
 bot.run(DISCORD_TOKEN)

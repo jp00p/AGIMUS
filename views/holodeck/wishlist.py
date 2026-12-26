@@ -103,7 +103,11 @@ async def variants(view, keys, title, *, program_menu=None):
     program_menu()
   view.sort_menu(compact=program_menu is not None)
   if s.query or s.search_by != "all":
-    view.search_controls()
+    # Multi-page searches can need the extra slot for Remove All or a second filter.
+    compact = s.kind == "wish_find" and len(keys) > 20 and (
+      s.search_by in ("series", "rarity") or any(r.wants(k) for k in missing(r, s.group))
+    )
+    view.search_controls(compact_clear=compact)
   view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                 for k in here], lambda k: s.child("detail", key=k), label="Variant", remember=False)
   if len(keys) > 20:

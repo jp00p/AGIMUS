@@ -12,13 +12,38 @@ from common.config_utils import config
 exception_log_lines: list[str] = []
 
 
-def setup_exception_logging():
+def setup_exception_logging(bot):
   """
   Call this once during bot startup to install global exception hooks.
   """
+  bot.add_listener(on_view_error)
+  bot.add_listener(on_modal_error)
   sys.excepthook = _handle_sync_exception
   loop = asyncio.get_event_loop()
   loop.set_exception_handler(_handle_async_exception)
+
+
+def _queue_error(error, context):
+  trace = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+  entry = f"[{context}]\n{trace}" if context else trace
+  exception_log_lines.append(entry)
+  return entry
+
+
+async def on_view_error(error, item, interaction):
+  # Pycord dispatches callback failures separately from command and event errors.
+  view = getattr(interaction, "view", None) or getattr(item, "view", None)
+  screen = getattr(view, "s", None)
+  kind = getattr(screen, "kind", None) or getattr(getattr(view, "screen", None), "name", None)
+  source = f"{type(view).__module__}.{type(view).__name__}" if view is not None else "View"
+  control = getattr(item, "label", None) or getattr(item, "placeholder", None) or type(item).__name__
+  location = f"{source} screen {kind}" if kind else source
+  _queue_error(error, f"{location}, control {control} failed")
+
+
+async def on_modal_error(error, interaction):
+  modal = getattr(interaction, "modal", None)
+  _queue_error(error, f"Modal failed: {getattr(modal, 'title', None) or 'Unknown modal'}")
 
 
 def _handle_sync_exception(exc_type, exc_value, exc_traceback):
@@ -81,16 +106,15 @@ async def send_exception_log(bot: discord.Bot, channel_id: int):
   if not channel:
     return
 
-  log_content = '\n\n'.join(exception_log_lines)
-  log_file = io.StringIO(log_content)
-  log_file.name = 'agimus_exceptions.txt'  # Required for Discord to treat it as a file
-
+  # New failures can arrive while the attachment is uploading.
+  count = len(exception_log_lines)
+  payload = "\n\n".join(exception_log_lines).encode("utf-8")
   await channel.send(
     content="## AGIMUS Exception Report ⚠️",
-    file=discord.File(log_file)
+    file=discord.File(io.BytesIO(payload), filename="agimus_exceptions.txt")
   )
+  del exception_log_lines[:count]
 
-  exception_log_lines.clear()
 
 def log_manual_exception(e: Exception, context: str = "Unhandled Exception"):
   """
@@ -100,13 +124,12 @@ def log_manual_exception(e: Exception, context: str = "Unhandled Exception"):
     e (Exception): The exception object.
     context (str): Optional context message for logging.
   """
-  tb_str = ''.join(traceback.format_exception(type(e), e, e.__traceback__))
-  header = f"[{context}]\n" if context else ""
-  exception_log_lines.append(header + tb_str)
+  entry = _queue_error(e, context)
 
   # Also print to stderr
-  sys.__stderr__.write(header + tb_str + '\n')
+  sys.__stderr__.write(entry + "\n")
   sys.__stderr__.flush()
+
 
 def exception_report_task(bot):
   async def send_report():
