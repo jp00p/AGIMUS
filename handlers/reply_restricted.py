@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 import discord
 
 from common.channel_utils import get_channel_id, get_channel_ids_list
@@ -12,6 +13,16 @@ async def handle_reply_restricted(message:discord.Message):
     return
 
   if message.reference or message.mentions:
+    await message.delete()
+
+    server_logs_channel = bot.get_channel(get_channel_id(config["server_logs_channel"]))
+    await server_logs_channel.send(embed=discord.Embed(
+      title=f"{message.author.display_name} Posted A Restricted Reply",
+      description=f"{message.author.mention} posted a reply to someone in {message.channel.mention}.\n\n"
+                  "It was automatically removed.",
+      color=discord.Color.red()
+    ))
+
     try:
       notify_embed = discord.Embed(
         title=f"Whoops, Replies Restricted!",
@@ -19,16 +30,7 @@ async def handle_reply_restricted(message:discord.Message):
         color=discord.Color.red()
       )
       notify_embed.set_footer(text="This is an automated message, if you have questions please ask a moderator!")
-      await message.author.send(embed=notify_embed)
+      await send_notification(message.author, "replies", embed=notify_embed)
     except discord.Forbidden as e:
       logger.info(f"Unable to send Replies Restricted message to {message.author.display_name}, they have their DMs closed.")
       pass
-    await message.delete()
-
-    server_logs_channel = bot.get_channel(get_channel_id(config["server_logs_channel"]))
-    await server_logs_channel.send(embed=discord.Embed(
-      title=f"{message.author.display_name} Posted A Restricted Reply",
-      description=f"{message.author.mention} posted a reply to someone in {message.channel.mention}.\n\n"
-                  "It was automatically removed and they were sent a DM to explain why.",
-      color=discord.Color.red()
-    ))

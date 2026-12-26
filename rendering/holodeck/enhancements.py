@@ -244,7 +244,7 @@ def encode(draw, args, levels):
   if grid:
     top = max((levels.get(k,0) for k in args[0]),default=0)
   else:
-    top = levels.get(args[0],0) if args[1] else 0
+    top = levels.get(args[0],0) if len(args) > 1 and args[1] else 0
   if not top:
     return cards.encode(draw,*args)
   if not grid and top >= 4:

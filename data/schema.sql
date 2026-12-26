@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
   log_messages int(11) NOT NULL DEFAULT 0,
   xp_enabled BOOLEAN NOT NULL DEFAULT 1,
   receive_notifications BOOLEAN NOT NULL DEFAULT 1,
+  muted_dm_types JSON NULL,
   loudbot_enabled BOOLEAN NOT NULL DEFAULT 0,
   tagging_enabled BOOLEAN NOT NULL DEFAULT 0,
   crystal_autoharmonize BOOLEAN NOT NULL DEFAULT 1,
@@ -376,16 +377,6 @@ CREATE TABLE IF NOT EXISTS sub_rosa (
   PRIMARY KEY (id),
   FOREIGN KEY (user_discord_id)
     REFERENCES users(discord_id)
-);
-CREATE TABLE IF NOT EXISTS wrapped_queue (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  user_discord_id VARCHAR(64) NOT NULL,
-  status ENUM('pending', 'processing', 'complete', 'error') DEFAULT 'pending',
-  wrapped_year INT NOT NULL,
-  time_created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  time_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  video_path VARCHAR(255),
-  error TEXT
 );
 
 -- v3.0.0

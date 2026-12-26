@@ -22,6 +22,7 @@ class Roster:
   prime: dict = field(default_factory=dict)
   teams: dict = field(default_factory=lambda: {"club": {}, "bridge": {}})
   titles: dict = field(default_factory=dict)
+  favorites: dict = field(default_factory=dict)
   wishes: dict = field(default_factory=dict)
   flags: dict = field(default_factory=dict)
   auto_lock: InitVar[bool] = True
@@ -113,7 +114,7 @@ class Roster:
     return limit
 
   async def save(self, db):
-    fields = ("prime", "teams", "titles", "wishes", "flags", "wishlist_trade", "new_trade",
+    fields = ("prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
               "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms")
     prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
@@ -131,6 +132,8 @@ class Roster:
     label = ("Additional Copy" if self.count(key) else "Welcome Back!" if key in self.archive
              else "New Variant!" if any(k in self.archive for k in FAMILIES[group]) else "New Character!")
     matched = self.wants(key)
+    if matched:
+      self.favorites[key] = True
     if instance is None:
       await db.execute("INSERT INTO holo_instances(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
       instance = db.lastrowid
@@ -311,6 +314,12 @@ async def edit(owner, action, **params):
       r.character_defaults[group] = params["value"]
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
+    elif action == "favorite":
+      require(key in CARDS and r.count(key), "Choose a Holo in your Roster.")
+      if params["value"]:
+        r.favorites[key] = True
+      else:
+        r.favorites.pop(key, None)
     elif action == "prime":
       require(not r.prime_conflict(key),
               "This variant is pinned on the Bridge. Pin the station following this character's Prime or clear one of the two stations first.")

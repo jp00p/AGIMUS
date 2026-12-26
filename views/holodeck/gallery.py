@@ -1,0 +1,122 @@
+"""Public galleries contain only the selected collection and its public display data."""
+from collections import OrderedDict
+from dataclasses import dataclass
+
+import discord
+
+from rendering.holodeck import cards as art
+from services.holodeck.catalog import CARDS, name
+from views.shared.components import BadgeContainer
+from . import public as pub
+
+
+GRID_SIZE = 20
+GALLERY_SIZE = 10
+# Retain only lightweight snapshots for posts that span multiple galleries.
+ACTIVE = OrderedDict()
+
+
+class GridPicker(discord.ui.Select):
+  def __init__(self, options):
+    super().__init__(placeholder="Holo Details • Choose a grid", options=options,
+                     custom_id="agimus:holodeck:grid_picker")
+
+  async def callback(self, interaction):
+    value = interaction.data["values"][0]
+    keys = [pub.INDEX.get(int(value[i:i+5], 16)) for i in range(0, len(value), 5)]
+    keys = [k for k in keys if k]
+    panel = BadgeContainer(color=pub.GOLD)
+    pub.heading(panel, "Holo Details")
+    if not keys:
+      panel.add_text("This grid is no longer in the catalog.")
+    pub.details_controls(panel, keys, pub.OpenHolodeck())
+    await interaction.response.send_message(view=pub.public(panel), ephemeral=True)
+
+
+class Turn(discord.ui.Button):
+  def __init__(self, step, disabled=False):
+    self.step = step
+    super().__init__(label="Previous" if step < 0 else "Next", disabled=disabled,
+                     custom_id=f"agimus:holodeck:gallery:{step}", style=discord.ButtonStyle.secondary)
+
+  async def callback(self, interaction):
+    message = interaction.message
+    gallery = ACTIVE.get(message.id)
+    if gallery is None:
+      await interaction.response.send_message("This gallery has expired. You can still inspect the Holos shown here.",
+                                              ephemeral=True)
+      return
+    target = gallery.page + self.step
+    await interaction.response.defer()
+    if ACTIVE.get(message.id) is not gallery or gallery.busy or target != gallery.page + self.step or not 0 <= target < gallery.total:
+      return
+    ACTIVE.move_to_end(message.id)
+    gallery.busy = True
+    try:
+      payload = await gallery.render(target)
+      await interaction.edit_original_response(attachments=[], **payload)
+      gallery.page = target
+    finally:
+      gallery.busy = False
+
+
+@dataclass
+class Gallery:
+  title: str
+  owner: str
+  grids: list
+  levels: dict
+  page: int = 0
+  busy: bool = False
+
+  @property
+  def total(self):
+    return (len(self.grids) + GALLERY_SIZE - 1) // GALLERY_SIZE
+
+  async def send(self, channel):
+    message = await channel.send(**await self.render(0))
+    if self.total > 1:
+      ACTIVE[message.id] = self
+      if len(ACTIVE) > 64:
+        ACTIVE.popitem(last=False)
+    return message
+
+  async def render(self, page):
+    start = page * GALLERY_SIZE
+    grids = self.grids[start:start + GALLERY_SIZE]
+    panel = BadgeContainer(color=pub.GOLD)
+    pub.heading(panel, self.title)
+    panel.add_text(f"**Shared by {self.owner}**")
+    panel.add_separator()
+    files, media, options = [], [], []
+    legend = []
+    for number, args in enumerate(grids, start + 1):
+      keys, labels, _, _, missing, counts, primes, _, variants = args
+      data = await art.enhanced(art.roster, args, self.levels)
+      extension = "webp" if data.startswith(b"RIFF") else "png"
+      filename = f"holos-{number}.{extension}"
+      files.append(pub.file(data, filename))
+      media.append(discord.MediaGalleryItem(url=f"attachment://{filename}",
+                   description=f"Grid {number} • {', '.join(map(name, keys))}"[:1024]))
+      # Twenty fixed-width catalog references fit a single select option value.
+      value = "".join(f"{int(CARDS[k]['archetype_id']):05x}" for k in keys)
+      options.append(discord.SelectOption(label=f"Grid {number}", value=value,
+                     description=f"{labels[0]} – {labels[-1]}"[:100]))
+      if primes - missing:
+        legend.append("⭐ marks the owner's Prime.")
+      if variants is not None and any(variants.values()):
+        legend.append("🔵 counts indicate distinct variants owned.")
+      elif any(counts.values()):
+        legend.append("🟡 counts indicate copies owned.")
+    panel.add_gallery(*media)
+    if legend:
+      panel.add_notices("-# Legend: " + " ".join(dict.fromkeys(legend)))
+    if len(grids) == 1:
+      pub.details_controls(panel, grids[0][0], pub.OpenHolodeck())
+    else:
+      panel.add_row(GridPicker(options))
+      panel.add_row(pub.OpenHolodeck())
+    if self.total > 1:
+      panel.add_row(Turn(-1, page == 0), Turn(1, page + 1 == self.total))
+      panel.add_text(f"`Gallery {page+1} of {self.total} • Grids {start+1}–{start+len(grids)} of {len(self.grids)}`")
+    return dict(view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())

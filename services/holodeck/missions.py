@@ -102,6 +102,8 @@ def recommend(roster, team):
       continue
     best = {}
     for candidate in candidates(roster, team, i):
+      if candidate in roster.favorites and roster.count(candidate) == 1:
+        continue
       best.setdefault(family(candidate), candidate)
       if len(best) == 3:
         break

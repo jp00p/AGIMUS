@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 import asyncio
 import logging
 
@@ -105,7 +106,7 @@ class Holodeck(commands.Cog):
       if notice["enabled"] and result.get("dm_requested", True):
         try:
           user = self.bot.get_user(owner) or await self.bot.fetch_user(owner)
-          await user.send(**await report_message(row, announcement=announcement))
+          await send_notification(user, "mission_dms", **await report_message(row, announcement=announcement))
         except (discord.Forbidden, discord.NotFound):
           # Closed DMs and deleted accounts are terminal delivery outcomes.
           pass

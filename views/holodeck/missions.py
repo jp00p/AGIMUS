@@ -168,9 +168,10 @@ def team_text(roster, team):
   return "\n\n".join(rows)
 
 
-def forecast(panel, team):
-  d = team.mission["difficulty"]
-  panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Traits and rarity raise it to a maximum of {rules.CAP[d]}%.")
+def forecast(panel, team, *, explain=True):
+  if explain:
+    d = team.mission["difficulty"]
+    panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Traits and rarity raise it to a maximum of {rules.CAP[d]}%.")
   panel.add_separator()
   panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: "
                  f"{100*rules.loss_probability(team):.1f}%")
@@ -195,15 +196,17 @@ async def team_screen(view):
   match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
   full = all(t.crew)
   suggested = rules.recommend(r, t)
+  if not full and any(r.count(k) == 1 for k in r.favorites):
+    p.add_text("-# Fill Recommended skips the last copy of a 👑 Favorite. Manual selections still follow Safety Protocols.")
   if not full and not suggested:
-    p.add_notices("There aren’t enough different characters for this team. Try a different lineup or review Safety Protocols.")
+    p.add_notices("No complete recommendation is available. Choose positions manually or review Safety Protocols.")
   forecast(p, t)
   if t.safe:
-    p.add_notices("### Safety Protocols On\nOnly duplicates can deploy. Choose one variant per character.")
+    p.add_notices("### 🟢 Safety Protocols On\nOnly duplicates can deploy. Choose one variant per character.")
   else:
     p.add_notices(SAFETY)
   p.add_row(*(view.go(("Change " if t.crew[i] else "Choose ") + role,
-                      s.child("mission_pick", deployment=t, qty=i, mode="best")) for i, role in enumerate(ROLES)))
+                      s.child("mission_pick", deployment=t, qty=i, mode="all", sort_by="recommended")) for i, role in enumerate(ROLES)))
   reset = replace(t, crew=("", "", ""), lock=None)
   if t.safe:
     toggle = view.go("Disable Safety Protocols", s.child("mission_safety", deployment=t))
@@ -237,10 +240,10 @@ async def pick(view):
     info += f"\n\n**Search**: {discord.utils.escape_markdown(s.query)}"
   p.add_text(info)
   keys = [k for k in rules.candidates(r, t, i) if matches(k, s.query)]
-  if s.mode == "alpha":
-    keys.sort(key=lambda k: name(k).casefold())
-  elif s.mode == "traits":
+  if s.mode == "traits":
     keys = [k for k in keys if rules.matches(m, i, k)]
+  if s.sort_by != "recommended":
+    view.sort_grid(keys)
   page = min(s.page, max(0, (len(keys)-1)//20))
   here = keys[page*20:page*20+20]
   if here:
@@ -253,15 +256,18 @@ async def pick(view):
   for k in here:
     traits = rules.matches(m, i, k)
     count = "⚠️ Last Copy" if r.count(k) == 1 else f"{r.count(k)} copies"
+    if k in r.favorites:
+      count = "👑 Favorite • " + count
     detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
     options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
-  view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
-              label=ROLES[i], remember=False)
-  modes = {"best": "Recommended", "traits": "Matching Traits", "alpha": "All Eligible • A to Z"}
+  modes = {"all": "All Eligible", "traits": "Matching Traits"}
   view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
-              lambda mode: replace(s, mode=mode, page=0))
+              lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
+  view.sort_menu(compact=True)
   p.add_row(view.go("Clear", replace(s, query="", page=0), disabled=not s.query),
             view.prompt("Search", "Name, series, trait, or rarity", s.query, lambda q: replace(s, query=q, page=0)))
+  view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
+              label=ROLES[i], remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
   if t.crew[i]:
@@ -280,12 +286,10 @@ async def review(view):
   p.add_text(f"## {t.mission['title']}\n{intro(t.mission)}")
   p.add_separator()
   await staging(view, t)
-  p.add_text(team_text(r, t))
-  match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
   last = [name(k) for i, k in enumerate(t.crew) if r.count(k) == 1 and i != t.lock]
   risk = "Last Copies" if len(last) > 1 else "Last Copy"
-  forecast(p, t)
-  safety = "### Safety Protocols On" if t.safe else "### ⚠️ Safety Protocols Disabled"
+  forecast(p, t, explain=False)
+  safety = "### 🟢 Safety Protocols On" if t.safe else "### ⚠️ Safety Protocols Disabled"
   if last:
     safety += (f"\n❗**{risk}** • " + ", ".join(last) +
                "\n\nA loss permanently removes that variant from your collection and clears its assignments. "
@@ -294,10 +298,11 @@ async def review(view):
     safety += "\nA casualty permanently costs one copy. Your last copies are safe."
   p.add_notices(safety + "\n\nDeployed copies are reserved for three hours. If you send a duplicate, one copy also stays safe aboard.")
 
-  p.add_notices("**Transporter Lock**: Spend 1 Pattern Buffer to guarantee one return. No change to success odds."
-                f"\n\n**Pattern Buffers**: {balance} • **Cost**: {int(t.lock is not None)}")
+  cost = int(t.lock is not None)
+  p.add_notices("### Transporter Lock:\nSpend 1 Pattern Buffer to guarantee one return. No change to success odds.",
+                f"### Pattern Buffers: `{balance:,}` • Cost: `{cost}`")
   if t.lock is not None:
-    p.add_text(f"**Guaranteed return**: {name(t.crew[t.lock])}")
+    p.add_text(f"Guaranteed Return: {name(t.crew[t.lock])}")
   choices = [option("none", "No Transporter Lock", "No Pattern Buffer cost", t.lock is None)]
   if balance:
     choices += [option(i, name(k), f"{ROLES[i]}{warning(r, k)}", i == t.lock) for i, k in enumerate(t.crew)]
@@ -365,7 +370,8 @@ async def report_message(row, *, announcement=None, full=False):
   if announcement:
     p.add_row(discord.ui.Button(label="Report Announcement", url=announcement))
   elif compact:
-    p.add_row(pub.ViewReport(), pub.OpenHolodeck())
+    keys = [*row["deployment"]["crew"], row["result"].get("holo")]
+    pub.details_controls(p, [k for k in keys if k in CARDS], pub.ViewReport(), pub.OpenHolodeck())
   return dict(view=pub.public(p), files=files, allowed_mentions=discord.AllowedMentions.none())
 
 

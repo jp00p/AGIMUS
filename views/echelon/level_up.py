@@ -1,3 +1,4 @@
+from views.shared.notification_dms import send_notification
 import json
 import random
 
@@ -186,7 +187,7 @@ async def buffer_dm(member, count):
     dm.add_gallery(discord.MediaGalleryItem(url=random.choice(BUFFER_PATTERN_AQUISITION_GIFS)))
     dm.add_notices(buffer_help())
     try:
-      await member.send(view=discord.ui.DesignerView(dm, timeout=None, store=False))
+      await send_notification(member, "buffers", view=discord.ui.DesignerView(dm, timeout=None, store=False))
     except discord.Forbidden:
       logger.info(f"Unable to send a Pattern Buffer notification to {member.display_name}.")
 

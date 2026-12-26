@@ -423,11 +423,12 @@ class Profile(commands.Cog):
     base_canvas = base_canvas.convert("RGB") # discard alpha to prevent flickering if badge frames are applied
 
     # Generate Final Frames with Profile Badge if present
+    badge_warning = False
     profile_frames = []
     profile_badge_instance_id = await db_get_user_profile_badge_instance_id(member.id)
     if profile_badge_instance_id:
       badge_instance = await db_get_badge_instance_by_id(profile_badge_instance_id)
-      badge_is_valid = badge_instance['owner_discord_id'] == str(member.id) and badge_instance['status'] == 'active'
+      badge_is_valid = badge_instance and badge_instance['owner_discord_id'] == str(member.id) and badge_instance['status'] == 'active'
 
       if badge_is_valid:
         badge_frames = await generate_singular_badge_slot(badge_instance, border_color=random.choice(lcars_colors))
@@ -440,17 +441,7 @@ class Profile(commands.Cog):
         # Catch that the user had a badge present that they no longer have, so clear it from the DB and alert them
         profile_frames = [base_canvas]
         await db_remove_user_profile_badge(member.id)
-        if user["receive_notifications"]:
-          try:
-            await ctx.author.send(
-              embed=discord.Embed(
-                title="Profile Badge No Longer Present",
-                description=f"Just a heads up, you had a badge on your profile previously, \"{badge_instance['badge_name']}\", which is no longer in your inventory.\n\nYou can set a new featured badge with `/profile set_badge`!",
-                color=discord.Color.red()
-              )
-            )
-          except discord.Forbidden as e:
-            logger.info(f"Unable to send notification to {ctx.author.display_name} regarding their cleared profile badge, they have their DMs closed.")
+        badge_warning = True
 
     else:
       # No badge selected, just set a single frame of the badgeless PADD
@@ -465,8 +456,9 @@ class Profile(commands.Cog):
 
     await confirmation_message.edit(
       embed=discord.Embed(
-        title="All Done!",
-        description="Yayyyy.",
+        title="Profile Badge Removed" if badge_warning else "All Done!",
+        description=("Your featured badge is no longer in your inventory. Choose another with `/profile set_badge`."
+                     if badge_warning else "Yayyyy."),
         color=discord.Color.blurple()
       )
     )

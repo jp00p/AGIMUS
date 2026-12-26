@@ -1,4 +1,5 @@
 """Private offer and request editor with snapshot-based trade review."""
+from views.shared.notification_dms import send_notification
 import json
 import logging
 from dataclasses import dataclass, field, replace
@@ -101,7 +102,10 @@ async def announce(i, sender, recipient, sides, title, notify=False):
       await add_side(panel, files, f"From <@{owner}>", rows)
   if notify:
     panel.add_notices("Open **Holodeck → Trading** and choose the offer under **Active Trades** to review it.")
-  panel.add_row(pub.OpenHolodeck())
+  if notify:
+    panel.add_row(pub.OpenHolodeck())
+  else:
+    pub.details_controls(panel, [entry["key"] for side in sides for entry in side], pub.OpenHolodeck())
   mentions = discord.AllowedMentions.none()
   if notify:
     mentions.users = [discord.Object(id=int(recipient))]
@@ -127,11 +131,10 @@ async def receipts(i, sender, recipient, sides, title, url):
       if side:
         rows = [(entry["key"], len(entry["ids"]), "") for entry in side]
         await add_side(panel, files, heading, rows, levels={})
-    panel.add_notices("Manage these DMs in `/holodeck` → **Notification Settings**.")
     panel.add_row(discord.ui.Button(label="Trade Announcement", url=url))
     try:
       user = i.guild.get_member(int(owner)) or await i.client.fetch_user(int(owner))
-      await user.send(view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())
+      await send_notification(user, "trade_dms", view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       logging.getLogger(__name__).warning("Could not deliver Holo receipt to %s", owner, exc_info=True)
 

@@ -48,7 +48,7 @@ class OpenHolodeck(discord.ui.Button):
 class Inspect(discord.ui.Button):
   def __init__(self, key=None):
     # Reserve a range separate from numeric badge component IDs on Echelon cards.
-    super().__init__(label="View Holo", custom_id="agimus:holodeck:view",
+    super().__init__(label="Holo Details", custom_id="agimus:holodeck:view",
                      id=1000000 + int(CARDS[key]["archetype_id"]) if key else None)
 
   async def callback(self, interaction):
@@ -60,7 +60,7 @@ class Inspect(discord.ui.Button):
 
 class InspectMany(discord.ui.Select):
   def __init__(self, keys=()):
-    super().__init__(placeholder="View a Holo", custom_id="agimus:holodeck:inspect",
+    super().__init__(placeholder="Holo Details • Choose a Holo", custom_id="agimus:holodeck:inspect",
                      options=[discord.SelectOption(label=name(k), value=k) for k in dict.fromkeys(keys)])
 
   async def callback(self, interaction):
@@ -68,11 +68,49 @@ class InspectMany(discord.ui.Select):
     await inspect_holo(interaction, interaction.data["values"][0])
 
 
-async def inspect_holo(interaction, key):
+def details_controls(panel, keys, *controls):
+  keys = list(dict.fromkeys(keys))
+  if len(keys) > 1:
+    panel.add_row(InspectMany(keys))
+  elif keys:
+    controls = (Inspect(keys[0]), *controls)
+  panel.add_row(*controls)
+
+
+def notice_card(title, message, *buttons):
+  panel = BadgeContainer(color=GOLD)
+  heading(panel, title)
+  panel.add_text(message)
+  panel.add_row(*buttons, OpenHolodeck())
+  return public(panel)
+
+
+async def inspect_holo(interaction, key, *, wishlist=False):
+  try:
+    await open_details(interaction, key, wishlist)
+  except Exception:
+    # A successful write can precede a rendering or attachment error.
+    message = ("Check your Wishlist before adding this Holo again." if wishlist
+               else "Open the Holodeck to browse your Roster or the Database.")
+    await interaction.edit_original_response(view=notice_card("Holo Details Unavailable", message), attachments=[])
+    raise
+
+
+async def open_details(interaction, key, wishlist):
+  from .hub import Hub, Screen
   if key not in CARDS:
-    await interaction.edit_original_response(content="This Holo has been retired. Open `/holodeck` to browse the current catalog.")
+    await interaction.edit_original_response(view=notice_card("Holo Unavailable", "Open the Database to browse the current catalog."))
     return
-  await interaction.client.get_cog("Holodeck").open_hub(interaction, key)
+  notice = ""
+  if wishlist:
+    try:
+      await db.edit(interaction.user.id, "wish", target=key, example=key, remove=False)
+    except TradeConflict as error:
+      notice = str(error)
+    else:
+      notice = f"Added **{name(key)}** to your Wishlist."
+  view = await Hub(interaction, Screen().child("detail", key=key), notice).build()
+  await view.display(interaction)
 
 
 # Each displayed result carries its own stable catalog reference. Reserve a
@@ -94,15 +132,34 @@ def level_keys(message):
   return keys
 
 
-async def add_wish(interaction, key):
-  try:
-    await db.edit(interaction.user.id, "wish", target=key, example=key, remove=False)
-  except TradeConflict as error:
-    notice = str(error)
-  else:
-    notice = f"👥 Added **{name(key)}** to your Holo Wishlist."
-  await interaction.edit_original_response(content=notice, view=None,
-                                           allowed_mentions=discord.AllowedMentions.none())
+async def choose_result(interaction, *, wishlist):
+  await interaction.response.defer(ephemeral=True, invisible=False)
+  keys = level_keys(interaction.message)
+  if not keys:
+    await interaction.edit_original_response(view=notice_card("Holo Unavailable", "No eligible Holos remain on this announcement."))
+    return
+  if len(keys) == 1:
+    await inspect_holo(interaction, keys[0], wishlist=wishlist)
+    return
+
+  panel = BadgeContainer(color=GOLD)
+  heading(panel, "Add Holo to Wishlist" if wishlist else "Holo Details")
+  panel.add_text("Choose one Holo to add to your Wishlist." if wishlist else "Choose a Holo to inspect.")
+  picker = discord.ui.Select(placeholder="Choose a Holo", options=[
+    discord.SelectOption(label=name(k), value=k, description=rarity_label(CARDS[k]["rarity"])) for k in keys
+  ])
+  panel.add_row(picker)
+  view = discord.ui.DesignerView(panel, timeout=300)
+
+  async def choose(event):
+    await event.response.defer()
+    key = event.data["values"][0]
+    if event.user.id == interaction.user.id and key in keys and not view.is_finished():
+      view.stop()
+      await inspect_holo(event, key, wishlist=wishlist)
+
+  picker.callback = choose
+  await interaction.edit_original_response(view=view)
 
 
 class AddHoloToWishlist(discord.ui.Button):
@@ -111,43 +168,15 @@ class AddHoloToWishlist(discord.ui.Button):
                      custom_id="agimus:holodeck:wishlist", style=discord.ButtonStyle.secondary)
 
   async def callback(self, interaction):
-    await interaction.response.defer(ephemeral=True, invisible=False)
-    keys = level_keys(interaction.message)
-    if not keys:
-      await interaction.edit_original_response(content="No wishlist-eligible Holos on this card.")
-      return
-    if len(keys) == 1:
-      await add_wish(interaction, keys[0])
-      return
-
-    picker = discord.ui.Select(placeholder="Choose a Holo", options=[
-      discord.SelectOption(label=name(k), value=k, description=rarity_label(CARDS[k]["rarity"])) for k in keys
-    ])
-    view = discord.ui.View(picker, timeout=300)
-
-    async def choose(event):
-      await event.response.defer()
-      key = event.data["values"][0]
-      if event.user.id == interaction.user.id and key in keys:
-        view.stop()
-        await add_wish(event, key)
-
-    picker.callback = choose
-    await interaction.edit_original_response(content="Which Holo would you like to add to your Wishlist?", view=view)
+    await choose_result(interaction, wishlist=True)
 
 
 class ManageHolo(discord.ui.Button):
   def __init__(self):
-    super().__init__(label="Manage Holo", custom_id="agimus:holodeck:manage")
+    super().__init__(label="Holo Details", custom_id="agimus:holodeck:manage")
 
   async def callback(self, interaction):
-    keys = level_keys(interaction.message)
-    if len(keys) > 1:
-      view = discord.ui.View(InspectMany(keys), timeout=300)
-      await interaction.response.send_message("Choose a Holo to view in your collection.", view=view, ephemeral=True)
-      return
-    await interaction.response.defer(ephemeral=True, invisible=False)
-    await inspect_holo(interaction, keys[0] if keys else None)
+    await choose_result(interaction, wishlist=False)
 
 
 class ViewReport(discord.ui.Button):
@@ -169,8 +198,11 @@ class ViewReport(discord.ui.Button):
 
 
 def persistent_controls():
+  from .gallery import GridPicker, Turn
+  grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
   return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
-                                 discord.ui.ActionRow(InspectMany([CAPTAIN])), timeout=None)
+                                 discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
+                                 discord.ui.ActionRow(Turn(-1), Turn(1)), timeout=None)
 
 
 def summary(item):
@@ -208,7 +240,7 @@ async def level_section(panel, items, files, controls, member):
   filename = "level-holos.webp" if image.startswith(b"RIFF") else "level-holos.png"
   files.append(file(image, filename))
   panel.add_separator()
-  panel.add_text("# 👥 Holo Details")
+  panel.add_text("# Holo Details")
   for index, item in enumerate(items[:5]):
     number = RESULT_BASE + index * RESULT_STRIDE + int(CARDS[item["symbol"]]["archetype_id"])
     text = summary(item)
