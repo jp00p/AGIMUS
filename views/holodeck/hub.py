@@ -2,11 +2,14 @@
 import asyncio
 import logging
 import random
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import uuid4
 
 import discord
+
+from views.shared.loading import loading
 
 from views.shared.announcements import announcement_channel
 from common.channel_utils import get_channel_id
@@ -14,6 +17,7 @@ from common.config_utils import config
 from queries import holodeck as db, pattern_buffers
 from queries.trade_transactions import TradeConflict
 from rendering.holodeck import cards as art
+from services.holodeck.search import character_label, matches, relevance
 from services.holodeck.portraits import default_portrait
 from services.holodeck.catalog import (
   CAPTAIN, CARDS, FAMILIES, PROGRAMS, RARITIES, TEAMS, TITLES, family, memberships, name, program_price, rarity_label
@@ -101,6 +105,29 @@ class Screen:
   # A new child has independent menu history. Rebuilds and Back keep this screen's choices.
   picks: dict = field(default_factory=dict, compare=False, repr=False)
 
+  # A search can be sorted independently without replacing the unfiltered order.
+  search_sort: str = ""
+
+  @property
+  def order(self):
+    return (self.search_sort or "relevance") if self.query else self.sort_by
+
+  def search_heading(self):
+    if not self.query:
+      return "Search"
+    return f"Search\n**Active Search • {SEARCH_FIELDS[self.search_by]}:** {discord.utils.escape_markdown(self.query)}"
+
+  def search(self, query, **changes):
+    return replace(self, query=query, search_sort="", page=0, **changes)
+
+  def sort(self, order):
+    if self.query:
+      return replace(self, search_sort=order, page=0)
+    return replace(self, sort_by=order, page=0)
+
+  def score(self, key):
+    return relevance(key, self.query, self.search_by)
+
   @classmethod
   def completion(cls, interaction, message, title, detail):
     link = f"Your results were posted at {message.jump_url}"
@@ -157,11 +184,6 @@ def programs(current):
           for k, (title, _, desc) in PROGRAMS.items()]
 
 
-def character_label(key):
-  group = family(key)
-  return "Peanut Hamper" if group == "Hamper" else group
-
-
 def owned_variants(roster, key):
   return sum(bool(roster.count(k)) for k in FAMILIES[family(key)])
 
@@ -180,21 +202,6 @@ def representatives(roster, keys):
   """Filter by matching variants first, then choose a stable portrait for each character."""
   return [roster.prime.get(group) or default_portrait(group)
           for group in dict.fromkeys(map(family, keys))]
-
-
-def matches(key, query, search_by="all"):
-  if search_by in ("rarity", "series"):
-    return query.strip().casefold() == CARDS[key][search_by].casefold()
-  if search_by != "all":
-    text = CARDS[key][search_by]
-    if search_by == "name":
-      text += " " + character_label(key)
-    return all(word in text.casefold() for word in query.casefold().split())
-  fields = ("character", "name", "series", "traits")
-  text = " ".join([character_label(key), *(CARDS[key][field] for field in fields)]).casefold()
-  ranks = {v.casefold() for v in RARITIES}
-  return all(word == CARDS[key]["rarity"].casefold() if word in ranks else word in text
-             for word in query.casefold().split())
 
 
 def caption(r, k):
@@ -234,7 +241,7 @@ class Hub(PrivateView):
 
     # Include navigation, nested controls and section accessories in Discord's limit.
     remaining = 40 - size(panel.to_component_dict())
-    if remaining < 0:
+    if remaining < 0 and not (self.s.kind == "grid" and self.s.group and not (self.s.side or self.s.slot)):
       # Preserve all controls and the footer. Trim only decorative dividers above it.
       dividers = [item for item in panel.items[:-4] if isinstance(item, discord.ui.Separator)]
       for divider in reversed(dividers[remaining:]):
@@ -281,6 +288,20 @@ class Hub(PrivateView):
     self.panel.add_toggle_row(*nav)
     self.finish_layout()
     return self
+
+  async def on_timeout(self):
+    if self.busy or not self.editor:
+      return
+    # Keep the last screen visible and replace its navigation with a persistent launcher.
+    self.disable_all_items()
+    panel = self.panel
+    if isinstance(panel.items[-1], discord.ui.ActionRow):
+      panel.remove_item(panel.items[-1])
+    reopen = pub.OpenHolodeck()
+    reopen.label = "Session Expired • Open Holodeck"
+    discord.ui.Container.add_item(panel, discord.ui.ActionRow(reopen))
+    with suppress(discord.NotFound):
+      await self.editor(view=pub.public(panel), allowed_mentions=discord.AllowedMentions.none())
 
   async def on_error(self, error, item, interaction):
     if isinstance(error, discord.NotFound) and error.code == 10062:
@@ -331,21 +352,24 @@ class Hub(PrivateView):
     await send(view=pub.notice_card(title, detail, *buttons), ephemeral=True)
 
   async def change(self, i, target):
-    if not i.response.is_done():
-      await i.response.defer()
     try:
-      notice = ""
-      if callable(target):
+      if self.s.kind == "arch" and callable(target):
+        # Running a Program replaces the whole panel with its progress display.
+        await i.response.defer()
         target, notice = await target(i)
-      view = await Hub(i, target, notice).build()
+        await self.swap(i, await Hub(i, target, notice).build())
+      else:
+        async with loading(self, i):
+          notice = ""
+          if callable(target):
+            target, notice = await target(i)
+          await self.swap(i, await Hub(i, target, notice).build())
     except TradeConflict as error:
       self.busy = False
       if self.s.kind == "detail":
         await self.swap(i, await Hub(i, self.s, str(error)).build())
       else:
         await i.followup.send(view=pub.notice_card("Action Unavailable", str(error)), ephemeral=True)
-      return
-    await self.swap(i, view)
 
   def go(self, label, target, style=discord.ButtonStyle.secondary, disabled=False):
     return button(label, partial(self.change, target=target), style, disabled=disabled)
@@ -363,7 +387,6 @@ class Hub(PrivateView):
     select = discord.ui.Select(placeholder=placeholder, options=options)
 
     async def selected(i):
-      await i.response.defer()
       value = i.data["values"][0]
       if remember:
         self.s.picks[placeholder] = value
@@ -384,7 +407,11 @@ class Hub(PrivateView):
 
       async def submit(event):
         if await self.interaction_check(event):
-          await self.change(event, target((field.value or "").strip()))
+          try:
+            await self.change(event, target((field.value or "").strip()))
+          finally:
+            if not self.is_finished():
+              self.busy = False
 
       modal.callback = submit
       await i.response.send_modal(modal)
@@ -427,8 +454,9 @@ class Hub(PrivateView):
         self.panel.add_row(*controls)
       return
     page = min(self.s.page, total - 1)
-    self.panel.add_row(self.go("Previous", replace(self.s, page=page-1), disabled=page == 0),
-                       self.go("Next", replace(self.s, page=page+1), disabled=page+1 == total), *controls)
+    paging = (self.go("Previous", replace(self.s, page=page-1), disabled=page == 0),
+              self.go("Next", replace(self.s, page=page+1), disabled=page+1 == total))
+    self.panel.add_row(*paging, *controls)
     self.panel.add_page_count(page, total)
 
   def share(self, title):
@@ -550,9 +578,6 @@ class Hub(PrivateView):
       "max": "Choose a character to view variants that have reached the final enhancement tier.",
     }[mode]
     info = f"**Universal Upgrade Units:** `{r.universal_enhancements}`"
-    if s.query:
-      info += f"\n**Search • {SEARCH_FIELDS[s.search_by]}:** {discord.utils.escape_markdown(s.query)}"
-    gap = "\n\n" if s.query else "\n"
     if s.group:
       keys = groups.get(s.group, [])
       self.sort_grid(keys)
@@ -560,33 +585,42 @@ class Hub(PrivateView):
       here = keys[page*20:page*20+20]
       primes = set(r.prime.values()).intersection(here)
       prime_hint = "⭐ marks your Prime. " if primes else ""
-      p.add_text(f"## {s.group} • {categories[mode]}\n{info}{gap}Choose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
+      p.add_text(f"## {s.group} • {categories[mode]}\n{info}\nChoose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
       if here:
         self.legend(f"{prime_hint}🟡 counts indicate copies you own.")
         await self.picture("Matching variants", art.roster, here, list(map(name, here)), s.group,
                            art.grid_detail(self.i.user.display_name, len(keys), page), (),
                            {k:r.count(k) for k in here}, primes)
+        if len(keys) > 1:
+          self.sort_menu()
+        if s.query or s.search_by != "all":
+          self.search_controls()
         if len(keys) == 1:
           k = here[0]
           tier = db.ENHANCEMENTS[r.enhancements.get(k, 0)]
           p.add_row(self.go(f"{name(k)} • {tier}", s.child("upgrade", key=k), PRIMARY))
         else:
-          self.sort_menu()
           options = [option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0)]) for k in here]
           self.choose("Choose a Variant", options, lambda k: s.child("upgrade", key=k), label="Variant", remember=False)
         if len(keys) > 20:
           self.pages(len(keys))
       else:
-        p.add_notices("No variants match this category anymore. Go back to choose another character.")
+        if s.query or s.search_by != "all":
+          p.add_notices("No variants match this search.")
+          self.search_controls()
+        else:
+          p.add_notices("No variants match this category anymore. Go back to choose another character.")
       return
-    p.add_text(info + f"{gap}{help_text}\n\n{ENHANCEMENT_SCOPE}")
+    p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
     p.add_row(self.go("Use Universal Upgrade Unit", s.child("unit_picker"), PRIMARY,
                       disabled=not r.universal_enhancements or not any(
                         k != CAPTAIN and r.count(k) and r.enhancements.get(k, 0) < len(db.COSTS)
                         for k in r.copies)))
-    names = sorted(groups, key=str.casefold, reverse=s.sort_by == "alpha_desc")
-    if s.sort_by.startswith("variants_"):
-      names.sort(key=lambda group: len(groups[group]), reverse=s.sort_by == "variants_desc")
+    names = sorted(groups, key=str.casefold, reverse=s.order == "alpha_desc")
+    if s.order == "relevance":
+      names.sort(key=lambda group: min(map(s.score, groups[group])))
+    elif s.order.startswith("variants_"):
+      names.sort(key=lambda group: len(groups[group]), reverse=s.order == "variants_desc")
     page = min(s.page, max(0, (len(names)-1)//20))
     if names:
       self.legend("🔵 counts indicate matching variants.")
@@ -820,56 +854,81 @@ class Hub(PrivateView):
     if not targets:
       p.add_text("No tradable variants remain.")
       return
-    count = sum(value != s.mode for value in targets.values())
     locked = sum(value == "locked" for value in targets.values())
     current = self.r.character_defaults.get(s.group)
-    copy = (f"Set **{TRADE_FLAGS[s.mode]}** for all current and future variants of this character?\n\n"
-               f"**{count} of {len(targets)}** owned variants will change, including any outside your filters. "
-               "You can change individual variants afterward without changing this default.")
+    affected = {k: self.r.count(k) for k, value in targets.items() if value != s.mode}
+    copies = sum(affected.values())
+    effect = {
+      "locked": "Crewmates cannot request these Holos.",
+      "spares": "Crewmates can request duplicates only. You keep one copy of each variant.",
+      "open": "Crewmates can request your last copy. You still approve each trade.",
+    }[s.mode]
+    unit = "Holo" if copies == 1 else "Holos"
+    p.add_text(f"Set **{TRADE_FLAGS[s.mode]}** for all current and future variants?\n{effect}\n\n"
+               f"**{copies} owned {unit}** affected • **{len(affected)} of {len(targets)}** owned variants will change.\n"
+               "This includes variants outside your filters. You can override individual variants later.")
     preference = self.r.wishlist_trade
     if s.mode != "locked" and preference not in ("defaults", s.mode):
       p.add_text(f"-# New Wishlist matches will use {TRADE_FLAGS[preference]}.")
     if s.mode != "locked" and locked:
       p.add_notices(f"⚠️ This will unlock **{locked}** previously locked variant(s).")
-    if s.mode == "open":
-      p.add_notices("Crewmates can request your last copy. You still approve each trade.")
-    apply = self.update(s.back, "character_trade", group=s.group, value=s.mode, expected=targets, expected_default=current)
-    p.add_row(self.go("Apply to Current and Future Variants", apply, PRIMARY, not count and current == s.mode))
+    apply = self.update(s.back, "character_trade", group=s.group, value=s.mode, expected=targets,
+                        expected_default=current, expected_counts=affected)
+    p.add_row(self.go("Apply to Current and Future Variants", apply, PRIMARY, not affected and current == s.mode))
 
-  def search_controls(self, has_fields=True):
+  def search_controls(self, has_fields=True, *, compact_clear=False):
     s, p = self.s, self.panel
+    reset = s.search("", search_by="all", picks={})
     if has_fields:
-      self.choose("Search By", [option(k, f"Search By • {label}" if k == s.search_by else label,
-                                      selected=k == s.search_by) for k, label in SEARCH_FIELDS.items()],
-                  lambda field: replace(s, search_by=field, query=s.query if field == s.search_by else "", page=0),
-                  label="Search", remember=False)
-    clear = self.go("Clear", replace(s, query="", page=0, search_by="all", picks={}),
-                    disabled=not s.query and s.search_by == "all")
+      fields = [option(k, f"Search By • {label}" if k == s.search_by else label,
+                       selected=k == s.search_by) for k, label in SEARCH_FIELDS.items()]
+      if compact_clear and s.search_by not in ("series", "rarity") and (s.query or s.search_by != "all"):
+        fields.append(option("clear_search", "Clear Search", "Return to All Fields"))
+
+      def select_field(field):
+        if field == "clear_search":
+          return reset
+        return s if field == s.search_by else s.search("", search_by=field)
+
+      self.choose("Search By", fields, select_field, label=s.search_heading(), remember=False)
+    clear = self.go("Clear", reset, disabled=not s.query and s.search_by == "all")
     if s.search_by in ("series", "rarity"):
       if s.search_by == "series":
         series = sorted({card["series"] for card in CARDS.values()})
         choices = [(code, f"{code} - {SERIES_NAMES[code]}") for code in series]
       else:
         choices = [(rank, rarity_label(rank)) for rank in RARITIES]
-      self.choose(f"Choose a {SEARCH_FIELDS[s.search_by]}", [
-        option(value, label, selected=value == s.query) for value, label in choices
-      ], lambda value: replace(s, query=value, page=0), remember=False, compact=True)
-      discord.ui.Container.add_item(p, discord.ui.ActionRow(clear))
+      # Multi-page Character Details needs the two components used by a standalone Clear row.
+      options = [option(value, label, selected=value == s.query) for value, label in choices]
+      if compact_clear:
+        options.insert(0, option("clear_search", "Clear Search", "Return to All Fields"))
+      self.choose(f"Choose a {SEARCH_FIELDS[s.search_by]}", options,
+                  lambda value: reset if value == "clear_search" else s.search(value),
+                  remember=False, compact=True)
+      if not compact_clear:
+        discord.ui.Container.add_item(p, discord.ui.ActionRow(clear))
     else:
       label = SEARCH_FIELDS[s.search_by] if s.search_by != "all" else "Name, series, trait, or rarity"
-      search = self.prompt("Search", label, s.query, lambda q: replace(s, page=0, query=q))
+      search = self.prompt("Search", label, s.query, s.search)
       if not has_fields:
-        p.add_separator()
-      discord.ui.Container.add_item(p, discord.ui.ActionRow(clear, search))
+        p.add_notices(f"-# {s.search_heading()}")
+      controls = [search] if compact_clear else [clear, search]
+      discord.ui.Container.add_item(p, discord.ui.ActionRow(*controls))
 
-  def sort_grid(self, keys):
+  def sort_grid(self, keys, groups=None):
     """Sort the complete filtered list before slicing pages."""
-    order = self.s.sort_by
+    order = self.s.order
     if order == "recent" and self.s.mode == "recent":
       return
     grouped = self.s.by_character and self.s.mode not in ("favorites", "recent")
     label = character_label if grouped or self.s.kind == "wishlist" else name
     keys.sort(key=lambda k: label(k).casefold(), reverse=order == "alpha_desc")
+    if order == "relevance":
+      # The representative portrait may be a Prime outside the filtered results.
+      if groups:
+        keys.sort(key=lambda k: min(map(self.s.score, groups[family(k)])))
+      else:
+        keys.sort(key=self.s.score)
     if self.s.by_character and order.startswith("variants_"):
       keys.sort(key=lambda k: owned_variants(self.r, k), reverse=order == "variants_desc")
     if order.startswith("rarity_"):
@@ -891,9 +950,11 @@ class Hub(PrivateView):
       orders.update(rarity_desc="Rarity (High → Low)", rarity_asc="Rarity (Low → High)")
     if s.mode == "recent":
       orders["recent"] = "Newest First"
-    options = [option(k, f"Sort By • {label}" if k == s.sort_by else label, selected=k == s.sort_by)
+    if s.query:
+      orders = {"relevance": "Relevance", **orders}
+    options = [option(k, f"Sort By • {label}" if k == s.order else label, selected=k == s.order)
                for k, label in orders.items()]
-    self.choose("Sort By", options, lambda order: replace(s, sort_by=order, page=0),
+    self.choose("Sort By", options, s.sort,
                 label=None if compact else "Sorting", remember=False, compact=compact)
 
   def collection_gallery(self, title):
@@ -980,7 +1041,7 @@ class Hub(PrivateView):
       members = FAMILIES[s.group]
       owned = sum(bool(r.count(k)) for k in members)
       help_text = ("Your Prime represents this character "
-                   "on your Roster and in Bridge positions set to Follow Prime.")
+                   "on your Roster and in Bridge Crew and Dustbuster Club positions set to Follow Prime.")
       if r.character_targets(s.group):
         help_text += "\n\nChoose a variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future variants."
         if s.group in r.character_defaults:
@@ -992,7 +1053,7 @@ class Hub(PrivateView):
         "missing": "Variants you don't own. Choose a Holo to view its card or add it to your Wishlist.",
         "spares": "Variants you own more than once.",
         "recent": "Recent acquisitions appear once per Variant.",
-        "favorites": "Fill Recommended skips the last copy of each Favorite. Select an owned Holo to change its Favorite status.",
+        "favorites": "Fill Recommended skips every copy of a Favorite. Select an owned Holo to change its Favorite status.",
         "archive": "Every variant you've collected, including Holos you've since traded away.",
         "catalog": "Browse every Holo. Select one to see its card and collection status.",
       }[s.mode]
@@ -1006,8 +1067,6 @@ class Hub(PrivateView):
     elif s.side:
       help_text += "\n\nSearch by name, series, trait, or rarity. Combine terms like `Kirk Rare` to narrow the results."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
-    if s.query:
-      help_text += f"\n\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
     if roster:
       heading = "Characters" if characters else "All Variants"
       if s.program_pool or s.mode in ("favorites", "recent"):
@@ -1067,9 +1126,12 @@ class Hub(PrivateView):
           keys.append(preferred if preferred in members else min(members, key=lambda k: RARITIES.index(CARDS[k]["rarity"])))
       else:
         keys = representatives(r, eligible)
-    self.sort_grid(keys)
+    self.sort_grid(keys, grouped)
     page = min(s.page, max(0, (len(keys)-1)//GRID_SIZE))
     here = keys[GRID_SIZE*page:GRID_SIZE*(page+1)]
+    if s.group and not (s.side or s.slot) and self.notice:
+      help_text += "\n\n" + self.notice
+      self.notice = ""
     p.add_text(help_text)
     help_item = p.items[-1]
     if s.side and selected:
@@ -1150,8 +1212,17 @@ class Hub(PrivateView):
       await self.picture("No Results", art.no_results)
     if s.group and not (s.side or s.slot):
       p.add_text(character_summary(r, FAMILIES[s.group][0]))
+    manage = s.group and not (s.side or s.slot or s.wish_browse)
+    actions = []
+    if manage:
+      can_manage = any(r.count(k) or k in r.favorites for k in members)
+      actions.append(self.go("Character Favorites", s.child("character_favorites", group=s.group),
+                             disabled=not can_manage))
+      if wishlist.missing(r, s.group):
+        actions.append(self.go("Character Wishlist", s.child("wish_find", group=s.group)))
+      discord.ui.Container.add_item(p, discord.ui.ActionRow(*actions))
     if database:
-      toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc")
+      toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("Browse All Variants" if characters else "Browse By Character", toggle, PRIMARY))
     if roster and not s.wish_browse:
       def select_category(mode):
@@ -1160,7 +1231,7 @@ class Hub(PrivateView):
           order = "recent"
         elif mode == "favorites" or s.mode in ("favorites", "recent"):
           order = "alpha_asc"
-        return replace(s, mode=mode, page=0, sort_by=order)
+        return replace(s, mode=mode, page=0, sort_by=order, search_sort="" if mode != s.mode else s.search_sort)
 
       self.choose("Choose a Category", [option(k, v, selected=k == s.mode) for k, v in categories.items()],
                   select_category, label="Category", remember=False)
@@ -1202,7 +1273,10 @@ class Hub(PrivateView):
         info += f" • {TRADE_FLAGS[r.flags.get(k, 'spares')]} • {r.available(k)} of {r.count(k)} requestable"
       return option(k, name(k), match + info)
 
-    self.search_controls(has_fields)
+    crowded = (manage and len(keys) > GRID_SIZE and len(actions) == 2 and s.back and s.back.back
+               and any(r.count(k) for k in here) and r.character_targets(s.group))
+    self.search_controls(has_fields, compact_clear=bool(manage and len(keys) > GRID_SIZE and
+                                                        (crowded or s.search_by in ("series", "rarity"))))
     if s.side and characters and len(selected) < db.MAX_VARIANTS:
       pool = [k for k in eligible if k not in selected]
       if s.draft.mutual:
@@ -1220,7 +1294,6 @@ class Hub(PrivateView):
           option(str(n), f"{n} random Holo{'s' if n > 1 else ''}", "One copy per variant from the filtered results")
           for n in range(1, count + 1)
         ], pick_random, remember=False)
-    manage = s.group and not (s.side or s.slot or s.wish_browse)
     label = "Character" if characters else "Manage Variants" if manage else "Variant"
     self.choose("Choose a Character" if characters else "Choose a Variant", [choice(k) for k in here], detail,
                 label=label, remember=False)
@@ -1228,16 +1301,43 @@ class Hub(PrivateView):
       prime = r.prime.get(s.group)
       self.choose("Choose your Prime", [option(k, ("⭐ " if k == prime else "") + name(k), rarity_label(CARDS[k]["rarity"]))
                   for k in here if r.count(k)], lambda k: self.update(s, "prime", key=k), remember=False, compact=True)
-    actions = []
-    if manage and wishlist.missing(r, s.group):
-      actions.append(self.go("Character Wishlist", s.child("wish_find", group=s.group)))
     if manage and r.character_targets(s.group):
       self.choose("Trade Availability • Current and Future Variants", [option(k, label) for k, label in TRADE_FLAGS.items()],
                   lambda value: s.child("confirm_character", group=s.group, mode=value), remember=False, compact=True)
     if here and (s.owned_only or s.group) and not (s.slot or s.side or s.wish_browse):
       self.shared_keys = tuple(keys)
       self.post_title = title
-    self.pages(len(keys), *actions)
+    self.pages(len(keys), per_page=GRID_SIZE)
+
+  async def character_favorites(self):
+    s, p, r = self.s, self.panel, self.r
+    members = FAMILIES[s.group]
+    character = character_label(members[0])
+    pub.heading(p, f"{character} • Character Favorites")
+    owned = {k for k in members if r.count(k)}
+    saved = set(members).intersection(r.favorites)
+    keys = sorted(owned | saved, key=lambda k: (name(k).casefold(), k))
+    page = min(s.page, max(0, (len(keys) - 1) // GRID_SIZE))
+    here = keys[page * GRID_SIZE:(page + 1) * GRID_SIZE]
+    message = (f"👑 **{len(owned & saved)} of {len(owned)} owned variants favorited**\n"
+               "Favorite All includes every currently owned variant across all pages and filters. "
+               "Clear Favorites removes every favorite for this character.")
+    if saved - owned:
+      message += f"\n**{len(saved - owned)}** previously owned favorites will also be cleared."
+    p.add_text(message)
+    if here:
+      descriptions = [name(k) + (" • Favorite" if k in saved else "") for k in here]
+      await self.picture(", ".join(descriptions), art.roster, here, list(map(name, here)), character,
+                         f"Favorites / Page {page+1}", saved - owned, None, (), (), None, None,
+                         art.VARIANT_BLUE, saved)
+      self.choose("Choose a Variant", [
+        option(k, name(k), "👑 Favorite" if k in saved else "Owned") for k in here
+      ], lambda k: s.child("detail", key=k), label="Variant", remember=False)
+    change = partial(self.update, replace(s, page=0), "character_favorites", group=s.group,
+                     expected=(owned, saved))
+    p.add_row(self.go("Favorite All", change(value=True), PRIMARY, disabled=not (owned - saved)),
+              self.go("Clear Favorites", change(value=False), disabled=not saved))
+    self.pages(len(keys), per_page=GRID_SIZE)
 
   async def detail(self):
     s, p, r = self.s, self.panel, self.r
@@ -1300,7 +1400,7 @@ class Hub(PrivateView):
                    else s.child("grid", mode="catalog", group=group, owned_only=False))
       details = self.go("Character Details", character)
       if owned:
-        actions.append(details)
+        actions.insert(0, details)
       else:
         p.add_row(details)
     self.post_title = name(key)
@@ -1331,17 +1431,24 @@ class Hub(PrivateView):
   async def assignments(self):
     s, r, p = self.s, self.r, self.panel
     db.require(r.count(s.key), "This Holo is no longer in your Roster.")
-    pub.heading(p, name(s.key))
-    p.add_text("Choose a position to review the assignment. Select the current position to manage or clear it.")
+    pub.heading(p, "Manage Assignments")
+    p.add_text(f"## {character_label(s.key)}")
+    p.add_separator()
+    await self.picture(name(s.key), art.single, s.key, await art.owner_plate(self.i.user))
+    p.add_notices("Choose a position to review an assignment. Clear Position removes this Holo from that team.")
     for team in ("bridge", "club"):
+      current = r.assigned_slot(team, s.key)
       crew = s.child("crew", team=team)
+
       def choose_position(slot, crew=crew):
-        if r.assigned_slot(crew.team, s.key) == slot:
-          return crew.child("position", team=crew.team, slot=slot)
         return crew.child("assignment", team=crew.team, slot=slot, key=s.key)
+
       self.choose(TITLES[team], [
-        option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[team], r.lineup(team))
-      ], choose_position, remember=False)
+        option(slot, slot, name(k) if k else "Open", selected=slot == current)
+        for slot, k in zip(TEAMS[team], r.lineup(team))
+      ], choose_position, label=TITLES[team], remember=False)
+      clear = self.update(s, "seat", team=team, slot=current, expected_key=s.key)
+      discord.ui.Container.add_item(p, discord.ui.ActionRow(self.go("Clear Position", clear, disabled=not current)))
 
   async def crew(self):
     s, p, r = self.s, self.panel, self.r
@@ -1359,7 +1466,7 @@ class Hub(PrivateView):
     await self.section_header(TITLES[team])
     p.add_text("Different variants of a character can serve together. Each variant can occupy one station. "
                "Use View Layout to preview your group portrait before posting." if team == "bridge"
-               else "Choose a position to add, move, or remove a favorite. Different variants of the same character can join the Club.")
+               else "Pin a variant or follow its Prime. Different variants of the same character can join the Club.")
     p.add_separator()
     await self.picture(TITLES[team], art.cast, team, keys, self.i.user.display_name, custom, keys=keys)
     placeholder = "Choose a Position" if team == "club" else "Choose a position"
@@ -1383,15 +1490,10 @@ class Hub(PrivateView):
     if not key:
       p.add_text("This position is open. Choose a Holo from your collection to fill it.")
     else:
-      if s.team == "bridge":
-        status = "Pinned variant" if r.teams[s.team][s.slot]["pin"] else "Follows Prime"
-        p.add_text(f"**{name(key)}**\n\n-# {status}")
-        p.add_text("Select **Choose Holo**, then pick a Holo to pin a variant or follow its Prime. "
-                   "You can also swap stations or clear this assignment.")
-      else:
-        p.add_text(f"**{name(key)}**")
-        p.add_text("Choose another Holo to replace this one, swap positions, or clear the assignment. Your collection stays intact.")
-        p.add_text("Pinned variant")
+      status = "Pinned variant" if r.teams[s.team][s.slot]["pin"] else "Follows Prime"
+      p.add_text(f"**{name(key)}**\n\n-# {status}")
+      p.add_text("Select **Choose Holo** to pin a variant or follow its Prime. "
+                 "You can also swap positions or clear this assignment.")
       await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user))
     self.choose("Swap positions", [option(slot, slot, name(k) if k else "Open") for slot,k in zip(slots, keys)
                                    if slot != s.slot and (key or k)],
@@ -1409,14 +1511,11 @@ class Hub(PrivateView):
       p.add_notices(f"**{s.slot}** is currently occupied by **{name(current_key)}**.")
     assign = partial(self.update, s.ancestor("crew"), "seat", team=s.team, slot=s.slot, key=s.key)
     choices = [("Pin This Variant", True, s.key)]
-    if s.team == "bridge":
-      p.add_text("**Pin This Variant** keeps this exact Holo at the station. **Follow Prime** updates the assignment when you change this character's Prime.")
-      prime = self.r.prime.get(family(s.key))
-      if prime:
-        p.add_text(f"**Current Prime:** {name(prime)}")
-        choices.append(("Follow Prime", False, prime))
-    else:
-      p.add_text("Pin this variant to keep it in the Club even if your Prime changes.")
+    p.add_text("**Pin This Variant** keeps this exact Holo in the position. **Follow Prime** updates the assignment when you change this character's Prime.")
+    prime = self.r.prime.get(family(s.key))
+    if prime:
+      p.add_text(f"**Current Prime:** {name(prime)}")
+      choices.append(("Follow Prime", False, prime))
 
     controls = []
     current = self.r.lineup(s.team)[TEAMS[s.team].index(s.slot)]

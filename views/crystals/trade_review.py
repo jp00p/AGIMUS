@@ -5,6 +5,8 @@ from pathlib import Path
 from views.shared.components import BadgeContainer
 import discord
 
+from views.shared.loading import show_loading
+
 from common.db import get_user
 from common.logs import logger
 from views.crystals.components import ART, OpenCrystalHub, PrivateView, destination, directions, rarity_label
@@ -108,7 +110,7 @@ class TradeControls(PrivateView):
   async def interaction_check(self, interaction):
     if not await super().interaction_check(interaction):
       return False
-    await interaction.response.defer()
+    await show_loading(self, interaction)
     self.target = await destination(interaction, self.command)
     if not self.target:
       await self.return_to(interaction, "hub")

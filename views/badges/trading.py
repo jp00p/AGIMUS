@@ -4,6 +4,8 @@ from functools import partial
 
 import discord
 
+from views.shared.loading import loading_page
+
 from queries.trade import db_get_active_requestor_trade, db_get_trade_offered_badge_instances, db_get_trade_requested_badge_instances, save_badge_selections
 from queries.trade_transactions import TradeConflict
 from queries.wishlist_trades import MAX_BADGES_PER_SIDE
@@ -242,8 +244,8 @@ class TradeDraftView(PrivateControls, discord.ui.DesignerView):
     choices = replace(self.choices, side="", **{side: kept + picked})
     await self.go(interaction, choices=choices, page=0, query="")
 
+  @loading_page
   async def go(self, interaction, *, choices=None, query=None, page=None):
-    await interaction.response.defer()
     choices = choices or self.choices
     tiers = await self.shared_tiers(self.user_id, self.partner.id)
     if choices.tier not in tiers:

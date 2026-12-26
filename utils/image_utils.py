@@ -23,14 +23,14 @@ from common import THREAD_POOL
 from common.logs import logger
 from queries.badge_info import db_get_badge_info_by_name, db_get_max_badge_count
 from queries.badge_instances import db_get_badge_instances_count_for_user
-from utils.animation_cache import (
+from rendering.animation_cache import (
   get_cached_crystal_replicator_animation_path,
   save_cached_crystal_replicator_animation,
 )
-from utils.badge_cache import get_cached_base_badge_canvas
-from utils.crystal_effects import apply_crystal_effect
+from rendering.badges.cache import get_cached_base_badge_canvas
+from rendering.crystals.crystal_effects import apply_crystal_effect
 from utils.database import AgimusDB, AgimusTransactionDB
-from utils.encode_utils import encode_webp
+from rendering.encoding import encode_webp
 from services.badges.prestige import PRESTIGE_THEMES, PRESTIGE_TIERS
 from utils.thread_utils import threaded_image_open
 

@@ -7,7 +7,8 @@ from common.channel_utils import get_channel_id
 from queries import holodeck as db
 from queries.trade_transactions import TradeConflict
 from rendering.holodeck import cards as art
-from services.holodeck.catalog import CARDS, CAPTAIN, PROGRAMS, name, rarity_label
+from services.holodeck.catalog import CARDS, CAPTAIN, PROGRAMS, family, name, rarity_label
+from services.holodeck.search import character_label
 from views.shared.components import BadgeContainer
 
 GOLD = 0xFFCB59
@@ -46,34 +47,39 @@ class OpenHolodeck(discord.ui.Button):
 
 
 class Inspect(discord.ui.Button):
-  def __init__(self, key=None):
+  def __init__(self, key=None, *, characters=False):
+    self.characters = characters
     # Reserve a range separate from numeric badge component IDs on Echelon cards.
-    super().__init__(label="Holo Details", custom_id="agimus:holodeck:view",
+    super().__init__(label="Character Details" if characters else "Holo Details",
+                     custom_id="agimus:holodeck:character" if characters else "agimus:holodeck:view",
                      id=1000000 + int(CARDS[key]["archetype_id"]) if key else None)
 
   async def callback(self, interaction):
     await interaction.response.defer(ephemeral=True, invisible=False)
     component = interaction.message.get_component(self.custom_id)
     number = component.id if component else None
-    await inspect_holo(interaction, INDEX.get((number or 0) - 1000000))
+    await inspect_holo(interaction, INDEX.get((number or 0) - 1000000), characters=self.characters)
 
 
 class InspectMany(discord.ui.Select):
-  def __init__(self, keys=()):
-    super().__init__(placeholder="Holo Details • Choose a Holo", custom_id="agimus:holodeck:inspect",
-                     options=[discord.SelectOption(label=name(k), value=k) for k in dict.fromkeys(keys)])
+  def __init__(self, keys=(), *, characters=False):
+    self.characters = characters
+    label = character_label if characters else name
+    super().__init__(placeholder="Character Details • Choose a Character" if characters else "Holo Details • Choose a Holo",
+                     custom_id="agimus:holodeck:inspect_character" if characters else "agimus:holodeck:inspect",
+                     options=[discord.SelectOption(label=label(k), value=k) for k in dict.fromkeys(keys)])
 
   async def callback(self, interaction):
     await interaction.response.defer(ephemeral=True, invisible=False)
-    await inspect_holo(interaction, interaction.data["values"][0])
+    await inspect_holo(interaction, interaction.data["values"][0], characters=self.characters)
 
 
-def details_controls(panel, keys, *controls):
+def details_controls(panel, keys, *controls, characters=False):
   keys = list(dict.fromkeys(keys))
   if len(keys) > 1:
-    panel.add_row(InspectMany(keys))
+    panel.add_row(InspectMany(keys, characters=characters))
   elif keys:
-    controls = (Inspect(keys[0]), *controls)
+    controls = (Inspect(keys[0], characters=characters), *controls)
   panel.add_row(*controls)
 
 
@@ -85,14 +91,21 @@ def notice_card(title, message, *buttons):
   return public(panel)
 
 
-async def inspect_holo(interaction, key, *, wishlist=False):
+async def inspect_holo(interaction, key, *, wishlist=False, characters=False):
   try:
-    await open_details(interaction, key, wishlist)
+    if characters and key in CARDS:
+      from .hub import Hub, Screen
+      screen = Screen().child("grid", mode="catalog", group=family(key))
+      view = await Hub(interaction, screen).build()
+      await view.display(interaction)
+    else:
+      await open_details(interaction, key, wishlist)
   except Exception:
     # A successful write can precede a rendering or attachment error.
     message = ("Check your Wishlist before adding this Holo again." if wishlist
                else "Open the Holodeck to browse your Roster or the Database.")
-    await interaction.edit_original_response(view=notice_card("Holo Details Unavailable", message), attachments=[])
+    title = "Character Details Unavailable" if characters else "Holo Details Unavailable"
+    await interaction.edit_original_response(view=notice_card(title, message), attachments=[])
     raise
 
 
@@ -202,7 +215,9 @@ def persistent_controls():
   grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
   return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
-                                 discord.ui.ActionRow(Turn(-1), Turn(1)), timeout=None)
+                                 discord.ui.ActionRow(InspectMany([CAPTAIN], characters=True)),
+                                 discord.ui.ActionRow(GridPicker([discord.SelectOption(label="Grid", value="00000")], characters=True)),
+                                 discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True)), timeout=None)
 
 
 def summary(item):

@@ -39,7 +39,31 @@ def persistent_controls():
                                  discord.ui.ActionRow(RewardPage("buffer"), RewardPage("orchid")), timeout=None)
 
 
-def public_report(embed, filenames):
-  card = report_card(embed, filenames)
+def grid_caption(request):
+  """Describe only the filters applied by the current public report."""
+  parts = []
+  if request.action == "collection":
+    if request.filter:
+      parts.append(f"Filter: {request.filter.title()}")
+    if request.sortby:
+      order = request.sortby.replace("_", " ").title()
+      parts.append(f"Sort By: {order}")
+  elif request.action == "unowned":
+    parts.append("Filter: Missing Badges")
+  elif request.action in ("sets", "completion") and request.category:
+    category = request.category.replace("_", " ").title()
+    parts.append(f"Category: {category}")
+    if request.action == "sets" and request.selection:
+      parts.append(f"Set: {request.selection}")
+  elif request.action == "tagged" and request.selection:
+    parts.append(f"Tag: {request.selection}")
+  if not parts:
+    return ""
+  line = " • ".join(" ".join(part.split()) for part in parts)
+  return "-# " + discord.utils.escape_mentions(discord.utils.escape_markdown(line))
+
+
+def public_report(embed, filenames, request):
+  card = report_card(embed, filenames, caption=grid_caption(request))
   card.add_row(OpenBadgeHub())
   return discord.ui.DesignerView(card, timeout=None, store=False)

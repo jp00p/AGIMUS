@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import discord
 
 from common.db import get_user
+from views.shared.loading import show_loading
 from queries import crystal_auto_attach as auto
 from services.crystals.auto_attach import BadgeSet
 from views.crystals import rules as sets
@@ -57,7 +58,7 @@ async def category(view: CrystalHubView, interaction, value):
 
 
 async def rules(view: CrystalHubView, interaction):
-  await interaction.response.defer()
+  await show_loading(view, interaction)
   if not await permitted(interaction, ACCESS["rules"]):
     await view.move(interaction, view.screen, directions(ACCESS["rules"]))
     return
@@ -66,7 +67,7 @@ async def rules(view: CrystalHubView, interaction):
 
 
 async def open_set(view: CrystalHubView, interaction, name):
-  await interaction.response.defer()
+  await show_loading(view, interaction)
   screen = view.screen
   if not await permitted(interaction, ACCESS["sets"]) or screen.prestige not in await unlocked_prestige_tiers(view.user.id):
     await view.return_to(interaction, "auto", notice="Choose an available set.")

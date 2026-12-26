@@ -1,6 +1,8 @@
 """Browse the badge catalog and apply tags one badge at a time."""
 import discord
 
+from views.shared.loading import loading
+
 from views.badges.hub import send_badge_confirmation
 from queries.badge_tags import (
   db_clear_last_carousel_badge_info,
@@ -147,6 +149,7 @@ class CarouselView(discord.ui.DesignerView):
     super().__init__(timeout=180)
     self.cog = cog
     self.user_discord_id = user_discord_id
+    self.moving = False
     self.user_tags = user_tags
     self.tag_ids = [t['id'] for t in tag_data]
     self.auto_lock = auto_lock
@@ -171,10 +174,17 @@ class CarouselView(discord.ui.DesignerView):
       target = self.index + offset
       control = discord.ui.Button(label=label, disabled=not 0 <= target < len(self.catalog))
       async def move(ix, target=target):
-        await ix.response.defer()
-        await cog.open_carousel(ix, "browse", self.auto_lock, badge_id=self.catalog[target]["id"])
-        await ix.delete_original_response()
-        self.stop()
+        if self.moving or self.is_finished() or ix.user.id != self.user_discord_id:
+          await ix.response.defer()
+          return
+        self.moving = True
+        try:
+          async with loading(self, ix):
+            await cog.open_carousel(ix, "browse", self.auto_lock, badge_id=self.catalog[target]["id"])
+            await ix.delete_original_response()
+            self.stop()
+        finally:
+          self.moving = False
       control.callback = move
       if offset == -1:
         previous = control

@@ -22,6 +22,7 @@ ACTIVE = {r["id"]: r for r in DEFINITIONS if r["approved"] is True}
 # A changed approval list or rule requires another history pass. Copy edits do not.
 RULES = sorted((key, row["kind"], row["value"]) for key, row in ACTIVE.items())
 HISTORY_RECEIPT = "public-achievements:" + hashlib.sha256(json.dumps(RULES).encode()).hexdigest()
+BRIDGE_PAIRS = {key: set(row["value"]) for key, row in ACTIVE.items() if row["kind"] == "bridge_pair"}
 TOTALS = {"program": {"runs", "programs"}, "trade_complete": {"trades", "partners"}, "received": {"matches"}}
 
 
@@ -49,6 +50,9 @@ def snapshot(roster):
                mixed=len(series)==9, same=len(bridge)==9 and len(series)==1,
                clones=len(club)==6 and len(set(map(family,club)))==1,
                uniform=len(club)==6 and len({CARDS[k]["rarity"] for k in club})==1)
+  for key, pair in BRIDGE_PAIRS.items():
+    if pair.issubset(bridge):
+      facts["bridge_pair", key] = True
   for team, lineup, size in (("bridge",bridge,9),("club",club,6)):
     facts["seat",team] = bool(lineup)
     facts["full",team] = len(lineup)==size
@@ -95,6 +99,8 @@ def event(kind, d):
 
 def qualifies(row, facts):
   kind, value = row["kind"], row["value"]
+  if kind == "bridge_pair":
+    return facts.get(("bridge_pair", row["id"]), False)
   if kind == "set":
     return "keys" in facts and facts["keys"].issuperset(value)
   if kind == "subset":
@@ -163,6 +169,9 @@ def replay(roster, events, facts):
       facts["owned"] = max(facts["owned"], state.pop("owned"))
       for metric,hit in state.items():
         if hit and not facts.get(metric):
+          if isinstance(metric, tuple) and metric[0] == "bridge_pair":
+            facts[metric] = True
+            continue
           team = metric[1] if isinstance(metric,tuple) else "club" if metric in ("clones","uniform") else "bridge"
           pictures[metric] = [k for k in past.lineup(team) if k in CARDS]
         if hit:
@@ -220,6 +229,8 @@ def artwork(row, roster, kind=None, details=None):
     if kind == "enhancement":
       return [details["symbol"]]
     return [key for key, tier in roster.enhancements.items() if tier >= value and key in CARDS][:1]
+  if rule == "bridge_pair":
+    return value
   if rule == "group":
     keys = []
     for group in value:

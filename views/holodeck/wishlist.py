@@ -86,6 +86,8 @@ async def variants(view, keys, title, *, program_menu=None):
   page, here = page_items(view, keys)
   if not here:
     await view.picture("No Results", art.no_results)
+    if s.query or s.search_by != "all":
+      view.search_controls()
     return
   wishes = {k for k in here if r.wants(k)}
   if wishes:
@@ -100,6 +102,8 @@ async def variants(view, keys, title, *, program_menu=None):
   if program_menu:
     program_menu()
   view.sort_menu(compact=program_menu is not None)
+  if s.query or s.search_by != "all":
+    view.search_controls()
   view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                 for k in here], lambda k: s.child("detail", key=k), label="Variant", remember=False)
   if len(keys) > 20:
@@ -114,7 +118,7 @@ def character_screen(screen, key, **filters):
 
 
 async def find(view):
-  from .hub import SEARCH_FIELDS, matches
+  from .hub import matches
   s, r, p = view.s, view.r, view.panel
   group = s.group
   pool = missing(r, group)
@@ -125,14 +129,10 @@ async def find(view):
   if not pool:
     p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
     return
-  if s.query:
-    summary += f"\n**Active search • {SEARCH_FIELDS[s.search_by]}**: {discord.utils.escape_markdown(s.query)}"
   if summary:
     p.add_text(summary.strip())
   await variants(view, [k for k in pool if not s.query or matches(k, s.query, s.search_by)], "Missing Variants")
   actions = []
-  if s.query:
-    actions.append(view.go("Clear Filters", replace(s, query="", search_by="all", page=0, picks={})))
   any_saved = "any:" + group in r.wishes
   all_saved = "missing:" + group in r.wishes
   hints = []

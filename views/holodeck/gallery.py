@@ -4,8 +4,10 @@ from dataclasses import dataclass
 
 import discord
 
+from views.shared.loading import loading
+
 from rendering.holodeck import cards as art
-from services.holodeck.catalog import CARDS, name
+from services.holodeck.catalog import CARDS
 from views.shared.components import BadgeContainer
 from . import public as pub
 
@@ -17,19 +19,31 @@ ACTIVE = OrderedDict()
 
 
 class GridPicker(discord.ui.Select):
-  def __init__(self, options):
-    super().__init__(placeholder="Holo Details • Choose a grid", options=options,
-                     custom_id="agimus:holodeck:grid_picker")
+  def __init__(self, options, *, characters=False):
+    self.characters = characters
+    title = "Character Details" if characters else "Holo Details"
+    super().__init__(placeholder=f"{title} • Choose a grid", options=options,
+                     custom_id="agimus:holodeck:character_grid" if characters else "agimus:holodeck:grid_picker")
 
   async def callback(self, interaction):
     value = interaction.data["values"][0]
     keys = [pub.INDEX.get(int(value[i:i+5], 16)) for i in range(0, len(value), 5)]
     keys = [k for k in keys if k]
+    # Older character galleries shared the variant picker ID and identified their counts in the legend.
+    characters = self.characters or any(
+      isinstance(item, discord.TextDisplay) and "🔵 counts indicate distinct variants owned." in item.content
+      for container in interaction.message.components if isinstance(container, discord.Container)
+      for item in container.walk_components()
+    )
+    if len(keys) == 1:
+      await interaction.response.defer(ephemeral=True, invisible=False)
+      await pub.inspect_holo(interaction, keys[0], characters=characters)
+      return
     panel = BadgeContainer(color=pub.GOLD)
-    pub.heading(panel, "Holo Details")
+    pub.heading(panel, "Character Details" if characters else "Holo Details")
     if not keys:
       panel.add_text("This grid is no longer in the catalog.")
-    pub.details_controls(panel, keys, pub.OpenHolodeck())
+    pub.details_controls(panel, keys, pub.OpenHolodeck(), characters=characters)
     await interaction.response.send_message(view=pub.public(panel), ephemeral=True)
 
 
@@ -47,15 +61,18 @@ class Turn(discord.ui.Button):
                                               ephemeral=True)
       return
     target = gallery.page + self.step
-    await interaction.response.defer()
-    if ACTIVE.get(message.id) is not gallery or gallery.busy or target != gallery.page + self.step or not 0 <= target < gallery.total:
+    if gallery.busy or not 0 <= target < gallery.total:
+      await interaction.response.defer()
       return
     ACTIVE.move_to_end(message.id)
     gallery.busy = True
     try:
-      payload = await gallery.render(target)
-      await interaction.edit_original_response(attachments=[], **payload)
-      gallery.page = target
+      panel = discord.ui.Container.from_component(message.components[0])
+      current = discord.ui.DesignerView(panel, timeout=None, store=False)
+      async with loading(current, interaction):
+        payload = await gallery.render(target)
+        await interaction.edit_original_response(attachments=[], **payload)
+        gallery.page = target
     finally:
       gallery.busy = False
 
@@ -89,6 +106,7 @@ class Gallery:
     panel.add_text(f"**Shared by {self.owner}**")
     panel.add_separator()
     files, media, options = [], [], []
+    characters = grids[0][8] is not None
     legend = []
     for number, args in enumerate(grids, start + 1):
       keys, labels, _, _, missing, counts, primes, _, variants = args
@@ -97,11 +115,11 @@ class Gallery:
       filename = f"holos-{number}.{extension}"
       files.append(pub.file(data, filename))
       media.append(discord.MediaGalleryItem(url=f"attachment://{filename}",
-                   description=f"Grid {number} • {', '.join(map(name, keys))}"[:1024]))
+                   description=f"Grid {number} • {', '.join(labels)}"[:1024]))
       # Twenty fixed-width catalog references fit a single select option value.
       value = "".join(f"{int(CARDS[k]['archetype_id']):05x}" for k in keys)
       options.append(discord.SelectOption(label=f"Grid {number}", value=value,
-                     description=f"{labels[0]} – {labels[-1]}"[:100]))
+                     description=(labels[0] if len(labels) == 1 else f"{labels[0]} – {labels[-1]}")[:100]))
       if primes - missing:
         legend.append("⭐ marks the owner's Prime.")
       if variants is not None and any(variants.values()):
@@ -112,9 +130,9 @@ class Gallery:
     if legend:
       panel.add_notices("-# Legend: " + " ".join(dict.fromkeys(legend)))
     if len(grids) == 1:
-      pub.details_controls(panel, grids[0][0], pub.OpenHolodeck())
+      pub.details_controls(panel, grids[0][0], pub.OpenHolodeck(), characters=characters)
     else:
-      panel.add_row(GridPicker(options))
+      panel.add_row(GridPicker(options, characters=characters))
       panel.add_row(pub.OpenHolodeck())
     if self.total > 1:
       panel.add_row(Turn(-1, page == 0), Turn(1, page + 1 == self.total))

@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 from views.shared.components import BadgeContainer
 import discord
 
+from views.shared.loading import show_loading
+
 from queries import crystal_auto_attach as auto
 from services.crystals.auto_attach import BadgeSet, rule_settings
 from queries.trade_transactions import TradeConflict
@@ -70,7 +72,7 @@ class AutoAttachView(PrivateView):
   async def interaction_check(self, interaction):
     if not await super().interaction_check(interaction):
       return False
-    await interaction.response.defer()
+    await show_loading(self, interaction)
     command = "crystals auto_attach_rules" if self.screen.name in ("rules", "open_rule", "stop") else "crystals auto_attach"
     if not await permitted(interaction, command):
       await self.home(interaction, notice=directions(command))

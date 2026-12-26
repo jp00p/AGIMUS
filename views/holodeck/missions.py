@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import discord
 
 from queries import away_missions as db, pattern_buffers
-from queries.holodeck import require
+from queries.holodeck import read, require
 from rendering.holodeck import cards as art
 from rendering.holodeck.transport import lineup, transport
 from services.badges.prestige import PRESTIGE_TIERS
@@ -173,8 +173,8 @@ def forecast(panel, team, *, explain=True):
     d = team.mission["difficulty"]
     panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Traits and rarity raise it to a maximum of {rules.CAP[d]}%.")
   panel.add_separator()
-  panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: "
-                 f"{100*rules.loss_probability(team):.1f}%")
+  casualty = f"{100*rules.loss_probability(team):.1f}%" if any(team.crew) else "~"
+  panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: {casualty}")
 
 
 async def team_screen(view):
@@ -196,8 +196,8 @@ async def team_screen(view):
   match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
   full = all(t.crew)
   suggested = rules.recommend(r, t)
-  if not full and any(r.count(k) == 1 for k in r.favorites):
-    p.add_text("-# Fill Recommended skips the last copy of a 👑 Favorite. Manual selections still follow Safety Protocols.")
+  if not full:
+    p.add_text("-# Fill Recommended skips 🔒 Locked and 👑 Favorite Holos, including duplicates. Manual picks follow Safety Protocols.")
   if not full and not suggested:
     p.add_notices("No complete recommendation is available. Choose positions manually or review Safety Protocols.")
   forecast(p, t)
@@ -217,8 +217,15 @@ async def team_screen(view):
   if full:
     p.add_row(view.go("Review Deployment", s.child("mission_review", deployment=t), PRIMARY))
   else:
-    p.add_row(view.go("Fill Recommended", replace(s, deployment=replace(t, crew=suggested or t.crew)),
-                      PRIMARY, not suggested))
+    async def fill(interaction):
+      # Preferences may have changed in another open session.
+      current = await read(view.actor)
+      team = rules.recommend(current, t)
+      if not team:
+        return s, ""
+      return replace(s, deployment=replace(t, crew=team)), ""
+
+    p.add_row(view.go("Fill Recommended", fill, PRIMARY, not suggested))
 
 
 async def safety(view):
@@ -236,13 +243,13 @@ async def pick(view):
   pub.heading(p, f"Choose {ROLES[i]}")
   info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {' • '.join(m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
           f"\n\n{'Duplicates only' if t.safe else '⚠️ Last copies eligible'} • Other assigned characters are excluded.")
-  if s.query:
-    info += f"\n\n**Search**: {discord.utils.escape_markdown(s.query)}"
   p.add_text(info)
   keys = [k for k in rules.candidates(r, t, i) if matches(k, s.query)]
   if s.mode == "traits":
     keys = [k for k in keys if rules.matches(m, i, k)]
-  if s.sort_by != "recommended":
+  elif s.mode == "unlocked":
+    keys = [k for k in keys if r.flags.get(k) != "locked"]
+  if s.order != "recommended":
     view.sort_grid(keys)
   page = min(s.page, max(0, (len(keys)-1)//20))
   here = keys[page*20:page*20+20]
@@ -260,12 +267,11 @@ async def pick(view):
       count = "👑 Favorite • " + count
     detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
     options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
-  modes = {"all": "All Eligible", "traits": "Matching Traits"}
+  modes = {"all": "All Eligible", "traits": "Matching Traits", "unlocked": "Unlocked Holos"}
   view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
               lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
   view.sort_menu(compact=True)
-  p.add_row(view.go("Clear", replace(s, query="", page=0), disabled=not s.query),
-            view.prompt("Search", "Name, series, trait, or rarity", s.query, lambda q: replace(s, query=q, page=0)))
+  view.search_controls(has_fields=False)
   view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
               label=ROLES[i], remember=False)
   if len(keys) > 20:
@@ -410,7 +416,8 @@ async def report_body(p, files, row, *, compact=False):
   else:
     p.add_text(result["status"])
   materials = loot(result) or "No materials recovered."
-  p.add_notices(f"### Recovered Materials\n{materials}")
+  heading = "Recovered Materials and Personnel" if result["holo"] else "Recovered Materials"
+  p.add_notices(f"### {heading}\n{materials}")
 
 
 SCREENS = {"away": away, "orders": orders, "mission_team": team_screen, "mission_safety": safety,
