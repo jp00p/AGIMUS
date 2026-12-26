@@ -1,8 +1,10 @@
 # handlers/echelon_xp.py
+import asyncio
 import random
 
 import discord
 from colorama import Fore, Style, Back
+from pymysql.err import OperationalError
 
 from common.channel_utils import get_channel_id, get_channel_ids_list
 from common.config_utils import config
@@ -49,19 +51,19 @@ async def award_xp(user: discord.User, amount: int, reason: str, channel=None, *
   NOTE: Use `grant_xp` from `handlers.xp` if you want to give user's xp publically! It handles double xp and level ups, etc!
   """
   user_discord_id = str(user.id)
-  async with xp_transaction() as db:
-    accounts = await lock_trade_users(db, user_discord_id)
-    if reason == "intro_message":
-      grant_level_rewards = bool(accounts[str(user_discord_id)]["xp_enabled"])
-    await db.execute("SELECT current_xp,current_level FROM echelon_progress WHERE user_discord_id=%s FOR UPDATE", (user_discord_id,))
-    current = await db.fetchone()
-    new_total_xp = (current["current_xp"] if current else 0) + amount
-    new_level = level_for_total_xp(new_total_xp)
-    await db_update_echelon_progress(user_discord_id, new_total_xp, new_level, cursor=db)
-    await db_insert_echelon_history(user_discord_id, amount, new_level, channel.id if channel else None, reason, cursor=db)
-    first = current["current_level"] + 1 if current else 1
-    orchid_levels = await level_rolls(db, str(user_discord_id), first, new_level)
-    holos = await holo_levels(db, user_discord_id, first, new_level) if grant_level_rewards else []
+  channel_id = channel.id if channel else None
+  # Retry only transactions MySQL rolled back. Never replay post-commit rewards.
+  for attempt in range(3):
+    try:
+      current, new_level, grant_level_rewards, orchid_levels, holos = await _record_xp(
+        user_discord_id, amount, reason, channel_id, grant_level_rewards)
+      break
+    except OperationalError as error:
+      if error.args[:1] != (1213,) or attempt == 2:
+        raise
+      logger.warning("XP deadlock for %s (%s), retry %d/2", user_discord_id, reason, attempt + 1)
+      await asyncio.sleep(random.uniform(0.05, 0.15) * 2 ** attempt)
+
   console_log_xp_history(user, amount, reason)
   if current and current["current_level"] >= new_level:
     return False
@@ -78,6 +80,24 @@ async def award_xp(user: discord.User, amount: int, reason: str, channel=None, *
     except discord.HTTPException:
       logger.exception("Orchid credited but announcement failed for %s", user.id)
   return new_level
+
+
+async def _record_xp(user_discord_id, amount, reason, channel_id, grant_level_rewards):
+  """Read fresh progress and commit the award and transactional rewards together."""
+  async with xp_transaction() as db:
+    accounts = await lock_trade_users(db, user_discord_id)
+    if reason == "intro_message":
+      grant_level_rewards = bool(accounts[user_discord_id]["xp_enabled"])
+    await db.execute("SELECT current_xp,current_level FROM echelon_progress WHERE user_discord_id=%s FOR UPDATE", (user_discord_id,))
+    current = await db.fetchone()
+    new_total_xp = (current["current_xp"] if current else 0) + amount
+    new_level = level_for_total_xp(new_total_xp)
+    await db_update_echelon_progress(user_discord_id, new_total_xp, new_level, cursor=db)
+    await db_insert_echelon_history(user_discord_id, amount, new_level, channel_id, reason, cursor=db)
+    first = current["current_level"] + 1 if current else 1
+    orchid_levels = await level_rolls(db, user_discord_id, first, new_level)
+    holos = await holo_levels(db, user_discord_id, first, new_level) if grant_level_rewards else []
+  return current, new_level, grant_level_rewards, orchid_levels, holos
 
 
 async def deduct_xp(user_discord_id: str, amount: int, channel_id, reason: str):
