@@ -78,6 +78,17 @@ async def beam(p, files, crew, returning=None):
   pub.gallery(p, f"{caption}: {names}" if names else "The transporter pad is empty.", filename)
 
 
+def deployment_probabilities(deployment):
+  """Use the launch snapshot, including the Transporter Lock on older deployments."""
+  success = deployment["odds"]
+  casualty = deployment.get("loss_probability")
+  if casualty is None:
+    casualty = rules.deployment_loss_probability(
+      deployment["mission"], deployment["crew"], deployment["lock"], success
+    )
+  return f"**Success Probability:** {success}% • **Casualty Probability:** {casualty:.1%}"
+
+
 async def away(view):
   p, s = view.panel, view.s
   active = await db.read(view.actor)
@@ -88,12 +99,6 @@ async def away(view):
   await view.section_header("Away Missions")
   if active:
     a = active["deployment"]
-    success_probability = a["odds"]
-    casualty_probability = a.get("loss_probability")
-    if casualty_probability is None:
-      casualty_probability = rules.deployment_loss_probability(
-        a["mission"], a["crew"], a["lock"], success_probability
-      )
     phases = PHASES[a["mission"]["discipline"]]
     elapsed = rules.DURATION - (active["due_at"] - time.time())
     phase = min(len(phases)-1, max(0, int(elapsed * len(phases) / rules.DURATION)))
@@ -107,8 +112,7 @@ async def away(view):
     p.add_separator()
     p.add_text(
       f"**Difficulty:** {DIFFICULTIES[a['mission']['difficulty']]} • "
-      f"**Success Probability:** {success_probability}% • "
-      f"**Casualty Probability:** {casualty_probability:.1%}"
+      f"{deployment_probabilities(a)}"
     )
     p.add_separator()
     p.add_text("\n".join(f"**{role}**: {who}" + (" • Transporter Lock" if a["lock"] == i else "")
@@ -388,7 +392,11 @@ async def report_body(p, files, row, *, compact=False):
   pub.heading(p, "Mission Report")
   p.add_text(f"## {m['title']} • {outcome}\n> {m['brief']}")
   p.add_separator()
-  p.add_text(f"-# {DIFFICULTIES[m['difficulty']]} • {DISCIPLINES[m['discipline']]} • <t:{row['due_at']}:f>")
+  difficulty, _, level = DIFFICULTIES[m["difficulty"]].partition(" ")
+  p.add_text(
+    f"-# **{difficulty}** {level} • **{DISCIPLINES[m['discipline']]}** • <t:{row['due_at']}:f>\n"
+    f"-# {deployment_probabilities(a)}"
+  )
   p.add_separator()
   if compact:
     p.add_text(f"**Away team deployed by** <@{row['owner_id']}>")
