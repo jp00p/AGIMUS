@@ -87,6 +87,7 @@ class Gallery:
   page: int = 0
   busy: bool = False
   summary: str = ""
+  character_key: str | None = None
 
   @property
   def total(self):
@@ -131,11 +132,16 @@ class Gallery:
     panel.add_gallery(*media)
     if legend:
       panel.add_notices("-# Legend: " + " ".join(dict.fromkeys(legend)))
+    controls = [pub.OpenHolodeck()]
+    if self.character_key:
+      details = pub.Inspect(self.character_key, characters=True)
+      details.label = "Open Character Details"
+      controls.insert(0, details)
     if len(grids) == 1:
-      pub.details_controls(panel, grids[0][0], pub.OpenHolodeck(), characters=characters)
+      pub.details_controls(panel, grids[0][0], *controls, characters=characters)
     else:
       panel.add_row(GridPicker(options, characters=characters))
-      panel.add_row(pub.OpenHolodeck())
+      panel.add_row(*controls)
     if self.total > 1:
       panel.add_row(Turn(-1, page == 0), Turn(1, page + 1 == self.total))
       panel.add_text(f"`Gallery {page+1} of {self.total} • Grids {start+1}–{start+len(grids)} of {len(self.grids)}`")

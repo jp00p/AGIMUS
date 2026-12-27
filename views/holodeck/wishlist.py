@@ -337,7 +337,6 @@ async def availability_grid(view, rows, title="Current Availability"):
                      {k: rows[k][1] for k in here}, (), (), None, {k: [rows[k][0]] for k in here})
   if title == "Current Availability":
     view.panel.add_text("-# The grid shows current availability and the number of copies you own.")
-  view.pages(len(keys))
 
 
 async def bulk_result(view):
@@ -348,20 +347,13 @@ async def bulk_result(view):
   p.add_text(f"## Changes Applied\nUpdated **{n:,}** Variant{'s' if n != 1 else ''} to **{AVAILABILITY[s.key]}**."
              "\n\n-# The grid shows the updated Variants with their current availability and copy counts.")
   await availability_grid(view, rows, "Updated Availability")
+  view.pages(len(rows))
   p.add_row(view.go("Return to Filters", s.back, PRIMARY))
 
 
-async def bulk_availability(view):
+def availability_controls(view, *, has_matches=True):
   from .hub import button, option
-  s, r, p = view.s, view.r, view.panel
-  pub.heading(p, "Bulk Availability Actions")
-  flags = list(r.bulk_targets(True).values())
-  p.add_text("Change trade availability for Holos you already own. Future preferences and Favorites stay unchanged.\n\n"
-             "**Total Collection Availabilities:** " + " • ".join(f"{label}: {flags.count(k):,}" for k, label in AVAILABILITY.items()))
-  if not flags:
-    p.add_notices("No tradable Variants yet.")
-    await availability_grid(view, {})
-    return
+  s, p = view.s, view.panel
   filters = s.picks
   categories = filters.get("categories", ())
   lines = [CATEGORIES[k] for k in categories]
@@ -386,21 +378,38 @@ async def bulk_availability(view):
   discord.ui.Container.add_item(p, discord.ui.ActionRow(
     view.go("Clear", reset, disabled=not (filters or s.key)),
     button("Collection Filters", collection_filters), button("Holo Filters", holo_filters)))
-  matches = await db.availability_targets(r, filters)
-  if not matches:
-    p.add_notices("No owned Variants match these filters.")
-    await availability_grid(view, matches)
+  if not has_matches:
     return
   view.choose("Choose trade availability", [option(k, label, desc, k == s.key)
               for k, (label, desc) in TRADE_OPTIONS.items()],
               lambda value: replace(s, key=value, page=0, mode="protected"),
               label="New Availability", remember=False)
+
+
+async def bulk_availability(view):
+  s, r, p = view.s, view.r, view.panel
+  pub.heading(p, "Bulk Availability Actions")
+  flags = list(r.bulk_targets(True).values())
+  p.add_text("Change trade availability for Holos you already own. Future preferences and Favorites stay unchanged.\n\n"
+             "**Total Collection Availabilities:** " + " • ".join(f"{label}: {flags.count(k):,}" for k, label in AVAILABILITY.items()))
+  if not flags:
+    p.add_notices("No tradable Variants yet.")
+    await availability_grid(view, {})
+    return
+  matches = await db.availability_targets(r, s.picks)
+  if not matches:
+    p.add_notices("No owned Variants match these filters.")
+    await availability_grid(view, matches)
+    availability_controls(view, has_matches=False)
+    return
   total = len(matches)
   copies = sum(count for _, count in matches.values())
   summary = f"**{total:,}** Variant{'s' if total != 1 else ''} • **{copies:,}** Holo{'s' if copies != 1 else ''}"
   if not s.key:
     p.add_notices(summary)
     await availability_grid(view, matches)
+    availability_controls(view)
+    view.pages(len(matches))
     return
 
   include = s.mode == "include_locked"
@@ -428,14 +437,15 @@ async def bulk_availability(view):
     toggle = replace(s, mode="protected" if include else "include_locked", page=0)
     p.add_row(view.go("Exclude Locked" if include else f"Include Locked ({locked:,})", toggle))
   await availability_grid(view, changes or matches)
-  if not changes:
-    return
-  p.add_notices("-# Applies to every page. Pending trades are checked again at acceptance.")
+  availability_controls(view)
+  if changes:
+    p.add_notices("-# Applies to every page. Pending trades are checked again at acceptance.")
 
-  label = f"Apply to {changed:,} Variant{'s' if changed != 1 else ''}"
-  preview = s.child("bulk_confirm", key=s.key, picks=changes)
-  style = discord.ButtonStyle.danger if locked and include else PRIMARY
-  p.add_row(view.go(label, preview, style))
+    label = f"Apply to {changed:,} Variant{'s' if changed != 1 else ''}"
+    preview = s.child("bulk_confirm", key=s.key, picks=changes)
+    style = discord.ButtonStyle.danger if locked and include else PRIMARY
+    p.add_row(view.go(label, preview, style))
+  view.pages(len(changes or matches))
 
 
 def save_availability(origin, changes):
@@ -462,6 +472,7 @@ async def bulk_confirm(view):
   p.add_text(f"## {AVAILABILITY[s.key]}\n{TRADE_OPTIONS[s.key][1]}\n\n{summary}\n\n"
              "-# The grid shows availability after confirmation. Changes apply to every page.")
   await availability_grid(view, proposed, "Proposed Availability")
+  view.pages(len(proposed))
   p.add_row(view.go("Cancel", s.back, discord.ButtonStyle.secondary),
             view.go("Confirm Changes", save_availability(s.back, changes), discord.ButtonStyle.danger))
 

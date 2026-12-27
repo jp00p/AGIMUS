@@ -1257,7 +1257,8 @@ class Hub(PrivateView):
     # Avoid publishing raw private search terms in shared artwork.
     summary = "Search results" if s.filtered else ""
     summary = self.query_header(summary)
-    return Gallery(title, self.i.user.mention, grids, levels, summary=summary)
+    return Gallery(title, self.i.user.mention, grids, levels, summary=summary,
+                   character_key=keys[0] if s.group and keys else None)
 
   async def grid(self):
     s, p, r = self.s, self.panel, self.r

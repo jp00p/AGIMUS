@@ -49,16 +49,19 @@ class OpenHolodeck(discord.ui.Button):
 class Inspect(discord.ui.Button):
   def __init__(self, key=None, *, characters=False):
     self.characters = characters
-    # Reserve a range separate from numeric badge component IDs on Echelon cards.
+    # A single-variant gallery can display both buttons for the same archetype.
+    base = 3000000 if characters else 1000000
     super().__init__(label="Character Details" if characters else "Holo Details",
                      custom_id="agimus:holodeck:character" if characters else "agimus:holodeck:view",
-                     id=1000000 + int(CARDS[key]["archetype_id"]) if key else None)
+                     id=base + int(CARDS[key]["archetype_id"]) if key else None)
 
   async def callback(self, interaction):
     await interaction.response.defer(ephemeral=True, invisible=False)
     component = interaction.message.get_component(self.custom_id)
     number = component.id if component else None
-    await inspect_holo(interaction, INDEX.get((number or 0) - 1000000), characters=self.characters)
+    # Older character buttons used the same ID range as variant buttons.
+    base = 3000000 if self.characters and number and number >= 3000000 else 1000000
+    await inspect_holo(interaction, INDEX.get((number or 0) - base), characters=self.characters)
 
 
 class InspectResult(Inspect):
