@@ -31,9 +31,10 @@ def page_items(view, keys):
 
 
 async def home(view):
-  from .hub import BAZAAR, default_portrait, destination, option, trading
+  from .hub import default_portrait, option
   s, r, p = view.s, view.r, view.panel
   await view.section_header("Wishlist")
+  p.add_text("# Manage Wishlist")
   groups = tracked(r)
   add = view.go("Find Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
   settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
@@ -69,8 +70,7 @@ async def home(view):
               lambda k: character_screen(s, k), label="Character", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
-  available = destination(view.i, BAZAAR) and await trading.member_matches(view)
-  p.add_row(add, view.go("View Wishlist Matches", s.child("trade_matches"), PRIMARY, disabled=not available))
+  p.add_row(add)
   p.add_row(view.go("Assess Programs", s.child("wish_programs")), settings_button)
 
 
@@ -466,5 +466,35 @@ async def bulk_confirm(view):
             view.go("Confirm Changes", save_availability(s.back, changes), discord.ButtonStyle.danger))
 
 
-SCREENS = {"bulk_confirm": bulk_confirm, "bulk_result": bulk_result, "wish_clear": clear, "wish_settings": settings, "bulk_availability": bulk_availability,
+async def confirm_wishes(view):
+  s, p = view.s, view.panel
+  origin = s.back
+  targets = tuple(s.picks)
+  groups = len({family(k) for k in targets})
+  count = len(targets)
+  summary = (f"**{groups:,}** Character{'s' if groups != 1 else ''} • "
+             f"**{count:,}** Variant{'s' if count != 1 else ''}")
+  filters = []
+  if origin.query:
+    from .hub import SEARCH_FIELDS
+    field = SEARCH_FIELDS.get(origin.search_by, origin.search_by.title())
+    filters.append(f"{field}: {origin.query.replace('`', 'ˋ')}")
+  filters.extend(filter(None, (origin.series, origin.rarity)))
+  scope = " • ".join(f"`{value}`" for value in filters) or "`Entire catalog • No filters`"
+  await view.section_header("Wishlist")
+  pub.heading(p, "Add All To Wishlist")
+  applies = summary.replace("**", "`")
+  p.add_text(f"**Applies to:** {applies}\n**Filters:** {scope}")
+  p.add_separator()
+  p.add_text("Add these missing variants from **all pages** to your Wishlist? "
+             "Owned variants and existing wishes are excluded. Each variant is tracked individually.")
+
+  async def confirm(i):
+    await db.edit(i.user.id, "wish", additions=targets, remove=False)
+    return origin, f"Added to your Wishlist • {summary}"
+
+  p.add_row(view.go("Cancel", origin), view.go("Confirm Additions", confirm, PRIMARY))
+
+
+SCREENS = {"wish_add_all": confirm_wishes, "bulk_confirm": bulk_confirm, "bulk_result": bulk_result, "wish_clear": clear, "wish_settings": settings, "bulk_availability": bulk_availability,
            "wishlist": home, "wish_find": find, "wish_programs": guide}

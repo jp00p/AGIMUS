@@ -1346,7 +1346,7 @@ class Hub(PrivateView):
       help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
     if roster:
-      heading = "Characters" if characters else "All Variants"
+      heading = "Find Holos • Characters" if s.wish_browse else "Characters" if characters else "All Variants"
       if s.program_pool or s.mode in ("favorites", "recent"):
         heading = categories[s.mode]
       help_text = f"## {heading}\n{help_text}"
@@ -1595,6 +1595,13 @@ class Hub(PrivateView):
       self.shared_keys = tuple(keys)
       self.post_title = title
     self.pages(len(keys), per_page=GRID_SIZE)
+    if s.wish_browse and characters:
+      targets = {k: k for k in eligible if not r.count(k) and not r.wants(k)}
+      preview = s.child("wish_add_all", picks=targets)
+      p.add_row(self.go("Add All To Wishlist", preview, PRIMARY, disabled=not targets))
+      if here and not targets:
+        p.add_notices("All matching variants are already owned or covered by your Wishlist.")
+
 
   async def character_favorites(self):
     s, p, r = self.s, self.panel, self.r

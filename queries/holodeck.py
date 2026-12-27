@@ -381,6 +381,13 @@ async def edit(owner, action, **params):
       require(group in FAMILIES, "Choose a character.")
       for target in (*FAMILIES[group], "any:" + group, "missing:" + group):
         r.wishes.pop(target, None)
+    elif action == "wish" and "additions" in params:
+      additions = params.pop("additions")
+      require(additions and not params["remove"] and all(
+        k in CARDS and k != CAPTAIN and not r.count(k) and not r.wants(k) for k in additions
+      ), "Your collection or Wishlist changed. Go back and review your matches again.")
+      r.wishes.update((k, k) for k in additions)
+      params["count"] = len(additions)
     elif action == "wish":
       target = params["target"]
       if params["remove"]:
