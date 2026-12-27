@@ -323,7 +323,7 @@ class Tongo(commands.Cog):
           )
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
-          card.footer = "Note: You can use `/settings` to enable or disable these messages."
+          card.footer = "Note: You can use `/settings` to enable or disable these messages, or use the toggles below.."
           await send_notification(requestee, "badge_trade", view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestee.display_name}, they have their DMs closed.")
@@ -339,7 +339,7 @@ class Tongo(commands.Cog):
           )
           card.sections.append((f"Offered By {requestor.display_name}", offered_badge_names))
           card.sections.append((f"Requested From {requestee.display_name}", requested_badge_names))
-          card.footer = "Note: You can use `/settings` to enable or disable these messages."
+          card.footer = "Note: You can use `/settings` to enable or disable these messages, or use the toggles below.."
           await send_notification(requestor, "badge_trade", view=card.view())
         except discord.Forbidden:
           logger.info(f"Unable to send trade cancellation message to {requestor.display_name}, they have their DMs closed.")
@@ -569,7 +569,7 @@ class Tongo(commands.Cog):
               "enough players. Your game has been automatically canceled.",
         color=discord.Color.red()
       )
-      canceled_card.footer = "Note: You can use `/settings` to enable or disable these messages."
+      canceled_card.footer = "Note: You can use `/settings` to enable or disable these messages, or use the toggles below.."
       await send_notification(active_chair, "tongo", view=canceled_card.view())
     except discord.Forbidden:
       logger.info(f"Unable to Tongo auto-cancel message to {active_chair.display_name}, they have their DMs closed.")

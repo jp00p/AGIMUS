@@ -114,7 +114,7 @@ def build_confront_dm_card(member: discord.Member, badge_infos: list[dict], wish
   else:
     card.image = "https://i.imgur.com/qZNBAvE.gif"
 
-  footer_text = "Note you can use `/settings` to enable or disable these messages."
+  footer_text = "Note you can use `/settings` to enable or disable these messages, or use the toggles below.."
   if wishlist_badge_filenames:
     footer_text += "\n✨ - Indicates a wishlist badge!"
   card.footer = footer_text
