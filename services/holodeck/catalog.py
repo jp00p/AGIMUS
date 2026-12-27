@@ -34,6 +34,8 @@ BRIDGE = ("Captain", "First Officer", "Chief Engineer", "Chief Medical Officer",
 CLUB = tuple(f"Position {i}" for i in range(1, 7))
 TEAMS = {"bridge": BRIDGE, "club": CLUB}
 TITLES = {"bridge": "Bridge Crew", "club": "Dustbuster Club"}
+# Persisted family keys must survive display name changes.
+FAMILY_KEYS = {"Species 42069": "Species 8472"}
 CARDS = {}
 FAMILIES = defaultdict(list)
 POOLS = {p: {r: [] for r in RARITIES[1:]} for p in PROGRAMS}
@@ -44,7 +46,7 @@ with (ROOT / "catalog.csv").open(encoding="utf-8-sig", newline="") as stream:
     if key in CARDS or (key == CAPTAIN) != (row["rarity"] == "Special"):
       raise ValueError(f"Invalid catalog entry {key}")
     CARDS[key] = row
-    FAMILIES[row["character"]].append(key)
+    FAMILIES[FAMILY_KEYS.get(row["character"], row["character"])].append(key)
     if key != CAPTAIN:
       for program in {"all", row["primary"], row["secondary"]} - {""}:
         POOLS[program][row["rarity"]].append(key)
@@ -75,7 +77,8 @@ def roll(program, discovered):
   return random.choices(pool, weights=[1 if k in discovered else 3 for k in pool])[0]
 
 def family(key):
-  return CARDS[key]["character"]
+  group = CARDS[key]["character"]
+  return FAMILY_KEYS.get(group, group)
 
 def name(key):
   return CARDS[key]["name"]

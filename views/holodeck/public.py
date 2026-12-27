@@ -74,7 +74,7 @@ class InspectMany(discord.ui.Select):
   def __init__(self, keys=(), *, characters=False):
     self.characters = characters
     label = character_label if characters else name
-    super().__init__(placeholder="Character Details • Choose a Character" if characters else "Holo Details • Choose a Holo",
+    super().__init__(placeholder="Character Details • Select a Character" if characters else "Holo Details • Choose a Holo",
                      custom_id="agimus:holodeck:inspect_character" if characters else "agimus:holodeck:inspect",
                      options=[discord.SelectOption(label=label(k), value=k) for k in dict.fromkeys(keys)])
 

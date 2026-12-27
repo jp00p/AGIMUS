@@ -1,5 +1,7 @@
 """Render original-resolution Timelines sprites into gold LCARS panels off the event loop."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -31,13 +33,20 @@ IMAGE_ROOT = Path("images/holodeck")
 PORTRAITS = IMAGE_ROOT / "stt_portraits"
 
 
-@lru_cache(maxsize=72)
 def sprite(key, head=False):
-  suffix = f"headshots/{key}_headshot.png" if head else f"full_body/{key}_full.png"
-  with Image.open(PORTRAITS / suffix) as source:
+  return headshot(key) if head else body_sprite(key)
+
+
+@lru_cache(maxsize=256)
+def headshot(key):
+  with Image.open(PORTRAITS / f"headshots/{key}_headshot.png") as source:
+    return source.convert("RGBA")
+
+
+@lru_cache(maxsize=32)
+def body_sprite(key):
+  with Image.open(PORTRAITS / f"full_body/{key}_full.png") as source:
     image = source.convert("RGBA")
-  if head:
-    return image
   if key == "tucker_offduty_crew" and image.size == (512, 1024):
     # Align the foreground props with the kneeling pose on the original sprite.
     candle = image.crop((295, 762, 350, 917))
@@ -118,15 +127,29 @@ def rarity(im, rank, cx, cy, size, width):
 
 
 def portrait(im, key, x, y, size, *, missing=False, level=0, phase=0):
+  if size == 159 and (missing or level < 4):
+    tile, mask = static_tile(key, missing, 0 if missing else level)
+  else:
+    tile, mask = portrait_tile(key, size, missing, level, phase)
+  im.paste(tile, (x, y), mask)
+
+
+@lru_cache(maxsize=256)
+def static_tile(key, missing, level):
+  return portrait_tile(key, 159, missing, level, 0)
+
+
+def portrait_tile(key, size, missing, level, phase):
   # Mask the entire tile so hair or costume edges cannot cover the gold corners.
   radius = size//7
   tile = Image.new("RGB", (size,size), PANEL)
   if key:
-    face = ImageOps.contain(sprite(key, True), (size-8,size-8), Image.Resampling.LANCZOS)
-    tile.paste(face, ((size-face.width)//2,size-face.height-4), face)
     if level and not missing:
       from .enhancements import head
       tile = head(key,size,level,phase)
+    else:
+      face = ImageOps.contain(sprite(key, True), (size-8,size-8), Image.Resampling.LANCZOS)
+      tile.paste(face, ((size-face.width)//2,size-face.height-4), face)
     if missing:
       # Dim the composited portrait without modifying the cached source or rarity stripe.
       tile = ImageOps.grayscale(tile).point(lambda v: round(.8*v)).convert("RGB")
@@ -141,7 +164,8 @@ def portrait(im, key, x, y, size, *, missing=False, level=0, phase=0):
     edge = ImageDraw.Draw(tile)
     edge.rounded_rectangle(box,radius,outline="#b57a2c",width=2)
     edge.rounded_rectangle((5,5,size-6,size-6),radius-5,outline="#fff1b6",width=2)
-  im.paste(tile,(x,y),mask)
+  return tile, mask
+
 
 
 def thumbnail(key):
@@ -169,7 +193,49 @@ def grid(im, box):
     pen.line((0,yy,w,yy), "#735322", 2)
   im.paste(area,(x,y))
 
-def header_text(im, x, y, value, size, width, color, anchor, *, avatar=None):
+@lru_cache(maxsize=512)
+def grid_glyph(char, size):
+  """Cache monochrome letter masks independently of grid content and color."""
+  ft = font(size, FONT)
+  left, top, right, bottom = ft.getbbox(char, anchor="lm")
+  mask = Image.new("L", (right-left, bottom-top))
+  ImageDraw.Draw(mask).text((-left, -top), char, font=ft, fill=255, anchor="lm")
+  return mask, left, top, ft.getlength(char)
+
+
+def tracked_text(im, x, y, runs, size, width, color, anchor, tracking):
+  """Keep fractional advances until placement and fit the complete line as a unit."""
+  glyphs = []
+  pos = 0
+  side = int(size * .86)
+  for run in runs:
+    if isinstance(run, Path):
+      with Image.open(run) as source:
+        icon = source.convert("RGBA").resize((side, side), Image.Resampling.LANCZOS)
+      glyphs.append((icon, round(pos), size-side//2))
+      pos += side + tracking
+    else:
+      for char in run.upper():
+        mask, left, top, advance = grid_glyph(char, size)
+        if mask.height:
+          glyphs.append((mask, round(pos)+left, size+top))
+        pos += advance + tracking
+  if not glyphs:
+    return
+  start = min(a for _, a, _ in glyphs)
+  end = max(a+glyph.width for glyph, a, _ in glyphs)
+  layer = Image.new("RGBA", (end-start, size*2))
+  for glyph, a, b in glyphs:
+    if glyph.mode == "L":
+      layer.paste(color, (a-start, b, a-start+glyph.width, b+glyph.height), glyph)
+    else:
+      layer.alpha_composite(glyph, (a-start, b))
+  layer.thumbnail((int(width), layer.height), Image.Resampling.LANCZOS)
+  left = x - {"rm": layer.width, "lm": 0, "mm": layer.width//2}[anchor]
+  im.paste(layer, (left, y-layer.height//2), layer)
+
+
+def header_text(im, x, y, value, size, width, color, anchor, *, avatar=None, tracking=0):
   """Measure and align mixed LCARS text and Twemoji as a single title."""
   face = BODY if anchor == "mm" else FONT
   runs = []
@@ -183,6 +249,8 @@ def header_text(im, x, y, value, size, width, color, anchor, *, avatar=None):
     if path.exists():
       runs.extend([value[start:match["match_start"]], path])
       start = match["match_end"]
+  if tracking:
+    return tracked_text(im, x, y, [*runs, value[start:]], size, width, color, anchor, tracking)
   if not runs and not avatar:
     text(im, x, y, value, size, width, color, face, anchor)
     return
@@ -217,21 +285,23 @@ def header_text(im, x, y, value, size, width, color, anchor, *, avatar=None):
   im.paste(layer, (left, y - layer.height//2), layer)
 
 
-def canvas(w,h,title,detail):
+def canvas(w,h,title,detail, *, theme=GOLD, accents=(PINK, IVORY, "#ac7834")):
   im = Image.new("RGB",(w,h),BLACK)
   d = ImageDraw.Draw(im)
-  d.rounded_rectangle((8,8,w-9,h-9),42,GOLD)
+  d.rounded_rectangle((8,8,w-9,h-9),42,theme)
   d.rounded_rectangle((30,19,w-31,h-20),27,BLACK)
   d.rectangle((0,87,32,h-87),BLACK)
   d.rectangle((w-33,87,w,h-87),BLACK)
-  for offset,length,c in [(95,36,PINK),(138,16,IVORY),(161,60,"#ac7834")]:
+  for offset,length,c in [(95,36,accents[0]),(138,16,accents[1]),(161,60,accents[2])]:
     if offset + length > h - 95:
       continue
     d.rectangle((8,offset,23,offset+length),c)
     d.rectangle((w-24,h-offset-length,w-9,h-offset),c)
-  header_text(im,48,55,title,51,w*.56,GOLD,anchor="lm")
-  header_text(im,w-48,54,detail,31,w*.32,IVORY,anchor="rm")
-  d.line((47,89,w-48,89),GOLD,3)
+  if title:
+    header_text(im,48,55,title,51,w*.56,GOLD,anchor="lm",tracking=1.5)
+  if detail:
+    header_text(im,w-48,54,detail,31,w*.32,IVORY,anchor="rm",tracking=1)
+  d.line((47,89,w-48,89),theme,3)
   return im
 
 async def owner_plate(user):
@@ -409,8 +479,22 @@ def variant_badge(total, color=VARIANT_BLUE):
   return tile.resize((56,56), Image.Resampling.LANCZOS)
 
 
-def no_results():
-  im = canvas(1140, 284, "Holodeck", "0 Matches")
+def filter_strip(im, summary):
+  if not summary:
+    return
+  pen = ImageDraw.Draw(im)
+  right = im.width - 47
+  pen.rounded_rectangle((47, 99, right, 139), 20, fill=GOLD)
+  pen.rectangle((191, 99, right-78, 139), fill="#30273f")
+  for x in (184, right-78, right-53):
+    pen.rectangle((x, 99, x+6, 139), fill=BLACK)
+  header_text(im, 116, 119, "QUERY", 31, 109, BLACK, "mm", tracking=1.5)
+  header_text(im, 211, 119, summary, 31, right-309, "#e6d8ff", "lm", tracking=1)
+
+
+def no_results(summary=""):
+  im = canvas(1140, 284 + (48 if summary else 0), "Holodeck", "0 Matches")
+  filter_strip(im, summary)
   icon = Image.new("RGBA", (96, 96))
   draw = ImageDraw.Draw(icon)
   draw.ellipse((4, 4, 65, 65), outline=MUTED, width=8)
@@ -440,11 +524,22 @@ def favorite_marker():
   return marker.resize((44, 44), Image.Resampling.LANCZOS)
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), *, levels=None, phase=0):
-  h = 141+((len(keys)+4)//5)*218
-  im = canvas(1140,h,title,page)
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), trait_markers=None, *, levels=None, phase=0, summary="", base=None, template=False):
+  offset = 48 if summary else 0
+  h = 141+offset+((len(keys)+4)//5)*218
+  if base is None:
+    im = canvas(1140,h,title,page)
+    filter_strip(im, summary)
+  else:
+    im = base.copy()
   for i,(k,label) in enumerate(zip(keys,captions)):
-    x,y = 46+(i%5)*210,107+(i//5)*218
+    moving = k not in missing and (levels or {}).get(k, 0) >= 4
+    if base is not None and not moving:
+      continue
+    x,y = 46+(i%5)*210,107+offset+(i//5)*218
+    if template and moving:
+      header_text(im, x+99, y+182, label, 34, 196, "white", "mm", tracking=.5)
+      continue
     portrait(im, k, x+20, y, 159, missing=k in missing, level=(levels or {}).get(k,0), phase=phase)
     if trade_flags and trade_flags.get(k):
       flags = trade_flags[k]
@@ -478,13 +573,18 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
     elif variants is None and copies and k not in missing:
       badge = grid_badge(copies)
       im.paste(badge, (x+145, y+117), badge)
-    if k in missing and k in wishes:
+    if trait_markers and k in trait_markers:
+      icon = mission_icon(f"{ord(trait_markers[k][0]):x}", 39)
+      ImageDraw.Draw(im).rounded_rectangle((x+4, y-9, x+48, y+35), 10, fill=BLACK)
+      im.paste(icon, (x+7, y-6), icon)
+    elif k in missing and k in wishes:
       marker = wishlist_marker()
       im.paste(marker, (x+6,y-8), marker)
     elif k in primes and copies and k not in missing:
       star = grid_badge()
       im.paste(star, (x+6,y-8), star)
-    text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white")
+    if base is None:
+      header_text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white", "mm", tracking=.5)
   return im
 
 def team_title(team, custom):
@@ -608,9 +708,26 @@ async def render(draw, *args):
   return await asyncio.to_thread(encode, draw, *args)
 
 
-async def enhanced(draw, args, levels):
+# Bound frame buffers independently of ordinary PNG work in the default pool.
+ANIMATIONS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="holo-animation")
+
+
+async def enhanced(draw, args, levels, *, summary=""):
   from .enhancements import encode as encode_enhanced
-  return await asyncio.to_thread(encode_enhanced, draw, args, levels)
+  grid = draw in (roster, mission_portraits)
+  if grid:
+    missing = args[4] if draw == roster and len(args) > 4 else ()
+    levels = {k: levels[k] for k in args[0] if k not in missing and k in levels}
+  animated = any(level >= 4 for level in levels.values()) if grid else levels.get(args[0], 0) >= 4
+  if not animated:
+    return await asyncio.to_thread(encode_enhanced, draw, args, levels, summary)
+  cancelled = Event()
+  try:
+    return await asyncio.get_running_loop().run_in_executor(
+      ANIMATIONS, encode_enhanced, draw, args, levels, summary, cancelled)
+  except asyncio.CancelledError:
+    cancelled.set()
+    raise
 
 
 def away_team(keys, roles):
@@ -646,25 +763,64 @@ def mission_icon(code, size=43):
     return icon_image.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
 
 
+MISSION_THEMES = {
+  "success": ("Mission Success", "#72dbac", "#c4f8df", "#39876d"),
+  "exceptional": ("Exceptional Success", "#c180ff", "#f3ceff", "#8745ed"),
+  "failure": ("Mission Failure", "#ff8174", "#ffd0ba", "#ab4840"),
+  "catastrophic": ("Catastrophic Failure", "#ff4767", "#ffb7c7", "#a51d46"),
+}
+RETURNED = "#72dbac"
+KIA = "#ff7378"
+
+
+@lru_cache(maxsize=3)
+def mission_badge(status):
+  """Composite the entire badge before reducing it to its final size."""
+  fill, edge, code = {
+    "lost": ("#411321", KIA, "1f480"),
+    "new": ("#244e89", VARIANT_BLUE, "1f680"),
+    "returned": ("#207049", RETURNED, None),
+  }[status]
+  badge = Image.new("RGBA", (264, 264))
+  pen = ImageDraw.Draw(badge)
+  pen.ellipse((2, 2, 261, 261), fill=BLACK)
+  pen.ellipse((12, 12, 251, 251), fill=fill, outline=edge, width=12)
+  if code:
+    badge.alpha_composite(mission_icon(code, 148), (58, 58))
+  else:
+    pen.line([(72, 131), (115, 174), (193, 88)], "white", width=26, joint="curve")
+  return badge.resize((66, 66), Image.Resampling.LANCZOS)
+
+
 def mission_portraits(keys, lost, outcome, *, levels=None, phase=0):
   """The fourth portrait is a recovered Holo, never a deployed slot."""
   width = 100 + len(keys)*222
-  im = canvas(width, 362, "Away Team", outcome)
+  label, theme, light, dark = MISSION_THEMES[outcome]
+  im = canvas(width, 362, "", "", theme=theme, accents=(theme, light, dark))
   pen = ImageDraw.Draw(im)
+  summary = f"{3-len(lost)} Returned  /  {len(lost)} KIA" if lost else "All 3 Returned"
+  if len(keys) == 4:
+    summary += "  /  1 New Holo"
+  span = (width-292)//2
+  for center, value, color in ((48+span//2, label, theme),
+                                (width-48-span//2, summary, KIA if lost else RETURNED)):
+    pen.rounded_rectangle((center-span//2, 32, center+span//2, 78), 23, fill=color)
+    header_text(im, center, 52, value, 34, span-32, BLACK, "mm", tracking=1)
+  header_text(im, width//2, 52, "Away Team", 38, 164, theme, "mm", tracking=1.5)
   for slot, key in enumerate(keys):
     cx = 161 + 222*slot
-    portrait(im, key, cx-79, 116, 159, level=(levels or {}).get(key, 0), phase=phase)
-    x, y = cx + 65, 260
-    dead = slot in lost
-    fill = "#000000" if dead else "#275fa2" if slot == 3 else "#38944c"
-    edge = "#aeb6c1" if dead else VARIANT_BLUE if slot == 3 else TRADE_GREEN
-    pen.ellipse((x-30, y-30, x+30, y+30), fill, outline=edge, width=3)
-    if dead or slot == 3:
-      icon_image = mission_icon("1f480" if dead else "1f680", 39)
-      im.paste(icon_image, (x-19, y-19), icon_image)
-    else:
-      pen.line([(x-15, y), (x-5, y+11), (x+15, y-13)], "white", width=7, joint="curve")
-    text(im, cx, 311, name(key), 31, 206, "#f7f9ff")
+    status = "lost" if slot in lost else "new" if slot == 3 else "returned"
+    edge = KIA if slot in lost else VARIANT_BLUE if slot == 3 else RETURNED
+    level = (levels or {}).get(key, 0)
+    tile, mask = portrait_tile(key, 159, False, level, phase)
+    if slot in lost:
+      tint = ImageOps.colorize(ImageOps.grayscale(tile), "#32121b", "#ffafa1")
+      tile.paste(Image.blend(tile, tint, 0.5).crop((0, 0, 159, 144)), (0, 0))
+    ImageDraw.Draw(tile).rounded_rectangle((0, 0, 158, 158), 22, outline=edge, width=4)
+    im.paste(tile, (cx-79, 116), mask)
+    badge = mission_badge(status)
+    im.paste(badge, (cx+32, 227), badge)
+    header_text(im, cx, 311, name(key), 31, 206, "#f7f9ff", "mm", tracking=.5)
   return im
 
 

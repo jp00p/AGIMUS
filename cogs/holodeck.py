@@ -9,6 +9,7 @@ from pymysql.err import OperationalError
 from queries import away_missions, holodeck as db
 from utils.database import AgimusDB
 from common.channel_utils import get_channel_id
+from views.holodeck.diagnostics import report_missed_dispatch
 from views.holodeck.hub import DECK, Hub, Screen
 from views.holodeck.missions import report_message
 from views.holodeck.public import persistent_controls
@@ -31,6 +32,10 @@ class Holodeck(commands.Cog):
       screen = screen.child("detail", key=key)
     view = await Hub(interaction, screen).build()
     await view.display(interaction)
+
+  @commands.Cog.listener()
+  async def on_interaction(self, interaction):
+    report_missed_dispatch(interaction)
 
   @commands.Cog.listener()
   async def on_ready(self):

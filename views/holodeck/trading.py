@@ -33,7 +33,8 @@ def limit(roster, key, side):
 
 def side_title(draft, side):
   action = "Offer to" if side == "offer" else "Request from"
-  return f"{action} <@{draft.partner}>"
+  prefix = "Draft with Matches • " if draft.mutual else ""
+  return f"{prefix}{action} <@{draft.partner}>"
 
 
 def description(key, count):
@@ -261,15 +262,30 @@ async def draft(v):
   from .hub import option
   s, d, p = v.s, v.s.draft, v.panel
   await v.section_header(TITLE, f"Trade with <@{d.partner}>")
+  partner = await db.read(d.partner) if d.request or d.mutual else None
   if d.mutual:
-    p.add_text("Keep at least one available Wishlist match on each side.")
-  p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
-  partner = await db.read(d.partner) if d.request else None
+    lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side.",
+             "Edit either side to see all matches. Remove a variant to free a slot."]
+    for label, giver, receiver, chosen in (("They want", v.r, partner, d.offer),
+                                           ("You want", partner, v.r, d.request)):
+      matches = db.matched_variants(giver, receiver)
+      extras = [name(k) for k in matches if k not in chosen]
+      line = f"**{label}:** {len(matches) - len(extras)} of {len(matches)} in draft"
+      if extras:
+        line += " • Also available: " + ", ".join(extras[:5])
+        if len(extras) > 5:
+          line += f" and {len(extras) - 5} more"
+      lines.append(line)
+    p.add_text("\n".join(lines))
+  else:
+    p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
   buttons = []
   for side, label in (("offer", "Offer"), ("request", "Request")):
     items = getattr(d, side)
     owner = v.r if side == "offer" else partner
     empty = "No Holos offered yet." if side == "offer" else "Leave this side empty to send a gift."
+    if d.mutual:
+      empty = f"Select Edit {label} to add a Wishlist match."
     rows = [(k, n, "") for k, n in items.items()]
     await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None)
     if items:
@@ -278,7 +294,7 @@ async def draft(v):
         return replace(s, draft=new)
       v.choose(f"Remove from {label}", [option(k, name(k), f"Copies: {n}") for k, n in items.items()],
                remove, label=f"Edit {label}", remember=False)
-    buttons.append(v.go(f"Edit {label}", s.child("grid", by_character=True, mode="owned", draft=d, side=side), PRIMARY))
+    buttons.append(v.go(f"Edit {label}", s.child("grid", by_character=not d.mutual, mode="owned", draft=d, side=side), PRIMARY))
   p.add_row(*buttons)
   p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
@@ -331,6 +347,8 @@ async def review(v):
   noun = "Gift" if gift else "Trade"
   if d:
     subtitle = f"Review {noun} for <@{recipient}>"
+    if d.mutual:
+      subtitle = "Draft with Matches • " + subtitle
     help_text = "Check both sides before sending. Choose **Back** to edit your draft."
   elif sent:
     subtitle = f"Outgoing {noun} to <@{recipient}>"

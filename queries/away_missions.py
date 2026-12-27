@@ -22,7 +22,7 @@ def review(roster, team):
           and team.assignment in missions.orders(team.day, team.mission["difficulty"]),
           "Starfleet has issued new orders. Choose a new assignment.")
   require(len(team.crew) == 3 and all(missions.eligible(roster, k, team.safe) for k in team.crew),
-          "Choose three eligible Holos. Safety Protocols require a duplicate of each variant.")
+          "Choose three eligible Holos. With Safety Protocols on, only duplicates of non-Favorites can deploy.")
   require(missions.distinct(team.crew), "Choose three different characters. Variants of one character cannot deploy together.")
   require(team.lock is None or team.lock in range(3), "Choose one crewmember to protect.")
   return tuple(tuple(roster.copies[k]) for k in team.crew)
@@ -110,9 +110,11 @@ async def apply_result(db, roster, deployment, result):
   if win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
     result["crystals"] = 1
   result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
+  remaining = [roster.count(k) for k in crew]
+  result["last_copies"] = [i for i in result["lost"] if not remaining[i]]
   report = render_report(deployment["mission"], result["outcome"], deployment["names"],
                          lost=result["lost"], rescued=result["rescued"],
-                         remaining=[roster.count(k) for k in crew],
+                         remaining=remaining,
                          reward=name(result["holo"]) if result["holo"] else None)
   result.update(narrative=report.narrative, status=report.status, returning=report.returning_slots)
   await roster.save(db)
@@ -163,6 +165,7 @@ async def due():
 async def history(owner, page=0):
   async with AgimusDB(dictionary=True) as db:
     await db.execute("""SELECT id,due_at, JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.title')) AS title,
+                        JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.difficulty')) AS difficulty,
                         JSON_UNQUOTE(JSON_EXTRACT(result,'$.outcome')) AS outcome
                         FROM holo_away_missions WHERE owner_id=%s AND result IS NOT NULL
                         ORDER BY id DESC LIMIT 21 OFFSET %s""", (str(owner), page * 20))

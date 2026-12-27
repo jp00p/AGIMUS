@@ -14586,7 +14586,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -15043,7 +15042,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -15500,7 +15498,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -15957,7 +15954,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -16414,7 +16410,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -16871,7 +16866,6 @@
         "uhura_queen_neve_crew",
         "una_cesnar_crew",
         "una_nevette_crew",
-        "uxbridge_kevin_crew",
         "vadic_morphing_crew",
         "valkris_crew",
         "vash_qless_crew",
@@ -16909,7 +16903,7 @@
     "id": "set_01ef3339b36c",
     "category": "Rarity",
     "title": "Rare • Complete",
-    "description": "Collect all 441 regular Rare Holos in the launch catalog.",
+    "description": "Collect all 440 Rare Holos.",
     "kind": "set",
     "value": [
       "agimus_crew",
@@ -17326,7 +17320,6 @@
       "uhura_queen_neve_crew",
       "una_cesnar_crew",
       "una_nevette_crew",
-      "uxbridge_kevin_crew",
       "vadic_morphing_crew",
       "valkris_crew",
       "vash_qless_crew",
@@ -18811,7 +18804,6 @@
     "value": [
       10,
       [
-        "agimus_victorious_crew",
         "armus_crew",
         "badgey_ascended_crew",
         "barclay_genesis_crew",
@@ -18900,6 +18892,7 @@
         "tuvok_pastry_chef_crew",
         "uhura_beach_day_crew",
         "uhura_dancing_crew",
+        "uxbridge_kevin_crew",
         "vic_fontaine_crew",
         "weyoun_six_crew",
         "worf_merry_crew",
@@ -18924,7 +18917,6 @@
     "value": [
       25,
       [
-        "agimus_victorious_crew",
         "armus_crew",
         "badgey_ascended_crew",
         "barclay_genesis_crew",
@@ -19013,6 +19005,7 @@
         "tuvok_pastry_chef_crew",
         "uhura_beach_day_crew",
         "uhura_dancing_crew",
+        "uxbridge_kevin_crew",
         "vic_fontaine_crew",
         "weyoun_six_crew",
         "worf_merry_crew",
@@ -19037,7 +19030,6 @@
     "value": [
       50,
       [
-        "agimus_victorious_crew",
         "armus_crew",
         "badgey_ascended_crew",
         "barclay_genesis_crew",
@@ -19126,6 +19118,7 @@
         "tuvok_pastry_chef_crew",
         "uhura_beach_day_crew",
         "uhura_dancing_crew",
+        "uxbridge_kevin_crew",
         "vic_fontaine_crew",
         "weyoun_six_crew",
         "worf_merry_crew",
@@ -19150,7 +19143,6 @@
     "value": [
       100,
       [
-        "agimus_victorious_crew",
         "armus_crew",
         "badgey_ascended_crew",
         "barclay_genesis_crew",
@@ -19239,6 +19231,7 @@
         "tuvok_pastry_chef_crew",
         "uhura_beach_day_crew",
         "uhura_dancing_crew",
+        "uxbridge_kevin_crew",
         "vic_fontaine_crew",
         "weyoun_six_crew",
         "worf_merry_crew",
@@ -19261,7 +19254,6 @@
     "description": "Collect all 97 Mythic Holos.",
     "kind": "set",
     "value": [
-      "agimus_victorious_crew",
       "armus_crew",
       "badgey_ascended_crew",
       "barclay_genesis_crew",
@@ -19350,6 +19342,7 @@
       "tuvok_pastry_chef_crew",
       "uhura_beach_day_crew",
       "uhura_dancing_crew",
+      "uxbridge_kevin_crew",
       "vic_fontaine_crew",
       "weyoun_six_crew",
       "worf_merry_crew",
@@ -150803,9 +150796,10 @@
     "id": "set_unobtanium_five",
     "category": "Rarity",
     "title": "Unobtanium • Complete",
-    "description": "Collect all five Unobtanium Holos.",
+    "description": "Collect all 6 Unobtanium Holos.",
     "kind": "set",
     "value": [
+      "agimus_victorious_crew",
       "felisa_howard_possessed_crew",
       "janeway_evolved_crew",
       "jim_shimoda_crew",
@@ -150909,6 +150903,42 @@
     "value": [
       "quark_entrepreneur_crew",
       "rom_grandnagus_crew"
+    ],
+    "tier": "Optional",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "set_holiday_romance",
+    "category": "Specific Holos",
+    "title": "A Risan Romance",
+    "description": "Collect Holiday Vash and Captain's Holiday Picard.",
+    "kind": "set",
+    "value": [
+      "vash_holiday_crew",
+      "picard_captain_holiday_crew"
+    ],
+    "tier": "Optional",
+    "source": "Archive",
+    "approved": true,
+    "notes": ""
+  },
+  {
+    "id": "set_risa_tourists",
+    "category": "Specific Holos",
+    "title": "Wish You Were Here",
+    "description": "Collect the six Tourist Holos, Risa Bashir, and Rites of Separation Leeta.",
+    "kind": "set",
+    "value": [
+      "dax_jadzia_tourist_crew",
+      "quark_risa_crew",
+      "reed_tourist_crew",
+      "sato_tourist_crew",
+      "tucker_tourist_crew",
+      "worf_tourist_crew",
+      "bashir_risa_crew",
+      "leeta_separation_crew"
     ],
     "tier": "Optional",
     "source": "Archive",
