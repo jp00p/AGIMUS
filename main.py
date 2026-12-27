@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import random
+import sys
 import traceback
 
 import aiohttp
@@ -143,7 +144,7 @@ from handlers.xp import handle_event_creation_xp, handle_message_xp, handle_reac
 # Utils
 from utils.check_channel_access import perform_channel_check
 from rendering.badges.slots import preload_image_assets
-from utils.exception_logger import setup_exception_logging, exception_report_task, exception_log_lines
+from utils.exception_logger import setup_exception_logging, exception_report_task, exception_log_lines, log_manual_exception
 
 # Tasks
 from tasks.backups import backups_task
@@ -327,8 +328,7 @@ async def on_message(message:discord.Message):
   try:
     await handle_message_xp(message)
   except Exception as e:
-    logger.error(f"{Fore.RED}<! ERROR: Failed to process message for xp !> {e}{Fore.RESET}")
-    logger.error(traceback.format_exc())
+    log_manual_exception(e, "Failed to process message for XP")
 
   # "computer:" Prompt Message Handling
   if any(message.content.lower().startswith(x) for x in ["computer:"]): # We've removed 'AGIMUS:' but may add other message handling in the future
@@ -457,6 +457,12 @@ async def on_guild_channel_update(before, after):
  await show_channel_rename_message(before, after)
  await show_channel_topic_change_message(before, after)
 
+@bot.event
+async def on_error(event_method, *args, **kwargs):
+  # Pycord invokes this handler inside the event's exception context.
+  log_manual_exception(sys.exc_info()[1], f"Unhandled event error: {event_method}")
+
+
 # listen to application (slash) command events
 @bot.event
 async def on_application_command_error(ctx, error):
@@ -520,5 +526,5 @@ for task in scheduled_tasks:
 scheduler.start()
 
 # Engage!
-setup_exception_logging()
+setup_exception_logging(bot)
 bot.run(DISCORD_TOKEN)

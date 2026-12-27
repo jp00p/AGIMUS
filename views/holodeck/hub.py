@@ -231,8 +231,6 @@ class Hub(PrivateView):
       self.pending_legend = (anchor or self.panel.items[-1], "-# Legend: " + " ".join(entries))
 
   def finish_layout(self):
-    if not self.pending_legend and not self.post_title:
-      return
     panel = self.panel
 
     def size(component):
@@ -241,6 +239,16 @@ class Hub(PrivateView):
 
     # Include navigation, nested controls and section accessories in Discord's limit.
     remaining = 40 - size(panel.to_component_dict())
+    # Keep controls and separators intact by combining adjacent text when needed.
+    for left, right in reversed(list(zip(panel.items, panel.items[1:]))):
+      if remaining >= 0:
+        break
+      if isinstance(left, discord.ui.TextDisplay) and isinstance(right, discord.ui.TextDisplay):
+        if self.pending_legend and self.pending_legend[0] is right:
+          self.pending_legend = (left, self.pending_legend[1])
+        left.content += "\n" + right.content
+        panel.remove_item(right)
+        remaining += 1
     if remaining < 0 and not (self.s.kind == "grid" and self.s.group and not (self.s.side or self.s.slot)):
       # Preserve all controls and the footer. Trim only decorative dividers above it.
       dividers = [item for item in panel.items[:-4] if isinstance(item, discord.ui.Separator)]
@@ -1397,7 +1405,7 @@ class Hub(PrivateView):
           return s, "Removed from your Wishlist." if saved else "Added to your Wishlist."
         actions.append(self.go("Remove from Wishlist" if saved else "Add to Wishlist", toggle,
                                discord.ButtonStyle.secondary if saved else PRIMARY))
-      actions.append(self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
+      actions.insert(0, self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
     if len(siblings) > 1:
       parent = s.back
       character = (parent if parent and parent.kind == "grid" and parent.group == group
@@ -1410,7 +1418,7 @@ class Hub(PrivateView):
         p.add_row(details)
     self.post_title = name(key)
     if actions:
-      p.add_row(*actions)
+      p.add_toggle_row(*actions)
 
     if owned and key != CAPTAIN:
       level = r.enhancements.get(key, 0)

@@ -61,6 +61,15 @@ class Inspect(discord.ui.Button):
     await inspect_holo(interaction, INDEX.get((number or 0) - 1000000), characters=self.characters)
 
 
+class InspectResult(Inspect):
+  """Keep existing button-based Arch announcements usable after the dropdown returns."""
+  def __init__(self, slot, key=None):
+    super().__init__(key)
+    self.custom_id = f"agimus:holodeck:result:{slot}"
+    if key:
+      self.label = name(key)
+
+
 class InspectMany(discord.ui.Select):
   def __init__(self, keys=(), *, characters=False):
     self.characters = characters
@@ -214,6 +223,7 @@ def persistent_controls():
   from .gallery import GridPicker, Turn
   grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
   return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
+                                 discord.ui.ActionRow(*(InspectResult(slot) for slot in range(4))),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN], characters=True)),
                                  discord.ui.ActionRow(GridPicker([discord.SelectOption(label="Grid", value="00000")], characters=True)),
