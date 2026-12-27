@@ -3,11 +3,11 @@ import re
 import unicodedata
 from functools import lru_cache
 
-from .catalog import CARDS, RARITIES, family
+from .catalog import CARDS, RARITIES
 
 
 def character_label(key):
-  group = family(key)
+  group = CARDS[key]["character"]
   return "Peanut Hamper" if group == "Hamper" else group
 
 

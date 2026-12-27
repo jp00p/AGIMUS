@@ -1,19 +1,22 @@
 """Private Holodeck navigation, collection and Program controls."""
 import asyncio
-import logging
 import random
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import uuid4
+from weakref import ref
 
+import aiohttp
 import discord
+from async_timeout import timeout
 
-from views.shared.loading import loading, navigation_stage
+from views.shared.loading import RECOVERY_SECONDS, check_navigation, loading, navigation_stage, send_snapshot
 
 from views.shared.announcements import announcement_channel
 from common.channel_utils import get_channel_id
 from common.config_utils import config
+from common.logs import logger
 from queries import holodeck as db, pattern_buffers
 from queries.trade_transactions import TradeConflict
 from rendering.holodeck import cards as art
@@ -28,6 +31,7 @@ from views.shared import notification_dms as dms
 from views.shared.navigation import hub_links
 from . import public as pub
 from .gallery import Gallery, GRID_SIZE
+from .diagnostics import CONTROL_PREFIX, Trace
 from . import missions, trading, wishlist
 
 MODES = {"catalog": "Full Catalog", "prime": "Prime Holos", "owned": "Owned Variants", "missing": "Missing Variants",
@@ -38,7 +42,6 @@ CHARACTER_MODES = {
 }
 SEARCH_FIELDS = {
   "all": "All Fields", "name": "Name", "traits": "Affiliation or Trait",
-  "series": "Series", "rarity": "Rarity",
 }
 SERIES_NAMES = {
   "DS9": "Deep Space Nine", "DSC": "Discovery", "ENT": "Enterprise",
@@ -56,6 +59,7 @@ PROGRAM_GIFS = (
 PROGRAM_DISPLAY_SECONDS = 2.0
 ENHANCEMENT_GIFS = ("https://i.imgur.com/YSwvM4T.gif", "https://i.imgur.com/gRBMTV1.gif")
 ENHANCEMENT_DISPLAY_SECONDS = 2.0
+RENDER_TIMEOUT_SECONDS = 30
 ENHANCEMENT_SCOPE = "Enhancements apply to *every copy* of a Variant you ***own or collect later.***"
 
 
@@ -88,6 +92,8 @@ class Screen:
   wish_browse: bool = False
   owned_only: bool = False
   search_by: str = "all"
+  series: str = ""
+  rarity: str = ""
   program: str = "all"
   program_pool: str = ""
   qty: int = 1
@@ -110,18 +116,46 @@ class Screen:
 
   @property
   def order(self):
-    return (self.search_sort or "relevance") if self.query else self.sort_by
+    return self.search_sort or ("relevance" if self.query else self.sort_by)
 
-  def search_heading(self):
-    if not self.query:
-      return "Search"
-    return f"Search\n**Active Search • {SEARCH_FIELDS[self.search_by]}:** {discord.utils.escape_markdown(self.query)}"
+  @property
+  def filtered(self):
+    return bool(self.query or self.series or self.rarity)
 
-  def search(self, query, **changes):
-    return replace(self, query=query, search_sort="", page=0, **changes)
+  def accepts(self, key):
+    card = CARDS[key]
+    return ((not self.series or card["series"] == self.series)
+            and (not self.rarity or card["rarity"] == self.rarity)
+            and (not self.query or matches(key, self.query, self.search_by)))
+
+  def filters(self):
+    return dict(query=self.query, search_by=self.search_by, series=self.series, rarity=self.rarity)
+
+  def summary(self, artwork=False):
+    parts = []
+    if self.query:
+      field = SEARCH_FIELDS.get(self.search_by, self.search_by.title())
+      if artwork:
+        value = self.query if len(self.query) <= 27 else self.query[:26] + "…"
+        parts.append(f"{field}: {value}")
+      else:
+        parts.append(f"*{field}*: {discord.utils.escape_markdown(self.query)}")
+    parts.extend(filter(None, (self.series, self.rarity)))
+    return " • ".join(parts)
+
+  def search_scope(self):
+    if self.side and self.draft.mutual:
+      return "your Wishlist matches"
+    if self.kind == "enhancements":
+      return "the current Enhancement category"
+    if self.wish_browse:
+      return "Find Holos"
+    if self.program_pool:
+      return PROGRAMS[self.program_pool][0]
+    return "the current Roster category" if self.owned_only else "the current Database category"
 
   def sort(self, order):
-    if self.query:
+    if self.filtered:
       return replace(self, search_sort=order, page=0)
     return replace(self, sort_by=order, page=0)
 
@@ -209,19 +243,25 @@ def caption(r, k):
   return f'{rarity_label(CARDS[k]["rarity"])} • {status}' + (f" ×{r.count(k)}" if r.count(k)>1 else "")
 
 
+SNAPSHOT_DELAY = 0.65
+
+
 class Hub(PrivateView):
   def __init__(self, interaction, screen, notice=""):
     super().__init__(interaction.user.id, timeout=300)
     self.i = interaction
+    self.navigation_revision = 0
     self.s = screen
     self.panel = BadgeContainer(color=pub.GOLD)
     self.add_item(self.panel)
     self.notice = notice
-    self.image = None
     self.keys = []
     self.shared_keys = ()
+    self.character_count = 0
+    self.match_count = 0
     self.post_title = None
     self.pending_legend = None
+    self.action_pending = False
     self.running_program = False
     self.rendering_preview = False
 
@@ -297,7 +337,48 @@ class Hub(PrivateView):
       self.panel.add_row(self.share(self.post_title))
     self.panel.add_toggle_row(*nav)
     self.finish_layout()
+    for item in self.walk_children():
+      cid = getattr(item, "custom_id", None)
+      if cid and len(cid) == 32 and all(c in "0123456789abcdef" for c in cid):
+        item.custom_id = CONTROL_PREFIX + cid
     return self
+
+  async def interaction_check(self, interaction):
+    if self.busy or self.is_finished():
+      logger.warning("HoloNav ignored click=%s screen=%s busy=%s retired=%s",
+                     getattr(interaction, "id", "-"), self.s.kind, self.busy, self.is_finished())
+    accepted = await super().interaction_check(interaction)
+    if accepted:
+      self.navigation_revision += 1
+    return accepted
+
+  async def swap(self, interaction, view):
+    trace = getattr(self, "_holo_trace", None)
+    if trace and isinstance(view, Hub):
+      trace.mark(f"ready screen={view.s.kind}")
+    if isinstance(view, Hub) and trace and not interaction.response.is_done():
+      # Large uploads need an acknowledgement before transmitting the files.
+      if sum(f.fp.getbuffer().nbytes for f in view.files) > 512 * 1024:
+        await send_snapshot(self, interaction, self.loading_snapshot())
+    if isinstance(view, Hub) and trace and not interaction.response.is_done():
+      check_navigation(self)
+      view.editor = interaction.edit_original_response
+      await interaction.response.edit_message(view=view, attachments=[], files=view.files,
+                                              allowed_mentions=discord.AllowedMentions.none())
+      self.stop()
+    else:
+      await super().swap(interaction, view)
+    if trace and isinstance(view, Hub):
+      trace.mark("edit accepted")
+      trace.verify_later(view, interaction)
+    # The next interaction references this stopped view. Keep history in Screen.back
+    # without retaining the previous interaction, editor, and rendered attachments.
+    self.i = self.editor = self.message = None
+    self.files.clear()
+    self.r = None
+    self.keys = self.shared_keys = ()
+    self.clear_items()
+    self.panel = self.pending_legend = None
 
   async def on_timeout(self):
     if self.busy or not self.editor:
@@ -315,7 +396,7 @@ class Hub(PrivateView):
 
   async def on_error(self, error, item, interaction):
     if isinstance(error, discord.NotFound) and error.code == 10062:
-      logging.getLogger(__name__).warning(
+      logger.warning(
         "Expired Holodeck interaction on %s after %.2fs", self.s.kind,
         (discord.utils.utcnow() - interaction.created_at).total_seconds())
       self.busy = False
@@ -324,32 +405,28 @@ class Hub(PrivateView):
       self.stop()
     else:
       self.busy = False
-    logging.getLogger(__name__).error("Holodeck screen %s, control %s failed", self.s.kind,
+    logger.error("Holodeck screen %s, control %s failed", self.s.kind,
                                       getattr(item, "label", None) or getattr(item, "placeholder", None),
                                       exc_info=(type(error), error, error.__traceback__))
     await discord.ui.DesignerView.on_error(self, error, item, interaction)
-    if isinstance(error, discord.NotFound) and error.code == 10015:
-      return
+    if not (self.running_program or self.rendering_preview):
+      if self.is_finished() or (isinstance(error, discord.NotFound) and error.code == 10015):
+        return
     try:
       await self.report_failure(interaction)
     except discord.NotFound as failure:
       if failure.code not in (10015, 10062):
         raise
+      Trace(self, interaction, "recovery").report("failure notice expired", failure)
 
   async def report_failure(self, interaction):
-    if self.rendering_preview:
-      panel = BadgeContainer(color=pub.GOLD)
-      pub.heading(panel, "Preview Interrupted")
-      panel.add_text("Reopen Enhancements to try the preview again.")
-      panel.add_row(pub.OpenHolodeck())
-      await interaction.edit_original_response(view=pub.public(panel), attachments=[])
-      return
-    if self.running_program:
-      panel = BadgeContainer(color=pub.GOLD)
-      pub.heading(panel, "Program Interrupted")
-      panel.add_text("Check Recent Acquisitions and your Pattern Buffer balance before running another Program.")
-      panel.add_row(pub.OpenHolodeck())
-      await interaction.edit_original_response(view=pub.public(panel), attachments=[])
+    if self.rendering_preview or self.running_program:
+      if self.rendering_preview:
+        card = pub.notice_card("Preview Interrupted", "Reopen Enhancements to try the preview again.")
+      else:
+        card = pub.notice_card("Program Interrupted",
+                               "Check Recent Acquisitions and your Pattern Buffer balance before running another Program.")
+      await self.show_recovery(interaction, card)
       return
     send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
     if self.s.kind in missions.SCREENS:
@@ -361,25 +438,166 @@ class Hub(PrivateView):
     buttons = [pub.Inspect(self.s.key)] if self.s.key in CARDS else []
     await send(view=pub.notice_card(title, detail, *buttons), ephemeral=True)
 
+  def loading_snapshot(self):
+    """Keep late message updates and temporary controls out of the live view."""
+    snapshot = discord.ui.DesignerView.from_dict(self.to_components(), timeout=None)
+    snapshot.disable_all_items()
+    for control in snapshot.walk_children():
+      if getattr(control, "custom_id", None):
+        control.custom_id = uuid4().hex
+    panel, = snapshot.children
+    snapshot.remove_item(panel)
+    return pub.public(panel)
+
+  async def recover_navigation(self, interaction, acknowledged):
+    """Restore a read-only page or replace an uncertain action with a safe launcher."""
+    editor = interaction.edit_original_response if acknowledged else self.editor
+    if editor is not None and not self.action_pending:
+      try:
+        async with timeout(RECOVERY_SECONDS):
+          # A lost final response can leave the new files on the old controls.
+          payload = {}
+          if self._navigation_stage == "Discord edit":
+            payload = dict(attachments=[], files=[pub.file(f.fp.getvalue(), f.filename) for f in self.files])
+          await editor(view=self, allowed_mentions=discord.AllowedMentions.none(), **payload)
+        if getattr(self, "_holo_trace", None):
+          self._holo_trace.mark("previous screen restored")
+          if acknowledged:
+            self._holo_trace.verify_later(self, interaction)
+        return
+      except (asyncio.TimeoutError, discord.HTTPException, aiohttp.ClientError, OSError) as error:
+        if getattr(self, "_holo_trace", None):
+          self._holo_trace.capture("Could not restore Holodeck screen", error)
+        else:
+          logger.exception("Could not restore Holodeck screen %s", self.s.kind)
+
+    self.stop()
+    card = pub.notice_card("Holodeck Interrupted", "Reopen the Holodeck and check your latest changes before trying again.")
+    await self.show_recovery(interaction, card)
+
+  async def show_recovery(self, interaction, card):
+    """Try the current token, the previous screen's token, then a private follow-up."""
+    acknowledged = interaction.response.is_done()
+    editor = interaction.edit_original_response if acknowledged else self.editor
+    for edit in dict.fromkeys((editor, self.editor)):
+      if not edit:
+        continue
+      try:
+        async with timeout(RECOVERY_SECONDS):
+          await edit(view=card, attachments=[], allowed_mentions=discord.AllowedMentions.none())
+        if getattr(self, "_holo_trace", None):
+          self._holo_trace.mark("recovery launcher displayed")
+        return
+      except (asyncio.TimeoutError, discord.HTTPException, aiohttp.ClientError, OSError) as error:
+        if getattr(self, "_holo_trace", None):
+          self._holo_trace.capture("Holodeck recovery edit failed", error)
+        else:
+          logger.exception("Holodeck recovery edit failed on %s", self.s.kind)
+    send = interaction.followup.send if acknowledged else interaction.response.send_message
+    async with timeout(RECOVERY_SECONDS):
+      await send(view=card, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    if getattr(self, "_holo_trace", None):
+      self._holo_trace.mark("private recovery follow-up sent")
+
+  async def run_action(self, interaction, action):
+    """Allow a slow write to finish once while providing a way out of the busy screen."""
+    finished = asyncio.Event()
+
+    async def watch():
+      try:
+        await asyncio.wait_for(finished.wait(), RENDER_TIMEOUT_SECONDS)
+      except asyncio.TimeoutError:
+        logger.warning("Slow Holodeck action on %s", self.s.kind)
+        card = pub.notice_card("Still Processing", "This action is still running. Check your collection before trying again.")
+        try:
+          await self.show_recovery(interaction, card)
+        except (asyncio.TimeoutError, discord.HTTPException, aiohttp.ClientError, OSError) as error:
+          # A failed progress notice must not discard a completed action's result.
+          if getattr(self, "_holo_trace", None):
+            self._holo_trace.capture("Could not display slow Holodeck action", error)
+          else:
+            logger.exception("Could not display slow Holodeck action on %s", self.s.kind)
+
+    monitor = asyncio.create_task(watch())
+    try:
+      return await action(interaction)
+    finally:
+      # The destination edit must always be last, even at the timeout boundary.
+      finished.set()
+      await monitor
+
   async def change(self, i, target):
+    trace = Trace(self, i, getattr(target, "kind", "action"))
+    self._holo_trace = trace
+    alarm = asyncio.get_running_loop().call_later(8, trace.report, "still pending after 8s")
+    try:
+      await self._change(i, target)
+      if trace.errors:
+        trace.report("callback returned after handled error")
+      else:
+        trace.mark("callback returned")
+    except (Exception, asyncio.CancelledError) as error:
+      trace.report("callback failed", error)
+      raise
+    finally:
+      alarm.cancel()
+      self._holo_trace = None
+
+  async def build_page(self, interaction, target):
+    """Keep fast reads to one edit and join any loading edit before swapping."""
+    built = asyncio.Event()
+
+    async def show_if_slow():
+      try:
+        await asyncio.wait_for(built.wait(), SNAPSHOT_DELAY)
+      except asyncio.TimeoutError:
+        if not built.is_set():
+          async with timeout(RECOVERY_SECONDS):
+            await send_snapshot(self, interaction, self.loading_snapshot())
+          navigation_stage("building destination")
+
+    monitor = asyncio.create_task(show_if_slow())
+    try:
+      return await Hub(interaction, target).build()
+    finally:
+      built.set()
+      await monitor
+
+  async def _change(self, i, target):
     try:
       if self.s.kind == "arch" and callable(target):
-        # Running a Program replaces the whole panel with its progress display.
-        await i.response.defer()
-        target, notice = await target(i)
-        await self.swap(i, await Hub(i, target, notice).build())
-      else:
-        async with loading(self, i, getattr(target, "kind", "action"), timed=not callable(target)):
-          notice = ""
-          if callable(target):
-            target, notice = await target(i)
+        # Running a Program has its own progress display.
+        target, notice = await self.run_action(i, target)
+        async with timeout(RENDER_TIMEOUT_SECONDS):
           await self.swap(i, await Hub(i, target, notice).build())
+        return
+
+      delay = not callable(target) and SNAPSHOT_DELAY > 0
+      async with loading(self, i, getattr(target, "kind", "action"), timed=not callable(target),
+                         snapshot=None if delay else self.loading_snapshot(),
+                         recover=self.recover_navigation, delay_snapshot=delay):
+        if callable(target):
+          self.action_pending = True
+          navigation_stage("action")
+          try:
+            target, notice = await self.run_action(i, target)
+          except TradeConflict:
+            self.action_pending = False
+            raise
+          # Bound only the render after the action. Never cancel or repeat the write.
+          async with timeout(RENDER_TIMEOUT_SECONDS):
+            await self.swap(i, await Hub(i, target, notice).build())
+        else:
+          page = await self.build_page(i, target) if delay else await Hub(i, target).build()
+          await self.swap(i, page)
     except TradeConflict as error:
       self.busy = False
-      if self.s.kind == "detail":
+      if self.s.kind == "detail" and not self.is_finished():
         await self.swap(i, await Hub(i, self.s, str(error)).build())
       else:
-        await i.followup.send(view=pub.notice_card("Action Unavailable", str(error)), ephemeral=True)
+        send = i.followup.send if i.response.is_done() else i.response.send_message
+        await send(view=pub.notice_card("Action Unavailable", str(error)), ephemeral=True)
 
   def go(self, label, target, style=discord.ButtonStyle.secondary, disabled=False):
     return button(label, partial(self.change, target=target), style, disabled=disabled)
@@ -413,21 +631,29 @@ class Hub(PrivateView):
   def prompt(self, title, label, current, target, limit=50):
     async def open_modal(i):
       field = discord.ui.InputText(value=current, required=False, max_length=limit)
-      modal = discord.ui.DesignerModal(discord.ui.Label(label, field), title=title, timeout=300)
-
-      async def submit(event):
-        if await self.interaction_check(event):
-          try:
-            await self.change(event, target((field.value or "").strip()))
-          finally:
-            if not self.is_finished():
-              self.busy = False
-
-      modal.callback = submit
-      await i.response.send_modal(modal)
-      self.busy = False
-
+      await self.show_form(i, title, [discord.ui.Label(label, field)],
+                           lambda: target((field.value or "").strip()))
     return button(title, open_modal)
+
+  async def show_form(self, interaction, title, inputs, target):
+    owner = ref(self)
+    modal = discord.ui.DesignerModal(*inputs, title=title, timeout=300)
+
+    async def submit(event):
+      view = owner()
+      if view is None or view.is_finished():
+        await event.response.send_message(view=pub.notice_card("Screen Expired", "Reopen the Holodeck to continue."), ephemeral=True)
+        return
+      if await view.interaction_check(event):
+        try:
+          await view.change(event, target())
+        finally:
+          if not view.is_finished():
+            view.busy = False
+
+    modal.callback = submit
+    await interaction.response.send_modal(modal)
+    self.busy = False
 
   def update(self, screen, action, **params):
     async def apply(i):
@@ -435,19 +661,36 @@ class Hub(PrivateView):
       return screen, ""
     return apply
 
+  def query_header(self, summary):
+    if not summary:
+      return ""
+    parts = [summary]
+    for count, label in ((self.character_count, "Character"), (self.match_count, "Variant")):
+      if count:
+        parts.append(f"{count:,} {label}{'s' if count != 1 else ''}")
+    return "  /  ".join(parts)
+
   async def picture(self, description, draw, *args, keys=(), levels=None):
     navigation_stage("image render")
+    if draw == art.no_results and self.s.filtered:
+      args = (self.s.summary(True),)
     if draw in (art.single,art.roster):
       levels = self.r.enhancements if levels is None else levels
-      self.image = await art.enhanced(draw,args,levels)
+      summary = self.s.summary(True) if draw == art.roster else ""
+      summary = self.query_header(summary)
+      image = await art.enhanced(draw, args, levels, summary=summary)
     else:
-      self.image = await art.render(draw, *args)
-    filename = "holodeck.webp" if self.image.startswith(b"RIFF") else "holodeck.png"
+      image = await art.render(draw, *args)
+    filename = "holodeck.webp" if image.startswith(b"RIFF") else "holodeck.png"
     self.keys = list(dict.fromkeys(k for k in keys if k))
-    self.files.append(pub.file(self.image,filename))
+    self.files.append(pub.file(image,filename))
     pub.gallery(self.panel, description,filename)
     if draw in (art.banner, art.cast):
       self.panel.add_separator()
+
+  @property
+  def current_art(self):
+    return self.files[-1].fp.getvalue()
 
   async def section_header(self, title, subtitle=""):
     """Keep decorative banners separate from the artwork used by Post to Channel."""
@@ -490,7 +733,7 @@ class Hub(PrivateView):
           if self.s.preview_layout:
             db.require(lineup == self.r.lineup(team) and custom == self.r.titles.get(team, "").strip(),
                        "Your Bridge Crew changed. Go back and open View Layout again before posting.")
-            image = self.image
+            image = self.current_art
           else:
             image = await art.render(art.poster, lineup, i.user.display_name, custom)
         return await self.publish(i, "", title, image, [key for key in lineup if key], custom=custom)
@@ -499,7 +742,7 @@ class Hub(PrivateView):
         db.require(channel, "This channel is unavailable for posting.")
         message = await self.collection_gallery(title).send(channel)
         return Screen(), f"Your post is at {message.jump_url}"
-      return await self.publish(i, "", title, self.image, self.keys)
+      return await self.publish(i, "", title, self.current_art, self.keys)
     empty_crew = self.s.kind == "crew" and not self.keys
     return self.go("Post to Channel", post, PRIMARY, empty_crew or not destination(self.i))
 
@@ -583,43 +826,43 @@ class Hub(PrivateView):
       ready = level < len(db.COSTS) and (r.universal_enhancements or r.duplicates(k) >= db.COSTS[level])
       if not {"ready": ready, "upgraded": level, "max": level == len(db.COSTS)}[mode]:
         continue
-      if not s.query or matches(k, s.query, s.search_by):
+      if s.accepts(k):
         groups.setdefault(family(k), []).append(k)
     help_text = {
-      "ready": "Choose a character to see which variants you can upgrade now.",
-      "upgraded": "Choose a character to review enhanced variants and see which can advance another tier.",
-      "max": "Choose a character to view variants that have reached the final enhancement tier.",
+      "ready": "Select a character to see which variants you can upgrade now.",
+      "upgraded": "Select a character to review enhanced variants and see which can advance another tier.",
+      "max": "Select a character to view variants that have reached the final enhancement tier.",
     }[mode]
     info = f"**Universal Upgrade Units:** `{r.universal_enhancements}`"
     if s.group:
+      label = character_label(FAMILIES[s.group][0])
       keys = groups.get(s.group, [])
+      self.match_count = len(keys)
       self.sort_grid(keys)
       page = min(s.page, max(0, (len(keys)-1)//20))
       here = keys[page*20:page*20+20]
       primes = set(r.prime.values()).intersection(here)
       prime_hint = "⭐ marks your Prime. " if primes else ""
-      p.add_text(f"## {s.group} • {categories[mode]}\n{info}\nChoose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
+      p.add_text(f"## {label} • {categories[mode]}\n{info}\nChoose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
       if here:
         self.legend(f"{prime_hint}🟡 counts indicate copies you own.")
-        await self.picture("Matching variants", art.roster, here, list(map(name, here)), s.group,
+        await self.picture("Matching variants", art.roster, here, list(map(name, here)), label,
                            art.grid_detail(self.i.user.display_name, len(keys), page), (),
                            {k:r.count(k) for k in here}, primes)
-        if len(keys) > 1:
-          self.sort_menu()
-        if s.query or s.search_by != "all":
-          self.search_controls()
+        self.search_controls()
         if len(keys) == 1:
           k = here[0]
           tier = db.ENHANCEMENTS[r.enhancements.get(k, 0)]
           p.add_row(self.go(f"{name(k)} • {tier}", s.child("upgrade", key=k), PRIMARY))
         else:
           options = [option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0)]) for k in here]
-          self.choose("Choose a Variant", options, lambda k: s.child("upgrade", key=k), label="Variant", remember=False)
+          self.choose("Select a Variant", options, lambda k: s.child("upgrade", key=k), label="Variant", remember=False)
         if len(keys) > 20:
           self.pages(len(keys))
       else:
-        if s.query or s.search_by != "all":
-          p.add_notices("No variants match this search.")
+        if s.filtered:
+          p.add_notices(f"No {label} variants match **{discord.utils.escape_markdown(s.query)}**." if s.query
+                        else "No variants match this category.")
           self.search_controls()
         else:
           p.add_notices("No variants match this category anymore. Go back to choose another character.")
@@ -639,20 +882,23 @@ class Hub(PrivateView):
       self.legend("🔵 counts indicate matching variants.")
       here = names[page*20:page*20+20]
       keys = [max(groups[g], key=lambda k: (r.enhancements.get(k, 0), k == r.prime.get(g))) for g in here]
-      await self.picture("Matching characters", art.roster, keys, here, categories[mode],
-                         f"{self.i.user.display_name} / {len(names)} Characters / Page {page+1}",
+      self.character_count = len(names)
+      self.match_count = sum(map(len, groups.values()))
+      await self.picture("Matching characters", art.roster, keys, list(map(character_label, keys)), categories[mode],
+                         f"{self.i.user.display_name} / {len(names)} Character{'s' if len(names) != 1 else ''} / Page {page+1}",
                          (), None, (), (), {k:len(groups[family(k)]) for k in keys})
     else:
       await self.picture("No Results", art.no_results)
-      if mode == "ready" and not s.query:
+      if s.query:
+        p.add_text(f"**No matches** for **{discord.utils.escape_markdown(s.query)}** in {categories[mode]}.")
+      if mode == "ready" and not s.filtered:
         p.add_text("Collect more duplicates or earn Universal Upgrade Units on Away Missions.")
+    self.search_controls()
     self.choose("Category", [option(k, label, selected=k == mode) for k,label in categories.items()],
                 lambda v: replace(s, mode=v, page=0), label="Category", remember=False)
-    self.sort_menu(compact=True)
-    self.search_controls()
     if names:
-      self.choose("Choose a Character", [option(k, family(k), f"{len(groups[family(k)])} matching") for k in keys],
-                  lambda k: s.child("enhancements", group=family(k), mode=mode, query=s.query, search_by=s.search_by), label="Character", remember=False)
+      self.choose("Select a Character", [option(k, character_label(k), f"{len(groups[family(k)])} matching") for k in keys],
+                  lambda k: s.child("enhancements", group=family(k), mode=mode, **s.filters()), label="Character", remember=False)
     if len(names) > 20:
       self.pages(len(names))
 
@@ -665,19 +911,19 @@ class Hub(PrivateView):
       return
     keys = [k for k in r.copies if k != CAPTAIN and r.count(k)
             and r.enhancements.get(k, 0) < len(db.COSTS)
-            and (not s.query or matches(k, s.query, s.search_by))]
+            and s.accepts(k)]
     self.sort_grid(keys)
     page = min(s.page, max(0, (len(keys)-1)//20))
     here = keys[20*page:20*page+20]
     if here:
+      self.match_count = len(keys)
       await self.picture("Eligible Variants", art.roster, here, list(map(name, here)), "Eligible Variants",
                          art.grid_detail(self.i.user.display_name, len(keys), page))
     else:
-      p.add_notices("No eligible Variants match this search." if s.query else "No Variants are eligible for another tier.")
-    self.sort_menu()
+      p.add_notices("No eligible Variants match this search." if s.filtered else "No Variants are eligible for another tier.")
     self.search_controls()
     if here:
-      self.choose("Choose a Variant to preview", [
+      self.choose("Select a Variant to preview", [
         option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0) + 1]) for k in here
       ], lambda k: s.child("upgrade", key=k, mode="preview", qty=r.enhancements.get(k, 0)), label="Variant", remember=False)
     if len(keys) > 20:
@@ -725,19 +971,18 @@ class Hub(PrivateView):
     price = f"{cost} duplicate{'s' if cost != 1 else ''}"
     if not preview:
       async def show_preview(i):
-        if not i.response.is_done():
-          await i.response.defer()
-        await i.edit_original_response(view=enhancement_progress(), attachments=[])
-        self.rendering_preview = True
-        clock = asyncio.get_running_loop().time
-        ready = clock() + ENHANCEMENT_DISPLAY_SECONDS
-        target = s.child("upgrade", key=k, mode="preview", qty=level)
-        try:
-          view = await Hub(i, target).build()
-        except TradeConflict as error:
-          view = await Hub(i, Screen("enhancements"), str(error)).build()
-        await asyncio.sleep(max(0, ready - clock()))
-        await self.swap(i, view)
+        async with timeout(RENDER_TIMEOUT_SECONDS):
+          self.rendering_preview = True
+          await i.response.edit_message(view=enhancement_progress(), attachments=[])
+          clock = asyncio.get_running_loop().time
+          ready = clock() + ENHANCEMENT_DISPLAY_SECONDS
+          target = s.child("upgrade", key=k, mode="preview", qty=level)
+          try:
+            view = await Hub(i, target).build()
+          except TradeConflict as error:
+            view = await Hub(i, Screen("enhancements"), str(error)).build()
+          await asyncio.sleep(max(0, ready - clock()))
+          await self.swap(i, view)
 
       if shortfall:
         p.add_notices(guidance)
@@ -788,6 +1033,7 @@ class Hub(PrivateView):
        "on a mission, or run a Program to generate up to four Holos for 1–3 Pattern Buffers each."),
     )
     p.add_text("\n".join(f"### {section}\n{help_text}" for section, help_text in sections))
+    navigation_stage("pattern buffer balance")
     balance = await pattern_buffers.balance(self.actor)
     p.add_separator()
     p.add_text(f"### `{len(r.prime):,}` Characters • `{len(r.copies):,}` Variants • `{sum(map(len, r.copies.values())):,}` Holos\n"
@@ -810,6 +1056,7 @@ class Hub(PrivateView):
   async def arch(self):
     p, s = self.panel, self.s
     title, flavor, description = PROGRAMS[s.program]
+    navigation_stage("pattern buffer balance")
     balance = await pattern_buffers.balance(self.actor)
     await self.picture("The Arch", art.banner, "The Arch")
     p.add_text(f"## Program: `{title}`")
@@ -836,8 +1083,9 @@ class Hub(PrivateView):
 
     async def run(i):
       db.require(destination(i, DECK), f"Cannot announce results in {pub.location(DECK)}.")
-      await i.edit_original_response(view=program_progress(s.program, s.qty), attachments=[])
       self.running_program = True
+      async with timeout(RECOVERY_SECONDS):
+        await i.response.edit_message(view=program_progress(s.program, s.qty), attachments=[])
       ready = asyncio.get_running_loop().time() + PROGRAM_DISPLAY_SECONDS
       try:
         items = await db.generate(self.actor, s.program, s.qty, token)
@@ -889,44 +1137,52 @@ class Hub(PrivateView):
                         expected_default=current, expected_counts=affected)
     p.add_row(self.go("Apply to Current and Future Variants", apply, PRIMARY, not affected and current == s.mode))
 
-  def search_controls(self, has_fields=True, *, compact_clear=False):
-    s, p = self.s, self.panel
-    reset = s.search("", search_by="all", picks={})
-    if has_fields:
-      fields = [option(k, f"Search By • {label}" if k == s.search_by else label,
-                       selected=k == s.search_by) for k, label in SEARCH_FIELDS.items()]
-      if compact_clear and s.search_by not in ("series", "rarity") and (s.query or s.search_by != "all"):
-        fields.append(option("clear_search", "Clear Search", "Return to All Fields"))
+  def search_controls(self):
+    s = self.s
+    orders = self.sort_orders()
+    lines = ["-# Search & Sorting"]
+    if s.filtered:
+      lines.append(f"**Active Search •** {s.summary()}")
+    lines.append(f"**Sort By •** {orders[s.order]}")
+    self.panel.add_notices("\n".join(lines))
+    reset = replace(s, query="", series="", rarity="", search_by="all", search_sort="", picks={}, page=0)
+    clear = self.go("Clear", reset, disabled=not s.filtered and s.search_by == "all")
+    discord.ui.Container.add_item(self.panel, discord.ui.ActionRow(clear, button("Open Search & Sort", self.open_search)))
 
-      def select_field(field):
-        if field == "clear_search":
-          return reset
-        return s if field == s.search_by else s.search("", search_by=field)
+  async def open_search(self, interaction):
+    s = self.s
+    field = discord.ui.InputText(value=s.query, required=False, max_length=50, placeholder="Enter terms or leave blank to sort or filter")
+    inputs = []
 
-      self.choose("Search By", fields, select_field, label=s.search_heading(), remember=False)
-    clear = self.go("Clear", reset, disabled=not s.query and s.search_by == "all")
-    if s.search_by in ("series", "rarity"):
-      if s.search_by == "series":
-        series = sorted({card["series"] for card in CARDS.values()})
-        choices = [(code, f"{code} - {SERIES_NAMES[code]}") for code in series]
-      else:
-        choices = [(rank, rarity_label(rank)) for rank in RARITIES]
-      # Multi-page Character Details needs the two components used by a standalone Clear row.
-      options = [option(value, label, selected=value == s.query) for value, label in choices]
-      if compact_clear:
-        options.insert(0, option("clear_search", "Clear Search", "Return to All Fields"))
-      self.choose(f"Choose a {SEARCH_FIELDS[s.search_by]}", options,
-                  lambda value: reset if value == "clear_search" else s.search(value),
-                  remember=False, compact=True)
-      if not compact_clear:
-        discord.ui.Container.add_item(p, discord.ui.ActionRow(clear))
-    else:
-      label = SEARCH_FIELDS[s.search_by] if s.search_by != "all" else "Name, series, trait, or rarity"
-      search = self.prompt("Search", label, s.query, s.search)
-      if not has_fields:
-        p.add_notices(f"-# {s.search_heading()}")
-      controls = [search] if compact_clear else [clear, search]
-      discord.ui.Container.add_item(p, discord.ui.ActionRow(*controls))
+    def menu(label, choices, current, fallback=None):
+      optional = fallback is not None
+      select = discord.ui.Select(
+        placeholder=f"{choices[fallback]} • Optional" if optional else None,
+        required=not optional, min_values=0 if optional else 1,
+        options=[option(k, v, selected=k == current and k != fallback) for k, v in choices.items()])
+      inputs.append(discord.ui.Label(label, select))
+      return lambda: select.values[0] if select.values else fallback or current
+
+    by = menu("Search By", SEARCH_FIELDS, s.search_by, "all")
+    series = menu("Series", {"any": "All Series", **{k: f"{k} • {v}" for k, v in sorted(SERIES_NAMES.items())}},
+                  s.series or "any", "any")
+    rank = menu("Rarity", {"any": "All Rarities", **{k: rarity_label(k) for k in RARITIES}},
+                s.rarity or "any", "any")
+    orders = self.sort_orders()
+    orders.pop("relevance", None)
+    order = menu("Sort By", {"auto": f"Relevance or {orders[s.sort_by]}", **orders},
+                 s.search_sort or "auto")
+    inputs.append(discord.ui.Label("Search", field))
+
+    def result():
+      query = (field.value or "").strip()
+      sort = order() if order() != "auto" else ""
+      filtered = bool(query or series() != "any" or rank() != "any")
+      return replace(s, query=query, search_by=by(), page=0, picks={},
+                     series="" if series() == "any" else series(), rarity="" if rank() == "any" else rank(),
+                     search_sort=sort if filtered else "", sort_by=s.sort_by if filtered or not sort else sort)
+
+    await self.show_form(interaction, "Search & Sort", inputs, result)
 
   def sort_grid(self, keys, groups=None):
     """Sort the complete filtered list before slicing pages."""
@@ -947,7 +1203,7 @@ class Hub(PrivateView):
     if order.startswith("rarity_"):
       keys.sort(key=lambda k: RARITIES.index(CARDS[k]["rarity"]), reverse=order == "rarity_desc")
 
-  def sort_menu(self, *, compact=False):
+  def sort_orders(self):
     s = self.s
     orders = {
       "alpha_asc": "Alphabetical (A → Z)",
@@ -965,6 +1221,11 @@ class Hub(PrivateView):
       orders["recent"] = "Newest First"
     if s.query:
       orders = {"relevance": "Relevance", **orders}
+    return orders
+
+  def sort_menu(self, *, compact=False):
+    s = self.s
+    orders = self.sort_orders()
     options = [option(k, f"Sort By • {label}" if k == s.order else label, selected=k == s.order)
                for k, label in orders.items()]
     self.choose("Sort By", options, s.sort,
@@ -988,12 +1249,15 @@ class Hub(PrivateView):
       if characters:
         labels = list(map(character_label, here))
         variants = {k: owned_variants(r, k) for k in here}
-        detail = f"{display} / {len(keys):,} Characters / Page {page+1}"
+        detail = f"{display} / {len(keys):,} Character{'s' if len(keys) != 1 else ''} / Page {page+1}"
       elif s.group:
         detail = f"{owned_variants(r, here[0])}/{len(FAMILIES[s.group])} owned / Page {page+1}"
       grids.append((here, labels, title, detail, missing, counts, primes, (), variants))
     levels = {k: r.enhancements[k] for k in keys if k in r.enhancements}
-    return Gallery(title, self.i.user.mention, grids, levels)
+    # Avoid publishing raw private search terms in shared artwork.
+    summary = "Search results" if s.filtered else ""
+    summary = self.query_header(summary)
+    return Gallery(title, self.i.user.mention, grids, levels, summary=summary)
 
   async def grid(self):
     s, p, r = self.s, self.panel, self.r
@@ -1035,6 +1299,10 @@ class Hub(PrivateView):
     if s.side:
       help_text = ("Choose one of your unlocked Holos, then select how many copies to offer." if s.side == "offer"
                    else "Choose from your crewmate's available Holos.")
+      if s.draft.mutual:
+        receiver = self.r if s.side == "request" else await db.read(s.draft.partner)
+        help_text = ("Showing Holos on their Wishlist." if s.side == "offer" else
+                     "Showing Holos on your Wishlist.")
       selected = getattr(s.draft, s.side)
       opposite = s.draft.request if s.side == "offer" else s.draft.offer
       if len(selected) >= db.MAX_VARIANTS:
@@ -1042,7 +1310,7 @@ class Hub(PrivateView):
       elif selected and characters:
         help_text += " Choose **Back** to keep these Holos and edit either side."
     elif s.slot:
-      help_text = "Choose a character, then select an owned variant to assign to this position."
+      help_text = "Select a character, then select an owned variant to assign to this position."
     elif s.program_pool:
       help_text = "Select a Variant for Holo Details. Go back to The Arch to change Programs."
     elif characters:
@@ -1056,7 +1324,7 @@ class Hub(PrivateView):
       help_text = ("Your Prime represents this character "
                    "on your Roster and in Bridge Crew and Dustbuster Club positions set to Follow Prime.")
       if r.character_targets(s.group):
-        help_text += "\n\nChoose a variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future variants."
+        help_text += "\n\nSelect a variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future variants."
         if s.group in r.character_defaults:
           character_default = TRADE_FLAGS[r.character_defaults[s.group]]
     else:
@@ -1072,13 +1340,10 @@ class Hub(PrivateView):
       }[s.mode]
     mark_primes = bool(s.group) or (roster and not s.wish_browse and (characters or s.mode in ("owned", "catalog")))
     if s.side:
-      help_text += (" Choose a character to see eligible variants." if characters else
+      help_text += (" Select a character to see eligible variants." if characters else
                     " The menu shows how many are available to trade.")
-    has_fields = roster or (s.group and not (s.side or s.slot))
-    if has_fields:
-      help_text += "\n\nSearch all fields together (e.g. `Kirk Rare`) or choose a field below."
-    elif s.side:
-      help_text += "\n\nSearch by name, series, trait, or rarity. Combine terms like `Kirk Rare` to narrow the results."
+    if not s.group:
+      help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
     if roster:
       heading = "Characters" if characters else "All Variants"
@@ -1117,14 +1382,17 @@ class Hub(PrivateView):
       keys = [k for k in keys if r.count(k)]
     if s.side:
       keys = [k for k in keys if k not in opposite and trading.limit(r, k, s.side)]
-      if len(selected) >= db.MAX_VARIANTS:
+      if s.draft.mutual:
+        keys = [k for k in keys if db.matches_wish(r, receiver, k)]
+      elif len(selected) >= db.MAX_VARIANTS:
         keys = [k for k in keys if k in selected]
 
     if s.program_pool:
       keys = [k for k in keys if k != CAPTAIN and (s.program_pool == "all" or s.program_pool in memberships(k))]
-    if s.query:
-      keys = [k for k in keys if matches(k, s.query, s.search_by)]
+    if s.filtered:
+      keys = [k for k in keys if s.accepts(k)]
     eligible = keys
+    self.match_count = len(eligible)
     grouped = {}
     if characters:
       for k in eligible:
@@ -1139,12 +1407,16 @@ class Hub(PrivateView):
           keys.append(preferred if preferred in members else min(members, key=lambda k: RARITIES.index(CARDS[k]["rarity"])))
       else:
         keys = representatives(r, eligible)
+    self.character_count = len(grouped)
     self.sort_grid(keys, grouped)
     page = min(s.page, max(0, (len(keys)-1)//GRID_SIZE))
     here = keys[GRID_SIZE*page:GRID_SIZE*(page+1)]
     if s.group and not (s.side or s.slot) and self.notice:
       help_text += "\n\n" + self.notice
       self.notice = ""
+    if s.query and not here:
+      scope = s.group or ("the eligible Holos" if s.side or s.slot else s.search_scope())
+      help_text += f"\n\n**No matches** for **{discord.utils.escape_markdown(s.query)}** in {scope}."
     p.add_text(help_text)
     help_item = p.items[-1]
     if s.side and selected:
@@ -1174,7 +1446,7 @@ class Hub(PrivateView):
           descriptions = [f"{character_label(k)} • {variants[k]} matching" for k in here]
         else:
           descriptions = [f"{character_label(k)} • {variants[k]}/{len(FAMILIES[family(k)])} variants owned" for k in here]
-        detail_text = f"{self.i.user.display_name} / {len(keys):,} Characters / Page {page+1}"
+        detail_text = f"{self.i.user.display_name} / {len(keys):,} Character{'s' if len(keys) != 1 else ''} / Page {page+1}"
       grid_args = (here, labels, title, detail_text, missing, counts, primes)
       flags = {}
       if show_flags:
@@ -1218,7 +1490,9 @@ class Hub(PrivateView):
       welcome = "" if r.last else "You'll receive your first Holo at your next Echelon Level. "
       p.add_notices(f"Your Roster is empty. {welcome}"
                     "Explore the **Database** or spend Pattern Buffers at **The Arch** to generate Holos.")
-    elif s.side and not s.query:
+    elif s.side and s.draft.mutual and not s.filtered:
+      p.add_notices("No available Wishlist matches remain on this side.")
+    elif s.side and not s.filtered:
       p.add_notices("You have no available Holos to offer." if s.side == "offer" else
                     "Your crewmate has no Holos available to request. Only duplicates are requestable by default. They can change this by choosing a character and variant in Roster.")
     else:
@@ -1237,6 +1511,10 @@ class Hub(PrivateView):
     if database:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("Browse All Variants" if characters else "Browse By Character", toggle, PRIMARY))
+    if manage:
+      self.sort_menu()
+    else:
+      self.search_controls()
     if roster and not s.wish_browse:
       def select_category(mode):
         order = s.sort_by
@@ -1248,17 +1526,16 @@ class Hub(PrivateView):
 
       self.choose("Choose a Category", [option(k, v, selected=k == s.mode) for k, v in categories.items()],
                   select_category, label="Category", remember=False)
-    self.sort_menu(compact=roster and not s.wish_browse)
 
     def detail(k):
       if characters:
         if s.wish_browse:
-          return wishlist.character_screen(s, k, query=s.query, search_by=s.search_by)
+          return wishlist.character_screen(s, k, **s.filters())
         if not (s.slot or s.side) and len(FAMILIES[family(k)]) == 1:
           return s.child("detail", key=k)
         mode = "owned" if s.slot or s.side else "catalog"
         return s.child("grid", mode=mode, group=family(k), side=s.side, draft=s.draft,
-                       team=s.team, slot=s.slot, query=s.query, search_by=s.search_by, owned_only=False)
+                       team=s.team, slot=s.slot, owned_only=False, **(s.filters() if s.side or s.slot else {}))
       if s.side:
         return s.child("quantity", key=k, draft=s.draft, side=s.side)
       if s.slot:
@@ -1286,15 +1563,8 @@ class Hub(PrivateView):
         info += f" • {TRADE_FLAGS[r.flags.get(k, 'spares')]} • {r.available(k)} of {r.count(k)} requestable"
       return option(k, name(k), match + info)
 
-    crowded = (manage and len(keys) > GRID_SIZE and len(actions) == 2 and s.back and s.back.back
-               and any(r.count(k) for k in here) and r.character_targets(s.group))
-    self.search_controls(has_fields, compact_clear=bool(manage and len(keys) > GRID_SIZE and
-                                                        (crowded or s.search_by in ("series", "rarity"))))
-    if s.side and characters and len(selected) < db.MAX_VARIANTS:
+    if s.side and characters and not s.draft.mutual and len(selected) < db.MAX_VARIANTS:
       pool = [k for k in eligible if k not in selected]
-      if s.draft.mutual:
-        receiver = self.r if s.side == "request" else await db.read(s.draft.partner)
-        pool = [k for k in pool if db.matches_wish(r, receiver, k)]
       count = min(len(pool), db.MAX_VARIANTS - len(selected))
       if count:
         def pick_random(value):
@@ -1308,7 +1578,11 @@ class Hub(PrivateView):
           for n in range(1, count + 1)
         ], pick_random, remember=False)
     label = "Character" if characters else "Manage Variants" if manage else "Variant"
-    self.choose("Choose a Character" if characters else "Choose a Variant", [choice(k) for k in here], detail,
+    choices = here
+    if s.side and s.draft.mutual and len(selected) >= db.MAX_VARIANTS:
+      choices = [k for k in here if k in selected]
+      label = "Change Quantity" if choices else None
+    self.choose("Select a Character" if characters else "Select a Variant", [choice(k) for k in choices], detail,
                 label=label, remember=False)
     if manage and any(r.count(k) for k in here):
       prime = r.prime.get(s.group)
@@ -1343,7 +1617,7 @@ class Hub(PrivateView):
       await self.picture(", ".join(descriptions), art.roster, here, list(map(name, here)), character,
                          f"Favorites / Page {page+1}", saved - owned, None, (), (), None, None,
                          art.VARIANT_BLUE, saved)
-      self.choose("Choose a Variant", [
+      self.choose("Select a Variant", [
         option(k, name(k), "👑 Favorite" if k in saved else "Owned") for k in here
       ], lambda k: s.child("detail", key=k), label="Variant", remember=False)
     change = partial(self.update, replace(s, page=0), "character_favorites", group=s.group,
@@ -1372,6 +1646,7 @@ class Hub(PrivateView):
     if self.notice:
       p.add_notices(self.notice)
     p.add_separator()
+    navigation_stage("owner artwork" if owned else "catalog artwork")
     await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user) if owned else None, keys=[key])
 
     metadata = []
@@ -1409,7 +1684,7 @@ class Hub(PrivateView):
     if len(siblings) > 1:
       parent = s.back
       character = (parent if parent and parent.kind == "grid" and parent.group == group
-                   and not parent.query and parent.mode == "catalog"
+                   and not parent.filtered and parent.mode == "catalog"
                    else s.child("grid", mode="catalog", group=group, owned_only=False))
       details = self.go("Character Details", character)
       if owned:

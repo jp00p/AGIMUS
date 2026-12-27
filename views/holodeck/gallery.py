@@ -86,6 +86,7 @@ class Gallery:
   levels: dict
   page: int = 0
   busy: bool = False
+  summary: str = ""
 
   @property
   def total(self):
@@ -111,7 +112,7 @@ class Gallery:
     legend = []
     for number, args in enumerate(grids, start + 1):
       keys, labels, _, _, missing, counts, primes, _, variants = args
-      data = await art.enhanced(art.roster, args, self.levels)
+      data = await art.enhanced(art.roster, args, self.levels, summary=self.summary)
       extension = "webp" if data.startswith(b"RIFF") else "png"
       filename = f"holos-{number}.{extension}"
       files.append(pub.file(data, filename))

@@ -6,6 +6,7 @@ import discord
 from queries import holodeck as db
 from rendering.holodeck import cards as art
 from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, PROGRAMS, family, memberships, name, rarity_label
+from services.holodeck.search import character_label
 from . import public as pub
 
 PRIMARY = discord.ButtonStyle.primary
@@ -30,7 +31,7 @@ def page_items(view, keys):
 
 
 async def home(view):
-  from .hub import BAZAAR, character_label, default_portrait, destination, option, trading
+  from .hub import BAZAAR, default_portrait, destination, option, trading
   s, r, p = view.s, view.r, view.panel
   await view.section_header("Wishlist")
   groups = tracked(r)
@@ -47,7 +48,7 @@ async def home(view):
   counts = {k: len(groups[family(k)]) for k in here}
   total = sum(map(len, groups.values()))
   p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Matching Variant{'s' if total != 1 else ''}**\n"
-             "Choose a character to manage your Wishlist.")
+             "Select a character to manage your Wishlist.")
   if here:
     view.legend("✨ marks Wishlist matches.", "🟣 counts indicate missing variants that match.")
   labels = [character_label(k) for k in here]
@@ -64,7 +65,7 @@ async def home(view):
     return name(k) if counts[k] == 1 else f"{counts[k]} specific variants"
 
   view.sort_menu()
-  view.choose("Choose a Character", [option(k, character_label(k), detail(k)) for k in here],
+  view.choose("Select a Character", [option(k, character_label(k), detail(k)) for k in here],
               lambda k: character_screen(s, k), label="Character", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
@@ -86,13 +87,14 @@ async def variants(view, keys, title, *, program_menu=None):
   page, here = page_items(view, keys)
   if not here:
     await view.picture("No Results", art.no_results)
-    if s.query or s.search_by != "all":
+    if s.kind == "wish_find":
       view.search_controls()
     return
   wishes = {k for k in here if r.wants(k)}
   if wishes:
     view.legend("✨ marks variants on your Wishlist.")
   captions = [name(k) for k in here]
+  view.match_count = len(keys)
   if s.group:
     size = len(FAMILIES[s.group])
     detail = f"{size-len(missing(r, s.group))}/{size} owned / Page {page+1}"
@@ -101,14 +103,11 @@ async def variants(view, keys, title, *, program_menu=None):
   await view.picture(", ".join(captions), art.roster, here, captions, title, detail, set(here), None, (), wishes)
   if program_menu:
     program_menu()
-  view.sort_menu(compact=program_menu is not None)
-  if s.query or s.search_by != "all":
-    # Multi-page searches can need the extra slot for Remove All or a second filter.
-    compact = s.kind == "wish_find" and len(keys) > 20 and (
-      s.search_by in ("series", "rarity") or any(r.wants(k) for k in missing(r, s.group))
-    )
-    view.search_controls(compact_clear=compact)
-  view.choose("Choose a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
+  if s.kind == "wish_find":
+    view.search_controls()
+  else:
+    view.sort_menu(compact=program_menu is not None)
+  view.choose("Select a Variant", [option(k, name(k), ("✨ " if r.wants(k) else "") + rarity_label(CARDS[k]["rarity"]))
                                 for k in here], lambda k: s.child("detail", key=k), label="Variant", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
@@ -122,20 +121,19 @@ def character_screen(screen, key, **filters):
 
 
 async def find(view):
-  from .hub import matches
   s, r, p = view.s, view.r, view.panel
   group = s.group
   pool = missing(r, group)
   saved = sum(r.wants(k) for k in pool)
   size = len(FAMILIES[group])
-  await view.section_header("Wishlist", group)
+  await view.section_header("Wishlist", character_label(FAMILIES[group][0]))
   summary = f"**{size-len(pool)}/{size} collected • {saved} matching**" if size > 1 else ""
   if not pool:
     p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
     return
   if summary:
     p.add_text(summary.strip())
-  await variants(view, [k for k in pool if not s.query or matches(k, s.query, s.search_by)], "Missing Variants")
+  await variants(view, [k for k in pool if s.accepts(k)], "Missing Variants")
   actions = []
   any_saved = "any:" + group in r.wishes
   all_saved = "missing:" + group in r.wishes
@@ -170,7 +168,7 @@ async def find(view):
 async def clear(view):
   s, p = view.s, view.panel
   pub.heading(p, "Remove from Wishlist")
-  p.add_text(f"Remove all Wishlist entries for **{s.group}**, including variants hidden by filters?")
+  p.add_text(f"Remove all Wishlist entries for **{character_label(FAMILIES[s.group][0])}**, including variants hidden by filters?")
   p.add_row(view.go("Remove All", view.update(wishlist_home(s), "clear_character_wishes", group=s.group),
                     discord.ButtonStyle.danger), view.go("Cancel", s.back))
 
@@ -225,8 +223,16 @@ async def settings(view):
   from .hub import option
   s, r, p = view.s, view.r, view.panel
   pub.heading(p, "Wishlist Settings")
-  p.add_text("### Wishlist Trade Preference\nChoose how to handle new Wishlist matches. "
-             "Locked characters stay locked. Existing variants keep their settings.")
+  effect = {
+    "locked": "**Locked** prevents offers and requests for every copy, even if New Variants is set to Any Copy.",
+    "spares": "**Duplicates Only** lets crewmates request extras. You can still offer your last copy. "
+              "Choose **Locked** to block both offers and requests.",
+    "defaults": "**Use My Defaults** follows the character setting, then New Variants. "
+                "If that gives you Any Copy, crewmates can request your last copy. Choose **Locked** to prevent trades.",
+  }[r.wishlist_trade]
+  p.add_text("### Wishlist Trade Preference\nWhen you receive a Wishlist match, it becomes a 👑 Favorite. "
+             "Favoriting alone doesn't lock a Holo for trading.\n\n"
+             f"{effect}\n\nThis applies to future matches only. Characters set to Locked stay locked.")
   choices = {
     "spares": ("🔑 Duplicates Only", "Others can request extras. You can still offer your last copy."),
     "locked": TRADE_OPTIONS["locked"],
@@ -236,14 +242,14 @@ async def settings(view):
               [option(k, label, desc, k == r.wishlist_trade) for k, (label, desc) in choices.items()],
               lambda value: view.update(s, "wishlist_trade", value=value), remember=False)
   p.add_separator()
-  p.add_text("### New Variants\nThis default applies when no character or Wishlist preference overrides it.")
+  p.add_text("### New Variants\nThis is the fallback for new Variants. Character settings and Wishlist preferences take priority.")
   view.choose("Default trade availability", [option(k,label,desc,k == r.new_trade)
               for k,(label,desc) in TRADE_OPTIONS.items()],
               lambda value: view.update(s,"new_trade",value=value), remember=False)
   all_flags = r.bulk_targets(True)
   p.add_notices("### Bulk Trade Settings\n" +
                 " • ".join(f"**{label}** {list(all_flags.values()).count(k)}" for k,(label,_) in TRADE_OPTIONS.items()) +
-                "\n\nChoose how crewmates can request your current Holos. Review how many variants will change before applying.")
+                "\n\nChange trade availability for Holos you already own. **Apply to Unwishlisted** skips past Wishlist matches and leaves their current settings unchanged.")
   if all_flags:
     view.choose("Change trade availability", [option(k,label,desc) for k,(label,desc) in TRADE_OPTIONS.items()],
                 lambda value: s.child("wish_confirm", key=value), remember=False)
@@ -278,7 +284,7 @@ async def confirm_trade(view):
   p.add_row(*buttons)
 
   others = await db.preview_unwishlisted(r)
-  note = "**Apply to Unwishlisted** skips variants you previously received as Wishlist matches."
+  note = "**Apply to Unwishlisted** leaves past Wishlist matches as they are. It won’t lock an unlocked match."
   unlocks = sum(flag == "locked" for flag in others.values()) if s.key != "locked" else 0
   if unlocks:
     note += f"\n\n⚠️ This will unlock **{unlocks}** other variant{'s' if unlocks != 1 else ''}."

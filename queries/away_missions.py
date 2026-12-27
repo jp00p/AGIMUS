@@ -110,9 +110,11 @@ async def apply_result(db, roster, deployment, result):
   if win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
     result["crystals"] = 1
   result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
+  remaining = [roster.count(k) for k in crew]
+  result["last_copies"] = [i for i in result["lost"] if not remaining[i]]
   report = render_report(deployment["mission"], result["outcome"], deployment["names"],
                          lost=result["lost"], rescued=result["rescued"],
-                         remaining=[roster.count(k) for k in crew],
+                         remaining=remaining,
                          reward=name(result["holo"]) if result["holo"] else None)
   result.update(narrative=report.narrative, status=report.status, returning=report.returning_slots)
   await roster.save(db)
@@ -163,6 +165,7 @@ async def due():
 async def history(owner, page=0):
   async with AgimusDB(dictionary=True) as db:
     await db.execute("""SELECT id,due_at, JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.title')) AS title,
+                        JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.difficulty')) AS difficulty,
                         JSON_UNQUOTE(JSON_EXTRACT(result,'$.outcome')) AS outcome
                         FROM holo_away_missions WHERE owner_id=%s AND result IS NOT NULL
                         ORDER BY id DESC LIMIT 21 OFFSET %s""", (str(owner), page * 20))

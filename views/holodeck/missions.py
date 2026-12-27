@@ -126,7 +126,9 @@ async def away(view):
                 lambda d: home(s).child("orders", qty=int(d)), label="Today’s Simulations", remember=False)
   if recent:
     row = recent[0]
-    p.add_notices(f"## Latest Report:\n{row['title']} • {OUTCOMES[row['outcome']]}")
+    p.add_notices(f"## Latest Report\n**Mission:** {row['title']}\n"
+                  f"**Difficulty:** {DIFFICULTIES[int(row['difficulty'])]}\n"
+                  f"**Outcome:** {OUTCOMES[row['outcome']]}")
     p.add_row(view.go("View Mission Report", home(s).child("mission_report", key=str(row["id"])), PRIMARY),
               view.go("Mission Log", home(s).child("mission_log")))
 
@@ -240,7 +242,6 @@ async def safety(view):
 
 
 async def pick(view):
-  from .hub import matches
   p, s, r = view.panel, view.s, view.r
   t, i = s.deployment, s.qty
   m = t.mission
@@ -248,7 +249,7 @@ async def pick(view):
   info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {' • '.join(m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
           f"\n\n{'Duplicates only' if t.safe else '⚠️ Last copies eligible'} • Other assigned characters are excluded.")
   p.add_text(info)
-  keys = [k for k in rules.candidates(r, t, i) if matches(k, s.query)]
+  keys = [k for k in rules.candidates(r, t, i) if s.accepts(k)]
   if s.mode == "traits":
     keys = [k for k in keys if rules.matches(m, i, k)]
   elif s.mode == "unlocked":
@@ -258,6 +259,7 @@ async def pick(view):
   page = min(s.page, max(0, (len(keys)-1)//20))
   here = keys[page*20:page*20+20]
   if here:
+    view.match_count = len(keys)
     match_legend(view, (marker(rules.matches(m, i, k)) for k in here))
     await view.picture(", ".join(map(name, here)), art.roster, here, list(map(name, here)),
                        ROLES[i], f"{len(keys)} Eligible / Page {page+1}", keys=here)
@@ -272,10 +274,9 @@ async def pick(view):
     detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
     options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
   modes = {"all": "All Eligible", "traits": "Matching Traits", "unlocked": "Unlocked Holos"}
+  view.search_controls()
   view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
               lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
-  view.sort_menu(compact=True)
-  view.search_controls(has_fields=False)
   view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
               label=ROLES[i], remember=False)
   if len(keys) > 20:
@@ -407,7 +408,7 @@ async def report_body(p, files, row, *, compact=False):
   p.add_separator()
   keys = a["crew"] + ([result["holo"]] if result["holo"] else [])
   alt = [("🚀" if i == 3 else "💀" if i in result["lost"] else "✅") + " " + name(k) for i, k in enumerate(keys)]
-  data = await art.render(art.mission_portraits, keys, result["lost"], outcome)
+  data = await art.render(art.mission_portraits, keys, result["lost"], result["outcome"])
   filename = "away-team.png"
   files.append(pub.file(data, filename))
   pub.gallery(p, ", ".join(alt), filename)
@@ -415,12 +416,23 @@ async def report_body(p, files, row, *, compact=False):
     entries = []
     if result["returning"]:
       entries.append("✅ Returned.")
-    if result["lost"]:
-      entries.append("💀 Killed in action.")
     if result["holo"]:
       entries.append("🚀 Recovered Holo.")
     if entries:
       p.add_notices("-# Legend: " + " ".join(entries))
+    if result["lost"]:
+      last = result.get("last_copies")
+      if last is None:
+        # Older reports store the last-copy warning in the three ordered crew rows.
+        rows = result.get("status", "").splitlines()[1:4]
+        last = [i for i, line in enumerate(rows) if "Was Last Copy" in line]
+      casualties = ["### Killed in Action"]
+      for i in sorted(result["lost"]):
+        key = a["crew"][i]
+        card = CARDS[key]
+        warning = " • **Last copy lost**" if i in last else ""
+        casualties.append(f"💀 **{name(key)}** • `{rarity_label(card['rarity'])}` • {card['series']}{warning}")
+      p.add_notices("\n".join(casualties))
   else:
     p.add_text(result["status"])
   materials = loot(result) or "No materials recovered."

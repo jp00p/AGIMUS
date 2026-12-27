@@ -131,7 +131,7 @@ def crest(im, phase):
   foil.star(d,430,1118,round(22+4*beat),"#fff6bc")
 
 
-@lru_cache(maxsize=160)
+@lru_cache(maxsize=256)
 def face(key, size):
   from . import cards
   return ImageOps.contain(cards.sprite(key,True),(size-8,size-8),Image.Resampling.LANCZOS)
@@ -238,22 +238,33 @@ def animated_card(key, owner, level):
     return out.getvalue()
 
 
-def encode(draw, args, levels):
+def encode(draw, args, levels, summary="", cancelled=None):
   from . import cards
   grid = draw in (cards.roster, cards.mission_portraits)
   if grid:
     top = max((levels.get(k,0) for k in args[0]),default=0)
   else:
     top = levels.get(args[0],0) if len(args) > 1 and args[1] else 0
-  if not top:
+  if not top and not (summary and draw == cards.roster):
     return cards.encode(draw,*args)
   if not grid and top >= 4:
     return animated_card(args[0], args[1], top)
   frames = []
   steps = 36 if top >= 4 else 1
+  base = None
+  if draw == cards.roster and steps > 1:
+    base = draw(*args, levels=levels, summary=summary, template=True)
   for i in range(steps):
     phase = i/steps
-    im = draw(*args,levels=levels,phase=phase) if grid else card(*args[:2],top,phase)
+    if cancelled is not None and cancelled.is_set():
+      return None
+    if draw == cards.roster:
+      # Reuse this render's static layer. Reapply markers over moving tiles only.
+      im = draw(*args, levels=levels, phase=phase, summary=summary, base=base)
+    elif grid:
+      im = draw(*args, levels=levels, phase=phase)
+    else:
+      im = card(*args[:2], top, phase)
     frames.append(im)
   out = BytesIO()
   if steps==1:
