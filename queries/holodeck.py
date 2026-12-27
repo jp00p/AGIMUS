@@ -223,6 +223,38 @@ async def preview_unwishlisted(roster):
     return await unwishlisted_targets(db, roster)
 
 
+async def availability_targets(roster, filters, db=None):
+  """Use the same ownership and history criteria in previews and locked writes."""
+  categories = set(filters.get("categories", ()))
+  assigned = set(roster.lineup("bridge") + roster.lineup("club"))
+  primes = set(roster.prime.values())
+  past = set()
+  if categories & {"matched", "!matched"}:
+    others = await unwishlisted_targets(db, roster) if db is not None else await preview_unwishlisted(roster)
+    past = roster.copies.keys() - others.keys()
+
+  targets = {}
+  for key, flag in roster.bulk_targets(True).items():
+    card = CARDS[key]
+    count = roster.count(key)
+    if filters.get("availability") and flag not in filters["availability"]:
+      continue
+    if filters.get("copies") and filters["copies"] != ("single" if count == 1 else "duplicates"):
+      continue
+    if any(filters.get(field) and card[field] not in filters[field] for field in ("rarity", "series")):
+      continue
+    traits = {"favorite": key in roster.favorites, "prime": key in primes, "matched": key in past,
+              "assigned": key in assigned, "enhanced": roster.enhancements.get(key, 0) > 0}
+    if all(traits[tag.lstrip("!")] != tag.startswith("!") for tag in categories):
+      targets[key] = (flag, count)
+  return targets
+
+
+def availability_changes(targets, value, include_locked):
+  return {key: state for key, state in targets.items()
+          if state[0] != value and (include_locked or state[0] != "locked")}
+
+
 async def recent(owner):
   async with AgimusDB(dictionary=True) as db:
     await db.execute("""SELECT details FROM holo_events WHERE owner_id=%s AND event_type='received'
@@ -295,15 +327,13 @@ async def edit(owner, action, **params):
       await db.execute("UPDATE users SET holo_achievement_dms=%s WHERE discord_id=%s",
                        (r.achievement_dms, owner))
     elif action == "wishlist_trade":
-      require(params["value"] in ("spares", "locked", "defaults"), "Choose a Wishlist trade preference.")
+      require(params["value"] in ("defaults", "open", "spares", "locked"), "Choose a Wishlist trade preference.")
       r.wishlist_trade = params["value"]
     elif action == "new_trade":
       r.new_trade = params["value"]
     elif action == "bulk_trade":
-      if params.get("unwishlisted"):
-        targets = await unwishlisted_targets(db, r)
-      else:
-        targets = r.bulk_targets(params["include_locked"])
+      matches = await availability_targets(r, params["filters"], db)
+      targets = availability_changes(matches, params["value"], params["include_locked"])
       require(targets and targets == params.pop("expected"), "Your collection changed. Review your trade settings again.")
       r.flags.update(dict.fromkeys(targets, params["value"]))
       params["count"] = len(targets)
