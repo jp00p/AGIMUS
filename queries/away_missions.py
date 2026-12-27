@@ -22,7 +22,7 @@ def review(roster, team):
           and team.assignment in missions.orders(team.day, team.mission["difficulty"]),
           "Starfleet has issued new orders. Choose a new assignment.")
   require(len(team.crew) == 3 and all(missions.eligible(roster, k, team.safe) for k in team.crew),
-          "Choose three eligible Holos. Safety Protocols require a duplicate of each variant.")
+          "Choose three eligible Holos. With Safety Protocols on, only duplicates of non-Favorites can deploy.")
   require(missions.distinct(team.crew), "Choose three different characters. Variants of one character cannot deploy together.")
   require(team.lock is None or team.lock in range(3), "Choose one crewmember to protect.")
   return tuple(tuple(roster.copies[k]) for k in team.crew)

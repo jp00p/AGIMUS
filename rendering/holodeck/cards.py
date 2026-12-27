@@ -524,7 +524,7 @@ def favorite_marker():
   return marker.resize((44, 44), Image.Resampling.LANCZOS)
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), *, levels=None, phase=0, summary="", base=None, template=False):
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), trait_markers=None, *, levels=None, phase=0, summary="", base=None, template=False):
   offset = 48 if summary else 0
   h = 141+offset+((len(keys)+4)//5)*218
   if base is None:
@@ -573,7 +573,11 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
     elif variants is None and copies and k not in missing:
       badge = grid_badge(copies)
       im.paste(badge, (x+145, y+117), badge)
-    if k in missing and k in wishes:
+    if trait_markers and k in trait_markers:
+      icon = mission_icon(f"{ord(trait_markers[k][0]):x}", 39)
+      ImageDraw.Draw(im).rounded_rectangle((x+4, y-9, x+48, y+35), 10, fill=BLACK)
+      im.paste(icon, (x+7, y-6), icon)
+    elif k in missing and k in wishes:
       marker = wishlist_marker()
       im.paste(marker, (x+6,y-8), marker)
     elif k in primes and copies and k not in missing:

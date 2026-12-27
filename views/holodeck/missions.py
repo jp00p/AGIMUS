@@ -25,7 +25,7 @@ INTRO = ("Starfleet has transmitted today’s training simulations to The Hood. 
          "Check your team’s odds before you give the order to energize. The galaxy is a dangerous place and "
          "anyone can don the Red Shirt. Even a successful mission can leave an empty spot on the transporter pad.")
 SAFETY = ("### ⚠️ Safety Protocol Warning ⚠️\n"
-          "You may deploy Holos even if you own only one copy. If a deployed Holo is lost, it will be permanently "
+          "You may deploy Holos even if you own only one copy or they are a Favorite. If a deployed Holo is lost, it will be permanently "
           "removed from your collection.\n\nEnhancement progress and Lifetime Archive records will be preserved.")
 MATCH_LABELS = {"✅": "Excellent match.", "☑️": "Partial match.", "⬜": "No matching traits."}
 
@@ -65,7 +65,8 @@ def marker(traits):
 
 
 def warning(roster, key):
-  return " • ⚠️ Last Copy" if roster.count(key) == 1 else ""
+  favorite = " • 👑 Favorite" if key in roster.favorites else ""
+  return favorite + (" • ⚠️ Last Copy" if roster.count(key) == 1 else "")
 
 
 async def beam(p, files, crew, returning=None):
@@ -154,9 +155,9 @@ async def orders(view):
               remember=False)
 
 
-def match_legend(view, markers):
+def match_legend(view, markers, *extras):
   visible = set(markers)
-  view.legend(*(f"{symbol} {label}" for symbol, label in MATCH_LABELS.items() if symbol in visible))
+  view.legend(*(f"{symbol} {label}" for symbol, label in MATCH_LABELS.items() if symbol in visible), *extras)
 
 
 def team_text(roster, team):
@@ -208,7 +209,7 @@ async def team_screen(view):
     p.add_notices("No complete recommendation is available. Choose positions manually or review Safety Protocols.")
   forecast(p, t)
   if t.safe:
-    p.add_notices("### 🟢 Safety Protocols On\nOnly duplicates can deploy. Choose one variant per character.")
+    p.add_notices("### 🟢 Safety Protocols On\nOnly duplicates of non-Favorites can deploy. Choose one Variant per Character.")
   else:
     p.add_notices(SAFETY)
   p.add_row(*(view.go(("Change " if t.crew[i] else "Choose ") + role,
@@ -247,11 +248,13 @@ async def pick(view):
   m = t.mission
   pub.heading(p, f"Choose {ROLES[i]}")
   info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {' • '.join(m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
-          f"\n\n{'Duplicates only' if t.safe else '⚠️ Last copies eligible'} • Other assigned characters are excluded.")
+          f"\n\n{'Non-Favorite duplicates only' if t.safe else '⚠️ Last copies and Favorites eligible'} • Other assigned characters are excluded.")
   p.add_text(info)
   keys = [k for k in rules.candidates(r, t, i) if s.accepts(k)]
   if s.mode == "traits":
     keys = [k for k in keys if rules.matches(m, i, k)]
+  elif not t.safe and s.mode == "non_favorites":
+    keys = [k for k in keys if k not in r.favorites]
   elif s.mode == "unlocked":
     keys = [k for k in keys if r.flags.get(k) != "locked"]
   if s.order != "recommended":
@@ -260,9 +263,14 @@ async def pick(view):
   here = keys[page*20:page*20+20]
   if here:
     view.match_count = len(keys)
-    match_legend(view, (marker(rules.matches(m, i, k)) for k in here))
+    markers = {k: marker(rules.matches(m, i, k)) for k in here}
+    counts = {k: r.count(k) for k in here}
+    favorites = set(here).intersection(r.favorites)
+    extras = ["👑 Favorite."] if favorites else []
+    match_legend(view, markers.values(), *extras, "🟡 Copies owned.")
     await view.picture(", ".join(map(name, here)), art.roster, here, list(map(name, here)),
-                       ROLES[i], f"{len(keys)} Eligible / Page {page+1}", keys=here)
+                       ROLES[i], f"{len(keys)} Eligible / Page {page+1}", (), counts, (), (), None, None,
+                       art.VARIANT_BLUE, favorites, markers, keys=here)
   else:
     await view.picture("No matching Holos", art.no_results)
   options = []
@@ -273,7 +281,10 @@ async def pick(view):
       count = "👑 Favorite • " + count
     detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
     options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
-  modes = {"all": "All Eligible", "traits": "Matching Traits", "unlocked": "Unlocked Holos"}
+  modes = {"all": "All Eligible", "traits": "Matching Traits"}
+  if not t.safe:
+    modes["non_favorites"] = "Non-Favorites"
+  modes["unlocked"] = "Unlocked Holos"
   view.search_controls()
   view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
               lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
@@ -307,6 +318,9 @@ async def review(view):
                "Enhancements and Lifetime Archive records are preserved.")
   else:
     safety += "\nA casualty permanently costs one copy. Your last copies are safe."
+  favorites = [name(k) for k in t.crew if k in r.favorites]
+  if favorites:
+    safety += "\n👑 **Selected Favorites:** " + ", ".join(favorites)
   p.add_notices(safety + "\n\nDeployed copies are reserved for three hours. If you send a duplicate, one copy also stays safe aboard.")
 
   cost = int(t.lock is not None)

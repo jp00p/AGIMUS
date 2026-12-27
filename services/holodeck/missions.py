@@ -74,7 +74,11 @@ def distinct(keys):
 
 
 def eligible(roster, key, safe):
-  return key in CARDS and CARDS[key]["rarity"] in BONUS and roster.count(key) >= (2 if safe else 1)
+  if key not in CARDS or CARDS[key]["rarity"] not in BONUS:
+    return False
+  if safe:
+    return key not in roster.favorites and roster.count(key) >= 2
+  return roster.count(key) >= 1
 
 
 def matches(mission, slot, key):
@@ -98,6 +102,8 @@ def recommend(roster, team):
   pools = []
   for i, key in enumerate(team.crew):
     if key:
+      if not eligible(roster, key, team.safe):
+        return None
       pools.append([key])
       continue
     best = {}
