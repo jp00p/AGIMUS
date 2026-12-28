@@ -4,11 +4,14 @@ from dataclasses import dataclass
 
 import discord
 
+from common.logs import logger
+
 from views.shared.loading import check_navigation, loading
 
 from rendering.holodeck import cards as art
 from services.holodeck.catalog import CARDS
 from views.shared.components import BadgeContainer
+from services.holodeck.search import character_label
 from . import public as pub
 
 
@@ -16,6 +19,145 @@ GRID_SIZE = 20
 GALLERY_SIZE = 10
 # Retain only lightweight snapshots for posts that span multiple galleries.
 ACTIVE = OrderedDict()
+
+
+def variant_menu(keys):
+  menu = pub.InspectMany(keys)
+  menu.placeholder = "Manage Variant • Choose a Variant"
+  return menu
+
+
+def grid_label(number, labels):
+  prefix = f"Grid {number} • "
+  if len(labels) == 1:
+    return (prefix + labels[0])[:100]
+  first, last = labels[0], labels[-1]
+  space = 100 - len(prefix) - 3
+  left = min(len(first), max(space // 2, space - len(last)))
+
+  def fit(text, size):
+    return text if len(text) <= size else text[:size-1].rstrip() + "…"
+
+  return f"{prefix}{fit(first, left)} - {fit(last, space-left)}"
+
+
+async def gallery_notice(send, title, text, *, error=False):
+  color = discord.Color.red() if error else discord.Color.orange()
+  await send(embed=discord.Embed(title=title, description=text, color=color), ephemeral=True)
+
+
+def shared_image(source, index):
+  """Gallery order matches the select options, even when attachment names change."""
+  for component in getattr(source, "components", ()):
+    children = component.components if isinstance(component, discord.Container) else (component,)
+    for gallery in children:
+      if not isinstance(gallery, discord.MediaGallery) or index >= len(gallery.items):
+        continue
+      item = gallery.items[index]
+      for url in (item.url, item.media.proxy_url):
+        if url and url.startswith("https://"):
+          return discord.MediaGalleryItem(url, description=item.description)
+      if item.media.attachment_id:
+        for attachment in source.attachments:
+          if str(attachment.id) == str(item.media.attachment_id):
+            return discord.MediaGalleryItem(attachment.url, description=item.description)
+  for attachment in source.attachments:
+    if attachment.filename.rsplit(".", 1)[0] == f"holos-{index+1}":
+      return discord.MediaGalleryItem(attachment.url, description=attachment.description)
+
+
+def wishlist_menus(panel, keys, characters):
+  if characters:
+    panel.add_row(pub.InspectMany(keys, characters=True))
+    portraits = pub.InspectMany(keys)
+    portraits.placeholder = "Holo Details • Choose a Displayed Holo"
+    panel.add_row(portraits)
+  else:
+    panel.add_row(variant_menu(keys))
+
+
+class VariantGrids(discord.ui.Select):
+  """Reconstruct a shared grid snapshot from the public post after restarts."""
+  def __init__(self, options, source=None, selected=None, *, availability=False, wishlist=False, characters=False):
+    self.wishlist = wishlist
+    self.characters = characters
+    self.availability = availability
+    self.picker_id = "agimus:holodeck:availability_grids" if availability else "agimus:holodeck:variant_grids"
+    if wishlist:
+      self.picker_id = "agimus:holodeck:wish_characters" if characters else "agimus:holodeck:wish_variants"
+    self.source = source
+    choices = [discord.SelectOption(label=o.label, value=o.value, description=o.description,
+                                    default=o.value == selected) for o in options]
+    super().__init__(placeholder="Choose a Grid", options=choices,
+                     custom_id=self.picker_id if source is None else None)
+
+  async def callback(self, interaction):
+    initial = self.source is None
+    source = interaction.message if initial else self.source
+    picker = source.get_component(self.picker_id)
+    value = interaction.data["values"][0]
+    send = interaction.response.send_message
+    index = next((i for i, opt in enumerate(picker.options) if opt.value == value), None) if picker else None
+    if index is None:
+      await gallery_notice(send, "Grid Selection Changed", "Choose a grid from the latest public post.")
+      return
+    number = index + 1
+    keys = [pub.INDEX.get(int(value[i:i+5], 16)) for i in range(0, len(value), 5)]
+    keys = [key for key in keys if key]
+    if not keys:
+      await gallery_notice(send, "Variants Unavailable", "These Variants are no longer in the catalog.")
+      return
+    image = shared_image(source, index)
+    if image is None and initial:
+      # Interaction payloads can omit media that is present on the channel message.
+      await interaction.response.defer(ephemeral=True, invisible=False)
+      send = interaction.followup.send
+      try:
+        source = await source.channel.fetch_message(source.id)
+      except discord.HTTPException as exc:
+        logger.warning("Could not reload shared grid message=%s status=%s", source.id, exc.status)
+        await gallery_notice(send, "Couldn’t Load Grid", "Check that the original post is still accessible and try again.", error=True)
+        return
+      refreshed = source.get_component(self.picker_id)
+      if refreshed and [o.value for o in refreshed.options] == [o.value for o in picker.options]:
+        image = shared_image(source, index)
+    if image is None:
+      logger.warning("Missing shared grid message=%s grid=%s attachments=%s", source.id, number, len(source.attachments))
+      await gallery_notice(send, "Grid Unavailable", "The image couldn’t be loaded. Ask the owner to share the gallery again.", error=True)
+      return
+    owner = discord.utils.escape_markdown(picker.options[0].description or "Owner")
+    panel = BadgeContainer(color=pub.GOLD)
+    if self.wishlist:
+      panel.add_text("# Wishlist • Characters" if self.characters else f"# Wishlist • {character_label(keys[0])}")
+    elif self.availability:
+      panel.add_text("# Roster • Variants")
+    else:
+      panel.add_text(f"# Character • {character_label(keys[0])} • Variants")
+    subject = "Wishlist" if self.wishlist else "Variants"
+    panel.add_text(f"**{owner}’s {subject}**")
+    panel.add_separator()
+    panel.add_gallery(image)
+    if self.availability or self.wishlist:
+      panel.add_text(f"-# {picker.options[index].label}")
+    else:
+      panel.add_text(f"-# Grid {number} of {len(picker.options)}")
+    if self.availability:
+      panel.add_notices("-# 🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked • 🟡 Copies owned")
+    if self.wishlist:
+      wishlist_menus(panel, keys, self.characters)
+    else:
+      panel.add_row(variant_menu(keys))
+    panel.add_row(VariantGrids(picker.options, source, value, availability=self.availability,
+                              wishlist=self.wishlist, characters=self.characters))
+    if self.availability or self.characters:
+      panel.add_row(pub.OpenHolodeck())
+    else:
+      panel.add_row(pub.Inspect(keys[0], characters=True), pub.OpenHolodeck())
+    view = discord.ui.DesignerView(panel, timeout=300)
+    if initial:
+      await send(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    else:
+      await interaction.response.edit_message(view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 class GridPicker(discord.ui.Select):
@@ -42,7 +184,8 @@ class GridPicker(discord.ui.Select):
     panel = BadgeContainer(color=pub.GOLD)
     pub.heading(panel, "Character Details" if characters else "Holo Details")
     if not keys:
-      panel.add_text("This grid is no longer in the catalog.")
+      await gallery_notice(interaction.response.send_message, "Grid Unavailable", "This grid is no longer in the catalog.")
+      return
     pub.details_controls(panel, keys, pub.OpenHolodeck(), characters=characters)
     await interaction.response.send_message(view=pub.public(panel), ephemeral=True)
 
@@ -57,8 +200,8 @@ class Turn(discord.ui.Button):
     message = interaction.message
     gallery = ACTIVE.get(message.id)
     if gallery is None:
-      await interaction.response.send_message("This gallery has expired. You can still inspect the Holos shown here.",
-                                              ephemeral=True)
+      await gallery_notice(interaction.response.send_message, "Gallery Expired",
+                           "You can still inspect the Holos shown here.")
       return
     target = gallery.page + self.step
     if gallery.busy or not 0 <= target < gallery.total:
@@ -86,7 +229,11 @@ class Gallery:
   levels: dict
   page: int = 0
   busy: bool = False
-  summary: str = ""
+  summary: str | art.GridStrip = ""
+  character_key: str | None = None
+  owner_name: str = ""
+  availability: dict | None = None
+  wishlist: bool = False
 
   @property
   def total(self):
@@ -112,6 +259,11 @@ class Gallery:
     legend = []
     for number, args in enumerate(grids, start + 1):
       keys, labels, _, _, missing, counts, primes, _, variants = args
+      if self.availability is not None:
+        flags = {k: [self.availability[k]] for k in keys if k in self.availability}
+        args = (*args, flags)
+      if self.wishlist and characters:
+        args = (*args, None, "#c7a4ff")
       data = await art.enhanced(art.roster, args, self.levels, summary=self.summary)
       extension = "webp" if data.startswith(b"RIFF") else "png"
       filename = f"holos-{number}.{extension}"
@@ -122,6 +274,14 @@ class Gallery:
       value = "".join(f"{int(CARDS[k]['archetype_id']):05x}" for k in keys)
       options.append(discord.SelectOption(label=f"Grid {number}", value=value,
                      description=(labels[0] if len(labels) == 1 else f"{labels[0]} – {labels[-1]}")[:100]))
+      if self.character_key or self.availability is not None or self.wishlist:
+        options[-1].label = grid_label(number, labels)
+        options[-1].description = self.owner_name or self.owner
+      if self.wishlist:
+        legend.append("✨ marks Wishlisted characters." if characters else "✨ marks Wishlisted variants.")
+        if characters:
+          legend.append("🟣 counts indicate the number of Wishlisted variants.")
+        continue
       if primes - missing:
         legend.append("⭐ marks the owner's Prime.")
       if variants is not None and any(variants.values()):
@@ -129,13 +289,35 @@ class Gallery:
       elif any(counts.values()):
         legend.append("🟡 counts indicate copies owned.")
     panel.add_gallery(*media)
+    if self.availability is not None:
+      legend.append("🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked")
+      legend.append("Snapshot only. Requests depend on current availability.")
+      if any(k not in self.availability for grid in grids for k in grid[0]):
+        legend.append("Captain DeSoto cannot be traded.")
     if legend:
       panel.add_notices("-# Legend: " + " ".join(dict.fromkeys(legend)))
-    if len(grids) == 1:
-      pub.details_controls(panel, grids[0][0], pub.OpenHolodeck(), characters=characters)
+    controls = [pub.OpenHolodeck()]
+    if self.wishlist:
+      if len(grids) == 1:
+        wishlist_menus(panel, grids[0][0], characters)
+      else:
+        panel.add_row(VariantGrids(options, wishlist=True, characters=characters))
+      if not characters:
+        controls.insert(0, pub.Inspect(grids[0][0][0], characters=True))
+      panel.add_row(*controls)
+    elif self.character_key:
+      details = pub.Inspect(self.character_key, characters=True)
+      controls.insert(0, details)
+      panel.add_row(variant_menu(grids[0][0]) if len(grids) == 1 else VariantGrids(options))
+      panel.add_row(*controls)
+    elif self.availability is not None:
+      panel.add_row(variant_menu(grids[0][0]) if len(grids) == 1 else VariantGrids(options, availability=True))
+      panel.add_row(*controls)
+    elif len(grids) == 1:
+      pub.details_controls(panel, grids[0][0], *controls, characters=characters)
     else:
       panel.add_row(GridPicker(options, characters=characters))
-      panel.add_row(pub.OpenHolodeck())
+      panel.add_row(*controls)
     if self.total > 1:
       panel.add_row(Turn(-1, page == 0), Turn(1, page + 1 == self.total))
       panel.add_text(f"`Gallery {page+1} of {self.total} • Grids {start+1}–{start+len(grids)} of {len(self.grids)}`")

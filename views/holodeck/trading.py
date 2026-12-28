@@ -48,7 +48,7 @@ def warning(entry):
   return "⚠️ Last copy" + (f" • Affects: {impacts}" if impacts else "")
 
 
-async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None):
+async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None, lineup=False):
   """Keep large trades within the component and attachment limits."""
   panel.add_separator()
   panel.add_text(f"## {heading}")
@@ -59,9 +59,12 @@ async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_t
   keys = list(counts)
   total = sum(counts.values())
   detail = f"{total} Holo{'s' if total != 1 else ''}"
-  # The circular counter shows the quantity in this trade, independent of inventory.
-  args = (keys, list(map(name, keys)), grid_title or heading, detail, (), None, (), (), counts, None, "#bfc3ca")
-  data = await art.enhanced(art.roster, args, levels or {})
+  if lineup:
+    data = await art.render(art.trade_lineup, counts, grid_title, detail)
+  else:
+    # The circular counter shows the quantity in this trade, independent of inventory.
+    args = (keys, list(map(name, keys)), grid_title or heading, detail, (), None, (), (), counts, None, "#bfc3ca")
+    data = await art.enhanced(art.roster, args, levels or {})
   extension = "webp" if data.startswith(b"RIFF") else "png"
   filename = f"trade-side-{len(files)}.{extension}"
   files.append(pub.file(data, filename))
@@ -78,8 +81,9 @@ def channel(i):
 
 async def announce(i, sender, recipient, sides, title, notify=False):
   panel = BadgeContainer(color=pub.GOLD)
-  files = [pub.file(await art.render(art.banner, TITLE), "holo-trading-banner.png")]
-  pub.gallery(panel, TITLE, files[0].filename)
+  banner = "Trade Pending" if notify else "Trade Complete"
+  files = [pub.file(await art.render(art.banner, banner), "holo-trading-banner.png")]
+  pub.gallery(panel, banner, files[0].filename)
   pub.heading(panel, title)
   if notify:
     action = "offered a gift to" if not sides[1] else "sent a trade offer to"
@@ -90,17 +94,15 @@ async def announce(i, sender, recipient, sides, title, notify=False):
   for owner, side in zip((sender, recipient), sides):
     if side:
       rows = [(entry["key"], len(entry["ids"]), "") for entry in side]
-      title_side = "Offer" if owner == sender else "Request"
-      if not sides[1]:
-        title_side = "Gift"
-      elif not notify:
-        member = i.guild.get_member(int(owner))
-        if member:
-          title_side = f"From {member.display_name}"
-      await add_side(panel, files, f"From <@{owner}>", rows, grid_title=title_side)
+      if notify:
+        label = "Gift" if not sides[1] else "Offer" if owner == sender else "Request"
+        await add_side(panel, files, f"From <@{owner}>", rows, grid_title=label)
+      else:
+        receiver = recipient if owner == sender else sender
+        label = "Holos Received" if sides[1] else "Gift Received"
+        await add_side(panel, files, f"Received by <@{receiver}>", rows, grid_title=label, lineup=True)
   if notify:
     panel.add_notices("Open **Holodeck → Trading** and choose the offer under **Active Trades** to review it.")
-  if notify:
     panel.add_row(pub.OpenHolodeck())
   else:
     pub.details_controls(panel, [entry["key"] for side in sides for entry in side], pub.OpenHolodeck())
@@ -264,21 +266,20 @@ async def draft(v):
   await v.section_header(TITLE, f"Trade with <@{d.partner}>")
   partner = await db.read(d.partner) if d.request or d.mutual else None
   if d.mutual:
-    lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side.",
-             "Edit either side to see all matches. Remove a variant to free a slot."]
-    for label, giver, receiver, chosen in (("They want", v.r, partner, d.offer),
-                                           ("You want", partner, v.r, d.request)):
+    lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side."]
+    for side, label, giver, receiver in (("offer", "They want", v.r, partner),
+                                         ("request", "You want", partner, v.r)):
       matches = db.matched_variants(giver, receiver)
-      extras = [name(k) for k in matches if k not in chosen]
-      line = f"**{label}:** {len(matches) - len(extras)} of {len(matches)} in draft"
-      if extras:
-        line += " • Also available: " + ", ".join(extras[:5])
-        if len(extras) > 5:
-          line += f" and {len(extras) - 5} more"
-      lines.append(line)
-    p.add_text("\n".join(lines))
+      chosen = getattr(d, side)
+      count = sum(k in chosen for k in matches)
+      lines.append(f"**{label}:** {count} of {len(matches)} possible in draft {side}.")
+    lines.append("-# Edit either side to see all matches. Remove a variant to free a slot.")
+    p.add_text("\n\n".join(lines))
   else:
-    p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
+    p.add_text("Choose what to give and what to request. Remove a fully allocated variant to change its quantity.")
+  pending = sum(len(s.picks.get(side, ())) for side in ("offer", "request"))
+  if pending:
+    p.add_text(f"**{pending} selected for removal** • All drafted copies of each selected variant will be removed.")
   buttons = []
   for side, label in (("offer", "Offer"), ("request", "Request")):
     items = getattr(d, side)
@@ -289,12 +290,24 @@ async def draft(v):
     rows = [(k, n, "") for k, n in items.items()]
     await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None)
     if items:
-      def remove(k, side=side, items=items):
-        new = replace(d, **{side: {a:b for a,b in items.items() if a != k}})
-        return replace(s, draft=new)
-      v.choose(f"Remove from {label}", [option(k, name(k), f"Copies: {n}") for k, n in items.items()],
-               remove, label=f"Edit {label}", remember=False)
+      selected = s.picks.get(side, ())
+      options = [option(k, name(k), f"Copies: {n}", selected=k in selected) for k, n in items.items()]
+      menu = discord.ui.Select(placeholder=f"Remove from {label}", options=options,
+                               min_values=0, max_values=len(options))
+
+      async def mark(i, side=side, items=items):
+        values = tuple(k for k in i.data.get("values", ()) if k in items)
+        await v.change(i, replace(s, picks={**s.picks, side: values}))
+
+      menu.callback = mark
+      p.add_labeled_select(f"Edit {label}", menu)
     buttons.append(v.go(f"Edit {label}", s.child("grid", by_character=not d.mutual, mode="owned", draft=d, side=side), PRIMARY))
+  if pending:
+    remaining = {side: {k: n for k, n in getattr(d, side).items() if k not in s.picks.get(side, ())}
+                 for side in ("offer", "request")}
+    updated = replace(s, draft=replace(d, **remaining), picks={})
+    p.add_row(v.go("Cancel", replace(s, picks={})), v.go(f"Remove {pending}", updated, DANGER))
+    return
   p.add_row(*buttons)
   p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
@@ -308,7 +321,7 @@ async def quantity(v):
   db.require(count, "That Holo is no longer available.")
   db.require(s.key in items or len(items) < 5, "Remove a variant before adding another.")
   await v.section_header(TITLE, side_title(d, s.side))
-  p.add_text(f"Choose how many copies to {s.side}. Selecting a quantity updates your draft.")
+  p.add_text(f"Choose the total number of copies to {s.side}. This replaces the quantity in your draft.")
   p.add_separator()
   quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`")
   if count == r.count(s.key):

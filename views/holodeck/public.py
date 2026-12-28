@@ -49,16 +49,19 @@ class OpenHolodeck(discord.ui.Button):
 class Inspect(discord.ui.Button):
   def __init__(self, key=None, *, characters=False):
     self.characters = characters
-    # Reserve a range separate from numeric badge component IDs on Echelon cards.
-    super().__init__(label="Character Details" if characters else "Holo Details",
+    # A single-variant gallery can display both buttons for the same archetype.
+    base = 3000000 if characters else 1000000
+    super().__init__(label="Manage Character" if characters else "Holo Details",
                      custom_id="agimus:holodeck:character" if characters else "agimus:holodeck:view",
-                     id=1000000 + int(CARDS[key]["archetype_id"]) if key else None)
+                     id=base + int(CARDS[key]["archetype_id"]) if key else None)
 
   async def callback(self, interaction):
     await interaction.response.defer(ephemeral=True, invisible=False)
     component = interaction.message.get_component(self.custom_id)
     number = component.id if component else None
-    await inspect_holo(interaction, INDEX.get((number or 0) - 1000000), characters=self.characters)
+    # Older character buttons used the same ID range as variant buttons.
+    base = 3000000 if self.characters and number and number >= 3000000 else 1000000
+    await inspect_holo(interaction, INDEX.get((number or 0) - base), characters=self.characters)
 
 
 class InspectResult(Inspect):
@@ -220,13 +223,19 @@ class ViewReport(discord.ui.Button):
 
 
 def persistent_controls():
-  from .gallery import GridPicker, Turn
+  from .gallery import GridPicker, Turn, VariantGrids
   grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
   return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
                                  discord.ui.ActionRow(*(InspectResult(slot) for slot in range(4))),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN], characters=True)),
                                  discord.ui.ActionRow(GridPicker([discord.SelectOption(label="Grid", value="00000")], characters=True)),
+                                 discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")])),
+                                 discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
+                                                                   availability=True)),
+                                 *(discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
+                                                                      wishlist=True, characters=characters))
+                                   for characters in (True, False)),
                                  discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True)), timeout=None)
 
 

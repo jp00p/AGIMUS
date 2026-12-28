@@ -54,7 +54,6 @@ VARIANTS = {
   "nog_teenager_crew": 146, "nog_cadet_crew": 150,
   "wesley_acting_ensign_crew": 168, "wesley_sweater_crew": 165,
   "jake_writer_crew": 178, "dsc_saru_human_crew": 191,
-  "boimler_baby_borg_crew": 98,
 }
 
 

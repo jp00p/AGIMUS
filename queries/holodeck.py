@@ -653,6 +653,13 @@ async def backfill_achievements(owner):
 
 ENHANCEMENTS = ("Standard", "Illuminated", "Aurum", "Celestial", "Radiance", "Resonance", "Transcendent")
 COSTS = (1, 1, 2, 3, 5, 8)
+UNIT_COSTS = (1, 1, 1, 2, 3, 5)
+
+
+def can_use_units(roster, key):
+  level = roster.enhancements.get(key, 0)
+  return (key != CAPTAIN and roster.count(key) > 0 and level < len(UNIT_COSTS)
+          and roster.universal_enhancements >= UNIT_COSTS[level])
 
 
 async def enhance(owner, key, level, method, expected):
@@ -667,8 +674,8 @@ async def enhance(owner, key, level, method, expected):
             "Your collection changed. Review the upgrade again.")
     ids = []
     if method == "universal":
-      require(r.universal_enhancements > 0, "No Universal Upgrade Units available.")
-      r.universal_enhancements -= 1
+      require(can_use_units(r, key), "You need more Universal Upgrade Units.")
+      r.universal_enhancements -= UNIT_COSTS[level]
     else:
       cost = COSTS[level]
       require(method == "copies" and r.duplicates(key) >= cost, "You need more available duplicates.")

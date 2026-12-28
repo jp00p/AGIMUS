@@ -2,6 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from typing import NamedTuple
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -479,6 +480,11 @@ def variant_badge(total, color=VARIANT_BLUE):
   return tile.resize((56,56), Image.Resampling.LANCZOS)
 
 
+class GridStrip(NamedTuple):
+  label: str
+  text: str
+
+
 def filter_strip(im, summary):
   if not summary:
     return
@@ -488,8 +494,9 @@ def filter_strip(im, summary):
   pen.rectangle((191, 99, right-78, 139), fill="#30273f")
   for x in (184, right-78, right-53):
     pen.rectangle((x, 99, x+6, 139), fill=BLACK)
-  header_text(im, 116, 119, "QUERY", 31, 109, BLACK, "mm", tracking=1.5)
-  header_text(im, 211, 119, summary, 31, right-309, "#e6d8ff", "lm", tracking=1)
+  label, text = summary if isinstance(summary, GridStrip) else ("QUERY", summary)
+  header_text(im, 116, 119, label, 31, 109, BLACK, "mm", tracking=1.5)
+  header_text(im, 211, 119, text, 31, right-309, "#e6d8ff", "lm", tracking=1)
 
 
 def no_results(summary=""):
@@ -554,8 +561,8 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
       if flags == ["spares"]:
         draw.ellipse((cx-2, cy-12, cx+12, cy+2), outline=BLACK, width=4)
         draw.line((cx+1, cy-1, cx-10, cy+10), fill=BLACK, width=4)
-        for offset in (5, 9):
-          draw.line((cx-offset, cy+offset, cx-offset+4, cy+offset+4), fill=BLACK, width=3)
+        for tooth in (5, 9):
+          draw.line((cx-tooth, cy+tooth, cx-tooth+4, cy+tooth+4), fill=BLACK, width=3)
       elif len(flags) == 1:
         shift = 5 if flags == ["open"] else 0
         draw.arc((cx-6+shift, cy-12, cx+6+shift, cy+1), 180, 360, fill=BLACK, width=3)
@@ -591,26 +598,40 @@ def team_title(team, custom):
   return f"{TITLES[team]} - {custom}" if custom else TITLES[team]
 
 
+def club_lineup(keys, title, detail, *, counts=None):
+  """Share the six-position club stage with compact, centered trade lineups."""
+  trade = counts is not None
+  width = 316 if trade else 270
+  span = max(1080, len(keys)*width)
+  im = canvas(80+span, 730, title, detail)
+  grid(im, (40, 106, span, 450))
+  left = 40 + (span-len(keys)*width)//2
+  # Reserve headroom below the header rail, including for hovering portraits.
+  height = 405 if trade else 432
+  targets = stage(keys, width-8, height)
+  for i, k in enumerate(keys):
+    x = left+i*width
+    cx = x+width//2
+    if k:
+      place(im, k, x+4, 547-height, width-8, height, min(targets[i] or height, height))
+    else:
+      text(im, cx, 317, i+1, 100, 170, "#806741")
+    crew_caption(im, cx, 629, width, k, i > 0, quantity=counts[k] if trade else None)
+    if k:
+      rarity(im, CARDS[k]["rarity"], cx, 679, 32, width-28)
+    else:
+      pill_text(im, cx, 679, TEAMS["club"][i], 29, width-28, MUTED)
+  return im
+
+
+def trade_lineup(counts, title, detail):
+  return club_lineup(list(counts), title, detail, counts=counts)
+
+
 def cast(team, keys, owner, custom=""):
   title = team_title(team, custom)
   if team=="club":
-    width = 270
-    im = canvas(80+6*width,730,title,owner)
-    grid(im,(40,106,6*width,450))
-    targets = stage(keys,width-8,432)
-    for i,k in enumerate(keys):
-      x = 40+i*width
-      cx = x+width//2
-      if k:
-        place(im,k,x+4,115,width-8,432,targets[i])
-      else:
-        text(im,cx,317,i+1,100,170,"#806741")
-      crew_caption(im, cx, 629, width, k, i > 0)
-      if k:
-        rarity(im, CARDS[k]["rarity"], cx, 679, 32, width-28)
-      else:
-        pill_text(im, cx, 679, TEAMS[team][i], 29, width-28, MUTED)
-    return im
+    return club_lineup(keys, title, owner)
   im = canvas(1520, 878, title, owner)
   d = ImageDraw.Draw(im)
   d.rounded_rectangle((507, 116, 1012, 830), 30, "#141922", "#896634", 2)
@@ -650,8 +671,8 @@ def cast(team, keys, owner, custom=""):
   return im
 
 
-def crew_caption(im, cx, cy, stride, key, divider):
-  """Center the series, title and dividers on a crew member's column."""
+def crew_caption(im, cx, cy, stride, key, divider, *, quantity=None):
+  """Center the series or quantity, title and dividers on a crew member's column."""
   pen = ImageDraw.Draw(im)
   width = int(stride) - 28
   if divider:
@@ -664,11 +685,11 @@ def crew_caption(im, cx, cy, stride, key, divider):
     pen.line((cx-half, cy-47, cx+half, cy-47), "#644a27", 2)
     pill_text(im, cx, cy, "Open", 43, width, MUTED)
     return
-  series = " ".join(CARDS[key]["series"])
-  gap = min(half-22, round(font(20, BODY).getlength(series)/2)+10)
+  tag = f"×{quantity}" if quantity is not None else " ".join(CARDS[key]["series"])
+  gap = min(half-22, round(font(20, BODY).getlength(tag)/2)+10)
   for left, right in [(cx-half, cx-gap), (cx+gap, cx+half)]:
     pen.line((left, cy-47, right, cy-47), "#a67c38", 2)
-  pill_text(im, cx, cy-47, series, 20, gap*2-18, GOLD, BODY)
+  pill_text(im, cx, cy-47, tag, 20, gap*2-18, GOLD, BODY)
   # Balance longer variant names across two lines before reducing the type size.
   face = font(31, FONT)
   label = name(key).upper()
