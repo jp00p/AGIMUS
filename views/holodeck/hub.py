@@ -875,7 +875,7 @@ class Hub(PrivateView):
       if k == CAPTAIN or not r.count(k):
         continue
       level = r.enhancements.get(k, 0)
-      ready = level < len(db.COSTS) and (r.universal_enhancements or r.duplicates(k) >= db.COSTS[level])
+      ready = level < len(db.COSTS) and (db.can_use_units(r, k) or r.duplicates(k) >= db.COSTS[level])
       if not {"ready": ready, "upgraded": level, "max": level == len(db.COSTS)}[mode]:
         continue
       if s.accepts(k):
@@ -920,10 +920,8 @@ class Hub(PrivateView):
           p.add_notices("No variants match this category anymore. Go back to choose another character.")
       return
     p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
-    p.add_row(self.go("Use Universal Upgrade Unit", s.child("unit_picker"), PRIMARY,
-                      disabled=not r.universal_enhancements or not any(
-                        k != CAPTAIN and r.count(k) and r.enhancements.get(k, 0) < len(db.COSTS)
-                        for k in r.copies)))
+    p.add_row(self.go("Use Universal Upgrade Units", s.child("unit_picker"), PRIMARY,
+                      disabled=not any(db.can_use_units(r, k) for k in r.copies)))
     names = sorted(groups, key=str.casefold, reverse=s.order == "alpha_desc")
     if s.order == "relevance":
       names.sort(key=lambda group: min(map(s.score, groups[group])))
@@ -957,13 +955,11 @@ class Hub(PrivateView):
   async def unit_picker(self):
     s, r, p = self.s, self.r, self.panel
     pub.heading(p, "Universal Upgrade Units")
-    p.add_text(f"**Available:** `{r.universal_enhancements}` • One unit advances one Variant by one tier. You keep every copy.")
+    p.add_text(f"**Available:** `{r.universal_enhancements}` • Unit costs vary by tier. You keep every copy.")
     if not r.universal_enhancements:
       p.add_notices("No units remaining. Earn more on Away Missions.")
       return
-    keys = [k for k in r.copies if k != CAPTAIN and r.count(k)
-            and r.enhancements.get(k, 0) < len(db.COSTS)
-            and s.accepts(k)]
+    keys = [k for k in r.copies if db.can_use_units(r, k) and s.accepts(k)]
     self.sort_grid(keys)
     page = min(s.page, max(0, (len(keys)-1)//20))
     here = keys[20*page:20*page+20]
@@ -972,17 +968,22 @@ class Hub(PrivateView):
       await self.picture("Eligible Variants", art.roster, here, list(map(name, here)), "Eligible Variants",
                          art.grid_detail(self.i.user.display_name, len(keys), page))
     else:
-      p.add_notices("No eligible Variants match this search." if s.filtered else "No Variants are eligible for another tier.")
+      p.add_notices("No eligible Variants match this search." if s.filtered else "No Variants can be upgraded with your available units.")
     self.search_controls()
     if here:
+      def unit_option(k):
+        level = r.enhancements.get(k, 0)
+        units = db.UNIT_COSTS[level]
+        return option(k, name(k), f"{db.ENHANCEMENTS[level + 1]} • {units} Unit{'s' if units != 1 else ''}")
+
       self.choose("Select a Variant to preview", [
-        option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0) + 1]) for k in here
+        unit_option(k) for k in here
       ], lambda k: s.child("upgrade", key=k, mode="preview", qty=r.enhancements.get(k, 0)), label="Variant", remember=False)
     if len(keys) > 20:
       self.pages(len(keys))
 
   def enhancement_shortfall(self, key, level):
-    if level >= len(db.COSTS) or self.r.universal_enhancements:
+    if level >= len(db.COSTS) or db.can_use_units(self.r, key):
       return 0
     return max(0, db.COSTS[level] - self.r.duplicates(key))
 
@@ -997,7 +998,8 @@ class Hub(PrivateView):
     shortfall = self.enhancement_shortfall(k, level)
     if shortfall:
       needed = f"{shortfall} more duplicate{'s' if shortfall != 1 else ''}"
-      guidance = (f"You need **{needed}** of this Variant or **1 Universal Upgrade Unit** "
+      gap = db.UNIT_COSTS[level] - r.universal_enhancements
+      guidance = (f"You need **{needed}** of this Variant or **{gap} more Universal Upgrade Unit{'s' if gap != 1 else ''}** "
                   "to preview the next holographic projection.")
       db.require(not preview, guidance)
     shown = level + int(preview)
@@ -1022,6 +1024,8 @@ class Hub(PrivateView):
     if level == len(db.COSTS):
       p.add_notices("Fully enhanced.")
       return
+    units = db.UNIT_COSTS[level]
+    unit_price = f"{units} Universal Upgrade Unit{'s' if units != 1 else ''}"
     cost = db.COSTS[level]
     price = f"{cost} duplicate{'s' if cost != 1 else ''}"
     if not preview:
@@ -1043,18 +1047,18 @@ class Hub(PrivateView):
         p.add_notices(guidance)
       p.add_row(button("Preview Next Enhancement", show_preview, PRIMARY, disabled=bool(shortfall)))
     elif s.mode == "preview" and s.back and s.back.kind == "unit_picker":
-      p.add_row(self.go("Use Universal Upgrade Unit", s.child("upgrade", key=k, mode="universal", qty=level),
-                        PRIMARY, not r.universal_enhancements))
+      p.add_row(self.go(f"Spend {unit_price}", s.child("upgrade", key=k, mode="universal", qty=level),
+                        PRIMARY, r.universal_enhancements < units))
     elif s.mode == "preview":
-      p.add_row(self.go("Use Universal Upgrade Unit", s.child("upgrade", key=k, mode="universal", qty=level),
-                        PRIMARY, not r.universal_enhancements),
+      p.add_row(self.go(f"Spend {unit_price}", s.child("upgrade", key=k, mode="universal", qty=level),
+                        PRIMARY, r.universal_enhancements < units),
                 self.go(f"Spend {price}", s.child("upgrade", key=k, mode="copies", qty=level), PRIMARY, r.duplicates(k)<cost))
     else:
       expected = (tuple(r.copies[k]),r.universal_enhancements)
       universal = s.mode == "universal"
-      payment = "1 Universal Upgrade Unit" if universal else price
+      payment = unit_price if universal else price
       left = r.count(k) - (0 if universal else cost)
-      db.require(left > 0 and (r.universal_enhancements if universal else r.duplicates(k) >= cost), "Review your available upgrades.")
+      db.require(left > 0 and (r.universal_enhancements >= units if universal else r.duplicates(k) >= cost), "Review your available upgrades.")
       p.add_notices(f"Spend **{payment}**? You'll keep **{left}** {'copy' if left == 1 else 'copies'}.\n\nThis upgrade is permanent. "
                     "Pending trades are checked again at acceptance.")
 
