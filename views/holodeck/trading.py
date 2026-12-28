@@ -48,7 +48,7 @@ def warning(entry):
   return "⚠️ Last copy" + (f" • Affects: {impacts}" if impacts else "")
 
 
-async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None):
+async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None, lineup=False):
   """Keep large trades within the component and attachment limits."""
   panel.add_separator()
   panel.add_text(f"## {heading}")
@@ -59,9 +59,12 @@ async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_t
   keys = list(counts)
   total = sum(counts.values())
   detail = f"{total} Holo{'s' if total != 1 else ''}"
-  # The circular counter shows the quantity in this trade, independent of inventory.
-  args = (keys, list(map(name, keys)), grid_title or heading, detail, (), None, (), (), counts, None, "#bfc3ca")
-  data = await art.enhanced(art.roster, args, levels or {})
+  if lineup:
+    data = await art.render(art.trade_lineup, counts, grid_title, detail)
+  else:
+    # The circular counter shows the quantity in this trade, independent of inventory.
+    args = (keys, list(map(name, keys)), grid_title or heading, detail, (), None, (), (), counts, None, "#bfc3ca")
+    data = await art.enhanced(art.roster, args, levels or {})
   extension = "webp" if data.startswith(b"RIFF") else "png"
   filename = f"trade-side-{len(files)}.{extension}"
   files.append(pub.file(data, filename))
@@ -78,8 +81,9 @@ def channel(i):
 
 async def announce(i, sender, recipient, sides, title, notify=False):
   panel = BadgeContainer(color=pub.GOLD)
-  files = [pub.file(await art.render(art.banner, TITLE), "holo-trading-banner.png")]
-  pub.gallery(panel, TITLE, files[0].filename)
+  banner = "Trade Pending" if notify else "Trade Complete"
+  files = [pub.file(await art.render(art.banner, banner), "holo-trading-banner.png")]
+  pub.gallery(panel, banner, files[0].filename)
   pub.heading(panel, title)
   if notify:
     action = "offered a gift to" if not sides[1] else "sent a trade offer to"
@@ -90,17 +94,15 @@ async def announce(i, sender, recipient, sides, title, notify=False):
   for owner, side in zip((sender, recipient), sides):
     if side:
       rows = [(entry["key"], len(entry["ids"]), "") for entry in side]
-      title_side = "Offer" if owner == sender else "Request"
-      if not sides[1]:
-        title_side = "Gift"
-      elif not notify:
-        member = i.guild.get_member(int(owner))
-        if member:
-          title_side = f"From {member.display_name}"
-      await add_side(panel, files, f"From <@{owner}>", rows, grid_title=title_side)
+      if notify:
+        label = "Gift" if not sides[1] else "Offer" if owner == sender else "Request"
+        await add_side(panel, files, f"From <@{owner}>", rows, grid_title=label)
+      else:
+        receiver = recipient if owner == sender else sender
+        label = "Holos Received" if sides[1] else "Gift Received"
+        await add_side(panel, files, f"Received by <@{receiver}>", rows, grid_title=label, lineup=True)
   if notify:
     panel.add_notices("Open **Holodeck → Trading** and choose the offer under **Active Trades** to review it.")
-  if notify:
     panel.add_row(pub.OpenHolodeck())
   else:
     pub.details_controls(panel, [entry["key"] for side in sides for entry in side], pub.OpenHolodeck())

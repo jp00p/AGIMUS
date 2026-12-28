@@ -130,7 +130,16 @@ def scene(title, size):
     d.line([(x,0),(x,h*.69),(x+i*36,h)], fill="#573e28", width=2)
   for y in [h*.69-i*42 for i in range(7)] + [h*.74,h*.82,h*.94]:
     d.line((0,y,w,y), fill="#573e28", width=2)
-  if title == "Holo Trading" and TRADE_ICON != "original":
+  if title in ("Trade Pending", "Trade Complete"):
+    complete = title == "Trade Complete"
+    left, right = ("#9972df", "#b6a2d2") if complete else ("#ffb433", LIGHT)
+    icon = emblem("A", 74, left, right, INK)
+    cx, cy = w//2, 65
+    area.paste(icon, (cx-icon.width//2, cy-icon.height//2), icon)
+    if complete:
+      d.ellipse((cx-36, cy-36, cx+36, cy+36), INK, "#bf9cff", 5)
+      d.line([(cx-21, cy), (cx-6, cy+15), (cx+22, cy-16)], "#bf9cff", 8, joint="curve")
+  elif title == "Holo Trading" and TRADE_ICON != "original":
     icon = emblem(TRADE_ICON, h*.43, GOLD, LIGHT, INK)
     area.paste(icon, ((w-icon.width)//2,(h-icon.height)//2), icon)
   else:
@@ -153,7 +162,14 @@ def viewport(im, d, title, text):
   mask = Image.new("L",window.size)
   ImageDraw.Draw(mask).rounded_rectangle((0,0,550,204),41,255)
   im.paste(window,(609,38),mask)
-  d.rounded_rectangle((609,38,1159,242),41,outline=GOLD,width=3)
+  border = "#bf9cff" if title == "Trade Complete" else GOLD
+  d.rounded_rectangle((609,38,1159,242),41,outline=border,width=3)
+  if title in ("Trade Pending", "Trade Complete"):
+    complete = title == "Trade Complete"
+    status = "Transfer Complete" if complete else "Transfer Pending"
+    d.rounded_rectangle((628, 170, 1140, 231), 31, "#bf9cff" if complete else "#ffb433")
+    text(im, 884, 197, status, 64, 464, INK)
+    title = "Holo Trading"
   text(im,120,157,title,136,443,LIGHT,anchor="lm")
   d.rounded_rectangle((120,60,317,77),9,ORANGE)
   d.rounded_rectangle((328,60,438,77),9,GOLD)
