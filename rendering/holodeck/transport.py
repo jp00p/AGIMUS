@@ -75,6 +75,6 @@ def lineup(crew, roles, points):
     cx, cy = 1440, 121 + 205*i
     pen.rounded_rectangle((cx-268, cy-85, cx+268, cy+100), 23, (6, 9, 18, 211), cards.GOLD, 4)
     cards.crew_caption(im, cx, cy, 515, crew[i], False)
-    label = f"{role} • +{points[i]}%" if crew[i] else role
+    label = f"{role} • +{points[i]} pts" if crew[i] else role
     cards.text(im, cx, cy+60, label, 41, 474, cards.GOLD)
   return im

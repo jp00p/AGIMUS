@@ -144,7 +144,8 @@ async def trade(v):
   s, p = v.s, v.panel
   channel(v.i)
   pending = await db.trades(v.actor)
-  outgoing = any(t["sender"] == v.actor for t in pending)
+  outgoing_count = sum(t["sender"] == v.actor for t in pending)
+  outgoing = outgoing_count > 0
   await v.section_header(TITLE)
   p.add_text("Choose a crewmate to start a trade or select an offer under **Active Trades**.")
   p.add_text("Each side can include up to `5` variants and `10` copies per variant. "
@@ -187,7 +188,11 @@ async def trade(v):
           parts.append(f"{direction}: " + ", ".join(name(e["key"]) for e in entries))
       detail = ("Gift • " if not request else "") + " • ".join(parts)
       options.append(option(t["id"], label, detail))
-    v.choose("Review an active trade", options, lambda key: s.child("pending", key=key), label="Active Trades")
+    incoming_count = len(pending) - outgoing_count
+    p.add_separator()
+    p.add_text(f"## Trades In Progress\n**Incoming:** `{incoming_count or '~'}` • **Outgoing:** `{outgoing_count or '~'}`")
+    p.add_text("-# Active Trades")
+    v.choose("Review an active trade", options, lambda key: s.child("pending", key=key), compact=True)
     if len(pending) > 20:
       v.pages(len(pending))
   else:

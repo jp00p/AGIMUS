@@ -85,7 +85,7 @@ def deployment_probabilities(deployment):
   casualty = deployment.get("loss_probability")
   if casualty is None:
     casualty = rules.deployment_loss_probability(
-      deployment["mission"], deployment["crew"], deployment["lock"], success
+      deployment["mission"], deployment["crew"], deployment["lock"], success, rates=rules.saved_rates(deployment)
     )
   return f"**Success Probability:** {success}% • **Casualty Probability:** {casualty:.1%}"
 
@@ -120,9 +120,9 @@ async def away(view):
                          for i, (role, who) in enumerate(zip(ROLES, a["names"]))))
     p.add_row(view.go("Refresh Status", home(s)))
   else:
-    p.add_text(INTRO)
-    detail = ("Lower risk • 1–2 possible Pattern Buffers", "Moderate risk • 1–4 possible Buffers • Universal Upgrade Units",
-              "Highest risk • 2–6 possible Buffers • Up to 2 Universal Upgrade Units")
+    p.add_text(INTRO + "\n\nEvery mission rewards a badge or at least two crystals, even on failure.")
+    detail = ("Lower risk • 1 possible Pattern Buffer", "Moderate risk • 1–2 possible Buffers • Universal Upgrade Units",
+              "Highest risk • 2–3 possible Buffers • Up to 2 Universal Upgrade Units")
     view.choose("Choose a Difficulty", [option(i, label, detail[i]) for i, label in enumerate(DIFFICULTIES)],
                 lambda d: home(s).child("orders", qty=int(d)), label="Today’s Simulations", remember=False)
   if recent:
@@ -171,14 +171,15 @@ def team_text(roster, team):
     traits = matches or ["No matching traits"]
     bonus = f" • {m['bonus']} bonus" if m["bonus"] in rules.TRAITS[key] else ""
     rows.append(f"**{ROLES[i]}**: {name(key)}{warning(roster, key)}\n"
-                f"{marker(matches)} {' • '.join(traits)}{bonus} • +{rules.points(m, i, key)}%")
+                f"{marker(matches)} {' • '.join(traits)}{bonus} • +{rules.points(m, i, key)} pts")
   return "\n\n".join(rows)
 
 
 def forecast(panel, team, *, explain=True):
   if explain:
     d = team.mission["difficulty"]
-    panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Traits and rarity raise it to a maximum of {rules.CAP[d]}%.")
+    panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Each team point adds {rules.SCORE_PERCENT[d]/100:g} "
+                      f"percentage points. The total is rounded and capped at {rules.CAP[d]}%.")
   panel.add_separator()
   casualty = f"{100*rules.loss_probability(team):.1f}%" if any(team.crew) else "~"
   panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: {casualty}")
@@ -196,7 +197,7 @@ async def team_screen(view):
     t = replace(t, crew=tuple(k if rules.eligible(r, k, t.safe) else "" for k in t.crew), lock=None)
     s = replace(s, deployment=t)
     p.add_notices("Your collection changed. Choose a replacement for each vacant position.")
-  p.add_text(intro(m) + f"\n**Bonus trait**: {m['bonus']} • +3% per matching crewmember")
+  p.add_text(intro(m) + f"\n**Bonus trait**: {m['bonus']} • +3 points per matching crewmember")
   p.add_separator()
   await staging(view, t)
   p.add_text(team_text(r, t))
@@ -280,7 +281,7 @@ async def pick(view):
     if k in r.favorites:
       count = "👑 Favorite • " + count
     detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
-    options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)}%", detail, k == t.crew[i]))
+    options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)} pts", detail, k == t.crew[i]))
   modes = {"all": "All Eligible", "traits": "Matching Traits"}
   if not t.safe:
     modes["non_favorites"] = "Non-Favorites"

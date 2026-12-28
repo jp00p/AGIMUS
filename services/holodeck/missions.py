@@ -15,12 +15,20 @@ DIFFICULTIES = ("Routine (Easy)", "Priority (Medium)", "Critical (Hard)")
 DISCIPLINES = ("Command", "Science", "Engineering", "Diplomacy")
 OUTCOMES = {"success": "🟩 Success", "exceptional": "🏆 Exceptional Success",
             "failure": "🟥 Failure", "catastrophic": "🚨 Catastrophic Failure"}
-BASE = (55, 35, 24)
-CAP = (95, 90, 85)
+BASE = (45, 34, 22)
+CAP = (90, 82, 70)
+SCORE_PERCENT = (75, 80, 80)
+BUFFER_RANGES = ((1, 1), (1, 2), (2, 3))
 EXCEPTIONAL = (.15, .20, .25)
 CATASTROPHIC = (.05, .15, .20)
-RISK = {"exceptional": (0, 0, 0), "success": (.0075, .025, .05),
-        "failure": (.05, .14, .24), "catastrophic": (.12, .28, .46)}
+RISK = {"exceptional": (0, 0, 0), "success": (.03, .06, .09),
+        "failure": (.16, .24, .32), "catastrophic": (.30, .40, .50)}
+
+# Deployments launched before v4.5.5 stored odds but no per-outcome risks or Buffer range.
+LEGACY_RISK = {"exceptional": (0, 0, 0), "success": (.0075, .025, .05),
+               "failure": (.05, .14, .24), "catastrophic": (.12, .28, .46)}
+LEGACY_BUFFER_RANGES = ((1, 2), (1, 4), (2, 6))
+
 MISSIONS = json.loads((ROOT / "away_missions.json").read_text(encoding="utf-8"))
 TRAITS = {key: set(card["traits"].split(" | ")) for key, card in CARDS.items()}
 BONUS = dict(zip(RARITIES[1:], (1, 2, 3, 5, 7, 9)))
@@ -124,21 +132,35 @@ def score(mission, crew):
 
 def odds(team):
   d = team.mission["difficulty"]
-  return min(CAP[d], BASE[d] + score(team.mission, team.crew))
+  # Scale the team once, rounding half a percentage point up.
+  gain = (score(team.mission, team.crew) * SCORE_PERCENT[d] + 50) // 100
+  return min(CAP[d], BASE[d] + gain)
+
+
+def casualty_rates(difficulty, risks=RISK):
+  return {outcome: rates[difficulty] for outcome, rates in risks.items()}
 
 
 def loss_probability(team):
   return deployment_loss_probability(team.mission, team.crew, team.lock, odds(team))
 
 
-def deployment_loss_probability(mission, crew, lock, success_odds):
+def deployment_loss_probability(mission, crew, lock, success_odds, *, rates=None):
   """Chance of at least one casualty, using the supplied success odds."""
   d = mission["difficulty"]
+  if rates is None:
+    rates = casualty_rates(d)
   p = success_odds / 100
   probabilities = {"success": p * (1 - EXCEPTIONAL[d]), "failure": (1 - p) * (1 - CATASTROPHIC[d]),
                    "catastrophic": (1 - p) * CATASTROPHIC[d]}
   count = sum(1 for i, key in enumerate(crew) if key and i != lock)
-  return sum(weight * (1 - (1 - RISK[outcome][d]) ** count) for outcome, weight in probabilities.items())
+  return sum(weight * (1 - (1 - rates[outcome]) ** count) for outcome, weight in probabilities.items())
+
+
+def saved_rates(snapshot):
+  if "casualty_rates" in snapshot:
+    return snapshot["casualty_rates"]
+  return casualty_rates(snapshot["mission"]["difficulty"], LEGACY_RISK)
 
 
 def bonus_holo(mission, crew, archive, rng):
@@ -158,7 +180,8 @@ def resolve(snapshot, archive, rng=random):
     outcome = "exceptional" if rng.random() < EXCEPTIONAL[d] else "success"
   else:
     outcome = "catastrophic" if rng.random() < CATASTROPHIC[d] else "failure"
-  hit = [i for i in range(3) if rng.random() < RISK[outcome][d]]
+  risk = saved_rates(snapshot)[outcome]
+  hit = [i for i in range(3) if rng.random() < risk]
   lock = snapshot["lock"]
   result = dict(outcome=outcome, lost=[i for i in hit if i != lock], rescued=lock if lock in hit else None,
                 buffers=0, universal=0, badge=False, holo=None, crystals=0)
@@ -167,7 +190,7 @@ def resolve(snapshot, archive, rng=random):
     return result
   extra = outcome == "exceptional"
   if rng.random() < (.15, .30, .44)[d]:
-    result["buffers"] = rng.randint(*((1, 2), (1, 4), (2, 6))[d])
+    result["buffers"] = rng.randint(*snapshot.get("buffer_range", LEGACY_BUFFER_RANGES[d]))
   result["badge"] = rng.random() < (.25, .50, .75)[d]
   if rng.random() < (.10, .20, .25)[d]:
     result["holo"] = bonus_holo(mission, snapshot["crew"], archive, rng)
