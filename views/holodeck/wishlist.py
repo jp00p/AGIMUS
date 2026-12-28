@@ -30,6 +30,34 @@ def page_items(view, keys):
   return page, keys[20*page:20*page+20]
 
 
+def shared_gallery(view):
+  """Build every grid from the sorted keys that were previewed privately."""
+  from .gallery import Gallery, GRID_SIZE
+  keys, r = view.shared_keys, view.r
+  overview = view.s.kind == "wishlist"
+  owner = view.i.user.display_name
+  title = view.post_title
+  groups = tracked(r) if overview else {}
+  if overview:
+    count = sum(map(len, groups.values()))
+    scope = f"{len(keys):,} Character{'s' if len(keys) != 1 else ''}"
+  else:
+    count = sum(r.wants(k) for k in keys)
+    size = len(FAMILIES[view.s.group])
+    scope = f"{size-len(missing(r, view.s.group))}/{size} Collected  /  {len(keys):,} Shown"
+  strip = art.GridStrip("OWNER:", f"{owner}  /  {scope}  /  {count:,} Wishlisted Variant{'s' if count != 1 else ''}")
+  grids = []
+  pages = (len(keys) + GRID_SIZE - 1) // GRID_SIZE
+  for start in range(0, len(keys), GRID_SIZE):
+    here = keys[start:start + GRID_SIZE]
+    labels = list(map(character_label if overview else name, here))
+    counts = {k: len(groups[family(k)]) for k in here} if overview else None
+    wishes = set(here) if overview else {k for k in here if r.wants(k)}
+    detail = f"Grid {len(grids)+1} of {pages}"
+    grids.append((here, labels, title, detail, set(here), {}, set(), wishes, counts))
+  return Gallery(title, view.i.user.mention, grids, {}, summary=strip, owner_name=owner, wishlist=True)
+
+
 async def home(view):
   from .hub import default_portrait, option
   s, r, p = view.s, view.r, view.panel
@@ -46,12 +74,14 @@ async def home(view):
   keys = [items[0] if len(items) == 1 and items[0] in r.wishes else default_portrait(group)
           for group, items in groups.items()]
   page, here = page_items(view, keys)
+  view.shared_keys = tuple(keys)
+  view.post_title = "My Wishlist"
   counts = {k: len(groups[family(k)]) for k in here}
   total = sum(map(len, groups.values()))
-  p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Matching Variant{'s' if total != 1 else ''}**\n"
+  p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**\n"
              "Select a character to manage your Wishlist.")
   if here:
-    view.legend("✨ marks Wishlist matches.", "🟣 counts indicate missing variants that match.")
+    view.legend("✨ marks Wishlisted characters.", "🟣 counts indicate the number of Wishlisted variants.")
   labels = [character_label(k) for k in here]
   await view.picture(", ".join(f"{character_label(k)} ×{counts[k]}" for k in here), art.roster,
                      here, labels, "My Wishlist", f"{view.i.user.display_name} / Page {page+1}",
@@ -70,8 +100,7 @@ async def home(view):
               lambda k: character_screen(s, k), label="Character", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
-  p.add_row(add)
-  p.add_row(view.go("Assess Programs", s.child("wish_programs")), settings_button)
+  p.add_row(settings_button, view.go("Assess Programs", s.child("wish_programs")), add)
 
 
 def wishlist_home(screen, *, fallback=None):
@@ -81,12 +110,20 @@ def wishlist_home(screen, *, fallback=None):
   return screen or fallback or Screen().child("wishlist")
 
 
-async def variants(view, keys, title, *, program_menu=None):
+async def variants(view, keys, title, *, program_menu=None, actions=()):
   from .hub import option
   s, r = view.s, view.r
+
+  def add_actions():
+    if actions:
+      view.panel.add_row(*actions)
+    if s.kind == "wish_find" and "missing:" + s.group in r.wishes:
+      view.panel.add_notices("**All Missing** tracks every missing variant until the set is complete.")
+
   page, here = page_items(view, keys)
   if not here:
     await view.picture("No Results", art.no_results)
+    add_actions()
     if s.kind == "wish_find":
       view.search_controls()
     return
@@ -99,8 +136,12 @@ async def variants(view, keys, title, *, program_menu=None):
     size = len(FAMILIES[s.group])
     detail = f"{size-len(missing(r, s.group))}/{size} owned / Page {page+1}"
   else:
-    detail = f"{len(keys)} matching / Page {page+1}"
+    detail = f"{len(keys)} Wishlisted / Page {page+1}"
   await view.picture(", ".join(captions), art.roster, here, captions, title, detail, set(here), None, (), wishes)
+  if s.kind == "wish_find":
+    view.shared_keys = tuple(keys)
+    view.post_title = f"Wishlist • {character_label(keys[0])}"
+  add_actions()
   if program_menu:
     program_menu()
   if s.kind == "wish_find":
@@ -127,21 +168,23 @@ async def find(view):
   saved = sum(r.wants(k) for k in pool)
   size = len(FAMILIES[group])
   await view.section_header("Wishlist", character_label(FAMILIES[group][0]))
-  summary = f"**{size-len(pool)}/{size} collected • {saved} matching**" if size > 1 else ""
+  summary = f"**{size-len(pool)}/{size} collected • {saved} Wishlisted**" if size > 1 else ""
   if not pool:
     p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
     return
   if summary:
     p.add_text(summary.strip())
-  await variants(view, [k for k in pool if s.accepts(k)], "Missing Variants")
   actions = []
+  if saved:
+    actions.append(view.go("Remove All", s.child("wish_clear", group=group), discord.ButtonStyle.danger))
+  if not s.back or s.back.kind != "grid" or s.back.group != group:
+    actions.append(view.go("Manage Character", s.child("grid", mode="catalog", group=group, owned_only=False)))
+  await variants(view, [k for k in pool if s.accepts(k)], "Missing Variants", actions=actions)
   any_saved = "any:" + group in r.wishes
   all_saved = "missing:" + group in r.wishes
   hints = []
   if any_saved:
     hints.append("**Any Variant** clears when you collect your first variant.")
-  elif all_saved:
-    hints.append("**All Missing** tracks every missing variant until the set is complete.")
   controls = []
   if size > 1 and not all_saved:
     if saved:
@@ -157,12 +200,6 @@ async def find(view):
     p.add_notices(" ".join(hints))
   if controls:
     p.add_row(*controls)
-  if saved:
-    actions.append(view.go("Remove All", s.child("wish_clear", group=group), discord.ButtonStyle.danger))
-  if not s.back or s.back.kind != "grid" or s.back.group != group:
-    actions.append(view.go("Character Details", s.child("grid", mode="catalog", group=group, owned_only=False)))
-  actions.append(view.go("My Wishlist", wishlist_home(s)))
-  p.add_row(*actions)
 
 
 async def clear(view):
@@ -194,19 +231,19 @@ async def guide(view):
     return s.child("wish_programs", program=key, mode="preview")
 
   def program_menu():
-    choices = [option(k, PROGRAMS[k][0], f"{len(pools[k])} matching", preview and s.program == k)
+    choices = [option(k, PROGRAMS[k][0], f"{len(pools[k])} Wishlisted", preview and s.program == k)
                for k in ["all", *ranked]]
     view.choose("Choose a Program", choices, select_program, label="Programs", remember=False)
 
   if not preview:
-    p.add_text("Choose a Program to preview matching variants. A variant can appear in several Programs.")
+    p.add_text("Choose a Program to preview Wishlisted variants. A variant can appear in several Programs.")
     if ranked:
-      p.add_notices("### Matching Variants\n" + "\n".join(map(line, ranked)))
+      p.add_notices("### Wishlisted Variants\n" + "\n".join(map(line, ranked)))
     p.add_notices("### Full Catalog\n" + line("all"))
     program_menu()
   else:
     p.add_text(f"**Program**: `{PROGRAMS[s.program][0]}`")
-    await variants(view, pools[s.program], "Wishlist Matches", program_menu=program_menu)
+    await variants(view, pools[s.program], "Wishlisted Variants", program_menu=program_menu)
     p.add_row(view.go("Open The Arch", s.child("arch", program=s.program),
                       PRIMARY, disabled=not destination(view.i, DECK)))
     p.add_row(view.go("All Programs", s.back))

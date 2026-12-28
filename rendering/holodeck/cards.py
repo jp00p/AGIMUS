@@ -2,6 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from typing import NamedTuple
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -479,6 +480,11 @@ def variant_badge(total, color=VARIANT_BLUE):
   return tile.resize((56,56), Image.Resampling.LANCZOS)
 
 
+class GridStrip(NamedTuple):
+  label: str
+  text: str
+
+
 def filter_strip(im, summary):
   if not summary:
     return
@@ -488,8 +494,9 @@ def filter_strip(im, summary):
   pen.rectangle((191, 99, right-78, 139), fill="#30273f")
   for x in (184, right-78, right-53):
     pen.rectangle((x, 99, x+6, 139), fill=BLACK)
-  header_text(im, 116, 119, "QUERY", 31, 109, BLACK, "mm", tracking=1.5)
-  header_text(im, 211, 119, summary, 31, right-309, "#e6d8ff", "lm", tracking=1)
+  label, text = summary if isinstance(summary, GridStrip) else ("QUERY", summary)
+  header_text(im, 116, 119, label, 31, 109, BLACK, "mm", tracking=1.5)
+  header_text(im, 211, 119, text, 31, right-309, "#e6d8ff", "lm", tracking=1)
 
 
 def no_results(summary=""):
@@ -554,8 +561,8 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
       if flags == ["spares"]:
         draw.ellipse((cx-2, cy-12, cx+12, cy+2), outline=BLACK, width=4)
         draw.line((cx+1, cy-1, cx-10, cy+10), fill=BLACK, width=4)
-        for offset in (5, 9):
-          draw.line((cx-offset, cy+offset, cx-offset+4, cy+offset+4), fill=BLACK, width=3)
+        for tooth in (5, 9):
+          draw.line((cx-tooth, cy+tooth, cx-tooth+4, cy+tooth+4), fill=BLACK, width=3)
       elif len(flags) == 1:
         shift = 5 if flags == ["open"] else 0
         draw.arc((cx-6+shift, cy-12, cx+6+shift, cy+1), 180, 360, fill=BLACK, width=3)

@@ -51,7 +51,7 @@ class Inspect(discord.ui.Button):
     self.characters = characters
     # A single-variant gallery can display both buttons for the same archetype.
     base = 3000000 if characters else 1000000
-    super().__init__(label="Character Details" if characters else "Holo Details",
+    super().__init__(label="Manage Character" if characters else "Holo Details",
                      custom_id="agimus:holodeck:character" if characters else "agimus:holodeck:view",
                      id=base + int(CARDS[key]["archetype_id"]) if key else None)
 
@@ -223,13 +223,19 @@ class ViewReport(discord.ui.Button):
 
 
 def persistent_controls():
-  from .gallery import GridPicker, Turn
+  from .gallery import GridPicker, Turn, VariantGrids
   grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
   return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
                                  discord.ui.ActionRow(*(InspectResult(slot) for slot in range(4))),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN], characters=True)),
                                  discord.ui.ActionRow(GridPicker([discord.SelectOption(label="Grid", value="00000")], characters=True)),
+                                 discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")])),
+                                 discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
+                                                                   availability=True)),
+                                 *(discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
+                                                                      wishlist=True, characters=characters))
+                                   for characters in (True, False)),
                                  discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True)), timeout=None)
 
 

@@ -112,8 +112,9 @@ async def loading(view, interaction, destination="page", *, timed=True, acknowle
       status = "timed out" if deadline.expired else "completed" if complete else "interrupted"
       if trace:
         trace.mark(f"{status} at {view._navigation_stage} acknowledged={ready}")
-      log.warning("Hub navigation %s -> %s %s after %.2fs (step=%s, acknowledged=%s)",
-                  source, destination, status, elapsed, view._navigation_stage, ready)
+      emit = log.debug if complete else log.warning
+      emit("Hub navigation %s -> %s %s after %.2fs (step=%s, acknowledged=%s)",
+           source, destination, status, elapsed, view._navigation_stage, ready)
     if view._active_navigation is deadline:
       try:
         if not complete and not view.is_finished():

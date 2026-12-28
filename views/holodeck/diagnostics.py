@@ -68,6 +68,10 @@ class Trace:
     stack = "".join(traceback.format_exception(type(error), error, error.__traceback__))
     self.errors.append(re.sub(r"(/(?:webhooks|interactions)/[0-9]+/)[^/\s?]+", r"\1[redacted]", stack))
 
+  def pending(self):
+    self.mark("still pending after 8s")
+    log.debug("%s | %s", self.tag, " | ".join(self.steps))
+
   def report(self, reason, error=None):
     if error is not None:
       self.capture(reason, error)

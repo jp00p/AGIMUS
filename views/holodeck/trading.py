@@ -264,21 +264,20 @@ async def draft(v):
   await v.section_header(TITLE, f"Trade with <@{d.partner}>")
   partner = await db.read(d.partner) if d.request or d.mutual else None
   if d.mutual:
-    lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side.",
-             "Edit either side to see all matches. Remove a variant to free a slot."]
-    for label, giver, receiver, chosen in (("They want", v.r, partner, d.offer),
-                                           ("You want", partner, v.r, d.request)):
+    lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side."]
+    for side, label, giver, receiver in (("offer", "They want", v.r, partner),
+                                         ("request", "You want", partner, v.r)):
       matches = db.matched_variants(giver, receiver)
-      extras = [name(k) for k in matches if k not in chosen]
-      line = f"**{label}:** {len(matches) - len(extras)} of {len(matches)} in draft"
-      if extras:
-        line += " • Also available: " + ", ".join(extras[:5])
-        if len(extras) > 5:
-          line += f" and {len(extras) - 5} more"
-      lines.append(line)
-    p.add_text("\n".join(lines))
+      chosen = getattr(d, side)
+      count = sum(k in chosen for k in matches)
+      lines.append(f"**{label}:** {count} of {len(matches)} possible in draft {side}.")
+    lines.append("-# Edit either side to see all matches. Remove a variant to free a slot.")
+    p.add_text("\n\n".join(lines))
   else:
-    p.add_text("Choose what to give and what to request. Select a Holo again to change its quantity.")
+    p.add_text("Choose what to give and what to request. Remove a fully allocated variant to change its quantity.")
+  pending = sum(len(s.picks.get(side, ())) for side in ("offer", "request"))
+  if pending:
+    p.add_text(f"**{pending} selected for removal** • All drafted copies of each selected variant will be removed.")
   buttons = []
   for side, label in (("offer", "Offer"), ("request", "Request")):
     items = getattr(d, side)
@@ -289,12 +288,24 @@ async def draft(v):
     rows = [(k, n, "") for k, n in items.items()]
     await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None)
     if items:
-      def remove(k, side=side, items=items):
-        new = replace(d, **{side: {a:b for a,b in items.items() if a != k}})
-        return replace(s, draft=new)
-      v.choose(f"Remove from {label}", [option(k, name(k), f"Copies: {n}") for k, n in items.items()],
-               remove, label=f"Edit {label}", remember=False)
+      selected = s.picks.get(side, ())
+      options = [option(k, name(k), f"Copies: {n}", selected=k in selected) for k, n in items.items()]
+      menu = discord.ui.Select(placeholder=f"Remove from {label}", options=options,
+                               min_values=0, max_values=len(options))
+
+      async def mark(i, side=side, items=items):
+        values = tuple(k for k in i.data.get("values", ()) if k in items)
+        await v.change(i, replace(s, picks={**s.picks, side: values}))
+
+      menu.callback = mark
+      p.add_labeled_select(f"Edit {label}", menu)
     buttons.append(v.go(f"Edit {label}", s.child("grid", by_character=not d.mutual, mode="owned", draft=d, side=side), PRIMARY))
+  if pending:
+    remaining = {side: {k: n for k, n in getattr(d, side).items() if k not in s.picks.get(side, ())}
+                 for side in ("offer", "request")}
+    updated = replace(s, draft=replace(d, **remaining), picks={})
+    p.add_row(v.go("Cancel", replace(s, picks={})), v.go(f"Remove {pending}", updated, DANGER))
+    return
   p.add_row(*buttons)
   p.add_row(v.go("Review Trade", s.child("review", draft=d), PRIMARY, not (d.offer and d.request) if d.mutual else not (d.offer or d.request)))
 
@@ -308,7 +319,7 @@ async def quantity(v):
   db.require(count, "That Holo is no longer available.")
   db.require(s.key in items or len(items) < 5, "Remove a variant before adding another.")
   await v.section_header(TITLE, side_title(d, s.side))
-  p.add_text(f"Choose how many copies to {s.side}. Selecting a quantity updates your draft.")
+  p.add_text(f"Choose the total number of copies to {s.side}. This replaces the quantity in your draft.")
   p.add_separator()
   quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`")
   if count == r.count(s.key):
