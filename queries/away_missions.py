@@ -36,9 +36,13 @@ async def launch(owner, team, expected):
     if team.lock is not None:
       require(await pattern_buffers.spend(db, roster.owner, 1), "Transporter Lock requires 1 Pattern Buffer.")
     now = int(time.time())
+    difficulty = team.mission["difficulty"]
     deployment = dict(mission=team.mission, crew=team.crew, safe=team.safe, lock=team.lock,
                       instances=[ids[0] for ids in expected], odds=missions.odds(team),
                       loss_probability=missions.loss_probability(team),
+                      casualty_rates=missions.casualty_rates(difficulty),
+                      buffer_range=missions.BUFFER_RANGES[difficulty],
+                      guaranteed_materials=True,
                       protected=[k for k in team.crew if roster.count(k) > 1],
                       names=list(map(name, team.crew)))
     await db.execute("""INSERT INTO holo_away_missions(owner_id,started_at,due_at,deployment)
@@ -107,7 +111,11 @@ async def apply_result(db, roster, deployment, result):
     result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
   result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
   win = result["outcome"] in ("success", "exceptional")
-  if win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
+  # Check the actual grant since the player may already own every eligible badge.
+  if deployment.get("guaranteed_materials"):
+    if not result["badge"] and result["crystals"] < 2:
+      result["crystals"] = random.randint(2, 3)
+  elif win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
     result["crystals"] = 1
   result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
   remaining = [roster.count(k) for k in crew]
