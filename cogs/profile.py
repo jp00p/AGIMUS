@@ -15,7 +15,7 @@ from common.db import get_user
 from common.logs import logger
 from handlers.echelon_xp import xp_progress_within_level
 from queries.badge_instances import db_get_badge_instance_by_id, db_get_user_badge_instances
-from queries.crystal_instances import db_get_user_attuned_and_harmonized_crystals
+from queries.crystal_instances import db_get_user_unattuned_crystal_count
 from queries.echelon_xp import db_get_echelon_progress, db_get_legacy_xp_data
 from utils.database import AgimusDB
 from rendering.encoding import encode_webp
@@ -214,8 +214,7 @@ class Profile(commands.Cog):
     prestige_tier = echelon_progress.get('current_prestige_tier', 0)
     badges = await db_get_user_badge_instances(member_id, prestige=None)
     badge_count = len(badges)
-    crystals = await db_get_user_attuned_and_harmonized_crystals(member_id)
-    crystals_count = len(crystals)
+    crystals_count = await db_get_user_unattuned_crystal_count(member_id)
 
     # Figure out their XP percentage towards their next Echelon Level:
     _, xp_into_level, xp_required = xp_progress_within_level(xp)
