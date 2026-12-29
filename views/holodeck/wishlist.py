@@ -388,12 +388,19 @@ async def bulk_result(view):
   p.add_row(view.go("Return to Filters", s.back, PRIMARY))
 
 
+def search_summary(query):
+  return f"Search: `{query.replace('`', 'ˋ')}`"
+
+
 def availability_controls(view, *, has_matches=True):
   from .hub import button, option
   s, p = view.s, view.panel
   filters = s.picks
   categories = filters.get("categories", ())
   lines = [CATEGORIES[k] for k in categories]
+  query = filters.get("query", "")
+  if query:
+    lines.append(search_summary(query))
   for field, labels in (("availability", AVAILABILITY), ("rarity", {}), ("series", {})):
     if filters.get(field):
       lines.append(" or ".join(labels.get(k, k) for k in filters[field]))
@@ -411,9 +418,18 @@ def availability_controls(view, *, has_matches=True):
   async def holo_filters(i):
     await open_filters(view, i, False)
 
+  def search(value):
+    updated = dict(filters)
+    if value:
+      updated["query"] = value
+    else:
+      updated.pop("query", None)
+    return replace(s, picks=updated, mode="protected", page=0)
+
   reset = replace(s, picks={}, key="", mode="protected", page=0)
   discord.ui.Container.add_item(p, discord.ui.ActionRow(
     view.go("Clear", reset, disabled=not (filters or s.key)),
+    view.prompt("Search", "Name, trait, series, or rarity • Blank clears", query, search),
     button("Collection Filters", collection_filters), button("Holo Filters", holo_filters)))
   if not has_matches:
     return
@@ -503,6 +519,8 @@ async def bulk_confirm(view):
   proposed = {k: (s.key, count) for k, (_, count) in changes.items()}
   n = len(proposed)
   summary = f"Apply this change to **{n:,}** Variant{'s' if n != 1 else ''}?"
+  if s.back.picks.get("query"):
+    summary += "\n" + search_summary(s.back.picks["query"])
   if locked:
     summary += (f"\n\n⚠️ This will remove **{locked:,}** existing lock{'s' if locked != 1 else ''}, "
                 "including any Wishlist locks.")
