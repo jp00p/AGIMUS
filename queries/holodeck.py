@@ -7,6 +7,7 @@ from services.holodeck import achievements
 from queries.echelon_xp import xp_transaction
 from queries.trade_transactions import lock_trade_users, TradeConflict
 from services.holodeck.catalog import CAPTAIN, CARDS, PROGRAMS, TEAMS, FAMILIES, family, name, program_price, roll
+from services.holodeck.search import relevance
 from utils.database import AgimusDB
 
 def require(condition, message):
@@ -234,7 +235,10 @@ async def availability_targets(roster, filters, db=None):
     past = roster.copies.keys() - others.keys()
 
   targets = {}
+  query = filters.get("query", "")
   for key, flag in roster.bulk_targets(True).items():
+    if query and relevance(key, query) is None:
+      continue
     card = CARDS[key]
     count = roster.count(key)
     if filters.get("availability") and flag not in filters["availability"]:
