@@ -8,6 +8,7 @@ from rendering.holodeck import cards as art
 from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, PROGRAMS, RARITIES, family, memberships, name, rarity_label
 from services.holodeck.search import character_label
 from . import public as pub
+from .gallery import MISSING_LEGEND, missing_counts
 
 PRIMARY = discord.ButtonStyle.primary
 
@@ -55,7 +56,8 @@ def shared_gallery(view):
     wishes = set(here) if overview else {k for k in here if r.wants(k)}
     detail = f"Grid {len(grids)+1} of {pages}"
     grids.append((here, labels, title, detail, set(here) if overview else {k for k in here if not r.count(k)}, {}, set(), wishes, counts))
-  return Gallery(title, view.i.user.mention, grids, {}, summary=strip, owner_name=owner, wishlist=True)
+  return Gallery(title, view.i.user.mention, grids, {}, summary=strip, owner_name=owner, wishlist=True,
+                 missing_variants=missing_counts(r, keys) if overview else None)
 
 
 async def home(view):
@@ -64,7 +66,7 @@ async def home(view):
   await view.section_header("Wishlist")
   p.add_text("# Manage Wishlist")
   groups = tracked(r)
-  add = view.go("Find Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
+  add = view.go("Add Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
   settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
   assess = view.go("Assess Programs", s.child("wish_programs"), disabled=not groups)
   if not groups:
@@ -80,12 +82,16 @@ async def home(view):
   total = sum(map(len, groups.values()))
   p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**\n"
              "Select a Character to manage your Wishlist.")
+  gaps = missing_counts(r, here)
   if here:
-    view.legend("✨ marks Wishlisted Characters.", "🟣 counts indicate the number of Wishlisted Variants.")
+    legend = ["✨ marks Wishlisted Characters.", "🟣 counts indicate the number of Wishlisted Variants."]
+    if gaps:
+      legend.append(MISSING_LEGEND)
+    view.legend(*legend)
   labels = [character_label(k) for k in here]
   await view.picture(", ".join(f"{character_label(k)} ×{counts[k]}" for k in here), art.roster,
                      here, labels, "My Wishlist", f"{view.i.user.display_name} / Page {page+1}",
-                     set(here), None, (), set(here), counts, None, "#c7a4ff")
+                     set(here), None, (), set(here), counts, None, "#c7a4ff", (), None, gaps)
 
   def detail(k):
     group = family(k)
@@ -552,7 +558,7 @@ async def confirm_wishes(view):
     from .hub import SEARCH_FIELDS
     field = SEARCH_FIELDS.get(origin.search_by, origin.search_by.title())
     filters.append(f"{field}: {origin.query.replace('`', 'ˋ')}")
-  filters.extend(filter(None, (origin.series, origin.rarity)))
+  filters.extend(", ".join(values) for values in (origin.series, origin.rarity) if values)
   scope = " • ".join(f"`{value}`" for value in filters) or "`Entire catalog • No filters`"
   await view.section_header("Wishlist")
   pub.heading(p, "Add All To Wishlist")

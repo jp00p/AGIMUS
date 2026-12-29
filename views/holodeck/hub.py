@@ -30,7 +30,7 @@ from views.shared.components import BadgeContainer
 from views.shared import notification_dms as dms
 from views.shared.navigation import hub_links
 from . import public as pub
-from .gallery import Gallery, GRID_SIZE
+from .gallery import Gallery, GRID_SIZE, MISSING_LEGEND, missing_counts
 from .diagnostics import CONTROL_PREFIX, Trace
 from . import missions, trading, wishlist
 
@@ -113,8 +113,8 @@ class Screen:
   owned_only: bool = False
   availability: str = "all"
   search_by: str = "all"
-  series: str = ""
-  rarity: str = ""
+  series: tuple[str, ...] = ()
+  rarity: tuple[str, ...] = ()
   program: str = "all"
   program_pool: str = ""
   qty: int = 1
@@ -150,8 +150,8 @@ class Screen:
 
   def accepts(self, key):
     card = CARDS[key]
-    return ((not self.series or card["series"] == self.series)
-            and (not self.rarity or card["rarity"] == self.rarity)
+    return ((not self.series or card["series"] in self.series)
+            and (not self.rarity or card["rarity"] in self.rarity)
             and (not self.query or matches(key, self.query, self.search_by)))
 
   def filters(self):
@@ -166,7 +166,7 @@ class Screen:
         parts.append(f"{field}: {value}")
       else:
         parts.append(f"*{field}*: {discord.utils.escape_markdown(self.query)}")
-    parts.extend(filter(None, (self.series, self.rarity)))
+    parts.extend(", ".join(values) for values in (self.series, self.rarity) if values)
     return " • ".join(parts)
 
   def search_scope(self):
@@ -177,7 +177,7 @@ class Screen:
     if self.kind == "enhancements":
       return "the current Enhancement category"
     if self.wish_browse:
-      return "Find Holos"
+      return "Add Holos"
     if self.program_pool:
       return PROGRAMS[self.program_pool][0]
     return "the current Roster category" if self.owned_only else "the current Database category"
@@ -935,14 +935,19 @@ class Hub(PrivateView):
       names.sort(key=lambda group: len(groups[group]), reverse=s.order == "variants_desc")
     page = min(s.page, max(0, (len(names)-1)//20))
     if names:
-      self.legend("🔵 counts indicate matching Variants.")
       here = names[page*20:page*20+20]
       keys = [max(groups[g], key=lambda k: (r.enhancements.get(k, 0), k == r.prime.get(g))) for g in here]
+      gaps = missing_counts(r, keys)
+      legend = ["🔵 counts indicate matching Variants."]
+      if gaps:
+        legend.append(MISSING_LEGEND)
+      self.legend(*legend)
       self.character_count = len(names)
       self.match_count = sum(map(len, groups.values()))
       await self.picture("Matching Characters", art.roster, keys, list(map(character_label, keys)), categories[mode],
                          f"{self.i.user.display_name} / {len(names)} Character{'s' if len(names) != 1 else ''} / Page {page+1}",
-                         (), None, (), (), {k:len(groups[family(k)]) for k in keys})
+                         (), None, (), (), {k:len(groups[family(k)]) for k in keys},
+                         None, art.VARIANT_BLUE, (), None, gaps)
     else:
       await self.picture("No Results", art.no_results)
       if s.query:
@@ -1212,7 +1217,7 @@ class Hub(PrivateView):
       lines.append(f"**Active Search •** {s.summary()}")
     lines.append(f"**Sort By •** {orders[s.order]}")
     self.panel.add_notices("\n".join(lines))
-    reset = replace(s, query="", series="", rarity="", search_by="all", search_sort="", picks={}, page=0)
+    reset = replace(s, query="", series=(), rarity=(), search_by="all", search_sort="", picks={}, page=0)
     clear = self.go("Clear", reset, disabled=not s.filtered and s.search_by == "all")
     discord.ui.Container.add_item(self.panel, discord.ui.ActionRow(clear, button("Open Search & Sort", self.open_search)))
 
@@ -1230,11 +1235,17 @@ class Hub(PrivateView):
       inputs.append(discord.ui.Label(label, select))
       return lambda: select.values[0] if select.values else fallback or current
 
+    def multi(label, choices, current, placeholder):
+      select = discord.ui.Select(
+        placeholder=placeholder, required=False, min_values=0, max_values=len(choices),
+        options=[option(k, v, selected=k in current) for k, v in choices.items()])
+      inputs.append(discord.ui.Label(f"{label} • Match any", select))
+      return select
+
     by = menu("Search By", SEARCH_FIELDS, s.search_by, "all")
-    series = menu("Series", {"any": "All Series", **{k: f"{k} • {v}" for k, v in sorted(SERIES_NAMES.items())}},
-                  s.series or "any", "any")
-    rank = menu("Rarity", {"any": "All Rarities", **{k: rarity_label(k) for k in RARITIES}},
-                s.rarity or "any", "any")
+    series = multi("Series", {k: f"{k} • {v}" for k, v in sorted(SERIES_NAMES.items())},
+                   s.series, "All Series • Optional")
+    rank = multi("Rarity", {k: rarity_label(k) for k in RARITIES}, s.rarity, "All Rarities • Optional")
     orders = self.sort_orders()
     orders.pop("relevance", None)
     order = menu("Sort By", {"auto": f"Relevance or {orders[s.sort_by]}", **orders},
@@ -1244,9 +1255,9 @@ class Hub(PrivateView):
     def result():
       query = (field.value or "").strip()
       sort = order() if order() != "auto" else ""
-      filtered = bool(query or series() != "any" or rank() != "any")
+      filtered = bool(query or series.values or rank.values)
       return replace(s, query=query, search_by=by(), page=0, picks={},
-                     series="" if series() == "any" else series(), rarity="" if rank() == "any" else rank(),
+                     series=tuple(series.values or ()), rarity=tuple(rank.values or ()),
                      search_sort=sort if filtered else "", sort_by=s.sort_by if filtered or not sort else sort)
 
     await self.show_form(interaction, "Search & Sort", inputs, result)
@@ -1341,6 +1352,7 @@ class Hub(PrivateView):
     if s.share_availability:
       availability = {k: r.flags.get(k, "spares") for k in keys if k != CAPTAIN}
     return Gallery(title, self.i.user.mention, grids, levels, summary=summary, availability=availability,
+                   missing_variants=missing_counts(r, keys) if characters else None,
                    character_key=keys[0] if s.group and keys else None, owner_name=display)
 
   async def grid(self):
@@ -1355,7 +1367,7 @@ class Hub(PrivateView):
     if s.share_availability and s.availability != "all":
       title += " • " + AVAILABILITY_LABELS[s.availability].partition(" ")[2]
     if s.wish_browse:
-      title = "Find Holos"
+      title = "Add Holos"
     if s.side:
       r = await db.read(s.draft.partner) if s.side == "request" else r
       scope_label = "Wishlisted" if s.draft.wishlist_only(s.side) else "Full Collection"
@@ -1438,7 +1450,7 @@ class Hub(PrivateView):
       help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
     if roster:
-      heading = "Find Holos • Characters" if s.wish_browse else "Characters" if characters else "All Variants"
+      heading = "Add Holos • Characters" if s.wish_browse else "Characters" if characters else "All Variants"
       if s.owned_only and not characters:
         heading = "Variants"
       elif s.program_pool or s.mode in ("favorites", "recent"):
@@ -1569,16 +1581,12 @@ class Hub(PrivateView):
         whose = "their" if s.side == "offer" else "your"
         subject = "Characters with a Variant" if characters else "Holos"
         legend.append(f"✨ marks {subject} on {whose} Wishlist.")
-      missing_counts = {}
-      if database and characters and any(variants.values()):
-        missing_counts = {k: len(FAMILIES[family(k)]) - n for k, n in variants.items()
-                          if 0 < n < len(FAMILIES[family(k)])}
-        legend.append("🟡 counts indicate distinct Variants you own.")
-        if missing_counts:
-          legend.append("⚪ counts indicate missing Variants.")
-      elif characters and any(variants.values()):
+      gaps = missing_counts(r, here) if characters and not s.side else {}
+      if characters and any(variants.values()):
         legend.append("🟢 counts indicate eligible Variants." if s.side else
-                      "🔵 counts indicate distinct Variants you own.")
+                      "🟡 counts indicate distinct Variants you own.")
+        if gaps:
+          legend.append(MISSING_LEGEND)
       elif not characters and any(counts.values()):
         legend.append("🟡 counts include the copy you keep." if s.mode == "spares" else
                       "🟡 counts indicate copies you own.")
@@ -1591,8 +1599,8 @@ class Hub(PrivateView):
           legend.append("👑 marks a favorite Variant.")
       self.legend(*legend, anchor=legend_anchor)
       grid_args = (*grid_args, wishes, variants, flags)
-      if database and characters:
-        grid_args = (*grid_args, art.GOLD, favorites, None, missing_counts)
+      if characters and not s.side:
+        grid_args = (*grid_args, art.GOLD, favorites, None, gaps)
       elif s.side and characters:
         grid_args = (*grid_args, art.TRADE_GREEN)
       elif favorites:
