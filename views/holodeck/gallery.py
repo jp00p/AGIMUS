@@ -23,7 +23,7 @@ ACTIVE = OrderedDict()
 
 def variant_menu(keys):
   menu = pub.InspectMany(keys)
-  menu.placeholder = "Manage Variant • Choose a Variant"
+  menu.placeholder = "Manage Variant • Select a Variant"
   return menu
 
 
@@ -70,7 +70,7 @@ def wishlist_menus(panel, keys, characters):
   if characters:
     panel.add_row(pub.InspectMany(keys, characters=True))
     portraits = pub.InspectMany(keys)
-    portraits.placeholder = "Holo Details • Choose a Displayed Holo"
+    portraits.placeholder = "Holo Details • Select a Displayed Holo"
     panel.add_row(portraits)
   else:
     panel.add_row(variant_menu(keys))
@@ -88,7 +88,7 @@ class VariantGrids(discord.ui.Select):
     self.source = source
     choices = [discord.SelectOption(label=o.label, value=o.value, description=o.description,
                                     default=o.value == selected) for o in options]
-    super().__init__(placeholder="Choose a Grid", options=choices,
+    super().__init__(placeholder="Select a Grid", options=choices,
                      custom_id=self.picker_id if source is None else None)
 
   async def callback(self, interaction):
@@ -99,7 +99,7 @@ class VariantGrids(discord.ui.Select):
     send = interaction.response.send_message
     index = next((i for i, opt in enumerate(picker.options) if opt.value == value), None) if picker else None
     if index is None:
-      await gallery_notice(send, "Grid Selection Changed", "Choose a grid from the latest public post.")
+      await gallery_notice(send, "Grid Selection Changed", "Select a Grid from the latest public post.")
       return
     number = index + 1
     keys = [pub.INDEX.get(int(value[i:i+5], 16)) for i in range(0, len(value), 5)]
@@ -136,13 +136,16 @@ class VariantGrids(discord.ui.Select):
     subject = "Wishlist" if self.wishlist else "Variants"
     panel.add_text(f"**{owner}’s {subject}**")
     panel.add_separator()
+    if self.availability:
+      panel.add_text("-# Legend: 🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked • 🟡 Copies owned")
+    elif self.wishlist:
+      panel.add_text("-# Legend: ✨ Wishlisted Characters • 🟣 Wishlisted Variants" if self.characters else
+                     "-# Legend: ✨ marks Wishlisted Variants.")
     panel.add_gallery(image)
     if self.availability or self.wishlist:
       panel.add_text(f"-# {picker.options[index].label}")
     else:
       panel.add_text(f"-# Grid {number} of {len(picker.options)}")
-    if self.availability:
-      panel.add_notices("-# 🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked • 🟡 Copies owned")
     if self.wishlist:
       wishlist_menus(panel, keys, self.characters)
     else:
@@ -164,7 +167,7 @@ class GridPicker(discord.ui.Select):
   def __init__(self, options, *, characters=False):
     self.characters = characters
     title = "Character Details" if characters else "Holo Details"
-    super().__init__(placeholder=f"{title} • Choose a grid", options=options,
+    super().__init__(placeholder=f"{title} • Select a Grid", options=options,
                      custom_id="agimus:holodeck:character_grid" if characters else "agimus:holodeck:grid_picker")
 
   async def callback(self, interaction):
@@ -173,7 +176,7 @@ class GridPicker(discord.ui.Select):
     keys = [k for k in keys if k]
     # Older character galleries shared the variant picker ID and identified their counts in the legend.
     characters = self.characters or any(
-      isinstance(item, discord.TextDisplay) and "🔵 counts indicate distinct variants owned." in item.content
+      isinstance(item, discord.TextDisplay) and "🔵 counts indicate distinct Variants owned." in item.content
       for container in interaction.message.components if isinstance(container, discord.Container)
       for item in container.walk_components()
     )
@@ -278,17 +281,16 @@ class Gallery:
         options[-1].label = grid_label(number, labels)
         options[-1].description = self.owner_name or self.owner
       if self.wishlist:
-        legend.append("✨ marks Wishlisted characters." if characters else "✨ marks Wishlisted variants.")
+        legend.append("✨ marks Wishlisted Characters." if characters else "✨ marks Wishlisted Variants.")
         if characters:
-          legend.append("🟣 counts indicate the number of Wishlisted variants.")
+          legend.append("🟣 counts indicate the number of Wishlisted Variants.")
         continue
       if primes - missing:
         legend.append("⭐ marks the owner's Prime.")
       if variants is not None and any(variants.values()):
-        legend.append("🔵 counts indicate distinct variants owned.")
+        legend.append("🔵 counts indicate distinct Variants owned.")
       elif any(counts.values()):
         legend.append("🟡 counts indicate copies owned.")
-    panel.add_gallery(*media)
     if self.availability is not None:
       legend.append("🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked")
       legend.append("Snapshot only. Requests depend on current availability.")
@@ -296,6 +298,7 @@ class Gallery:
         legend.append("Captain DeSoto cannot be traded.")
     if legend:
       panel.add_notices("-# Legend: " + " ".join(dict.fromkeys(legend)))
+    panel.add_gallery(*media)
     controls = [pub.OpenHolodeck()]
     if self.wishlist:
       if len(grids) == 1:

@@ -170,8 +170,10 @@ class Screen:
     return " • ".join(parts)
 
   def search_scope(self):
-    if self.side and self.draft.mutual:
-      return "your Wishlist matches"
+    if self.side and self.draft.from_matches:
+      if self.draft.wishlist_only(self.side):
+        return "their Wishlist" if self.side == "offer" else "your Wishlist"
+      return "all eligible Holos"
     if self.kind == "enhancements":
       return "the current Enhancement category"
     if self.wish_browse:
@@ -359,7 +361,9 @@ class Hub(PrivateView):
       nav.append(self.go("Back to Main", Screen(), PRIMARY))
     if self.s.kind == "hub":
       self.panel.add_row(self.go("Notification Settings", self.s.child("notifications")))
-      self.panel.add_row(*hub_links(self, self.actor, holodeck=True, home=True))
+      links = list(hub_links(self, self.actor, holodeck=True, home=True))
+      if links:
+        self.panel.add_row(*links)
     if self.post_title:
       self.panel.add_row(self.share(self.post_title))
     self.panel.add_toggle_row(*nav)
@@ -704,7 +708,7 @@ class Hub(PrivateView):
     if draw in (art.single,art.roster):
       levels = self.r.enhancements if levels is None else levels
       summary = self.s.summary(True) if draw == art.roster else ""
-      if draw == art.roster and self.s.side and self.s.draft.mutual:
+      if draw == art.roster and self.s.side and self.s.draft.wishlist_only(self.s.side):
         member = self.i.guild.get_member(int(self.s.draft.partner)) if self.i.guild else None
         owner = " ".join(member.display_name.split()) if member else "Their"
         scope = "Your Wishlist" if self.s.side == "request" else (
@@ -725,7 +729,7 @@ class Hub(PrivateView):
   def current_art(self):
     return self.files[-1].fp.getvalue()
 
-  async def section_header(self, title, subtitle=""):
+  async def section_header(self, title, subtitle="", *, page_title=False):
     """Keep decorative banners separate from the artwork used by Post to Channel."""
     filename = f"{title.lower().replace(' ', '-')}-banner.png"
     navigation_stage("banner render")
@@ -734,7 +738,7 @@ class Hub(PrivateView):
     pub.gallery(self.panel, title, filename)
     self.panel.add_separator()
     if subtitle:
-      self.panel.add_text(f"## {subtitle}")
+      self.panel.add_text(("# " if page_title else "## ") + subtitle)
 
   def pages(self, size, *controls, per_page=20):
     total = max(1, (size + per_page - 1) // per_page)
@@ -881,9 +885,9 @@ class Hub(PrivateView):
       if s.accepts(k):
         groups.setdefault(family(k), []).append(k)
     help_text = {
-      "ready": "Select a character to see which variants you can upgrade now.",
-      "upgraded": "Select a character to review enhanced variants and see which can advance another tier.",
-      "max": "Select a character to view variants that have reached the final enhancement tier.",
+      "ready": "Select a Character to see which Variants you can upgrade now.",
+      "upgraded": "Select a Character to review enhanced Variants and see which can advance another tier.",
+      "max": "Select a Character to view Variants that have reached the final enhancement tier.",
     }[mode]
     info = f"**Universal Upgrade Units:** `{r.universal_enhancements}`"
     if s.group:
@@ -895,12 +899,14 @@ class Hub(PrivateView):
       here = keys[page*20:page*20+20]
       primes = set(r.prime.values()).intersection(here)
       prime_hint = "⭐ marks your Prime. " if primes else ""
-      p.add_text(f"## {label} • {categories[mode]}\n{info}\nChoose a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
+      p.add_text(f"## {label} • {categories[mode]}\n{info}\nSelect a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
       if here:
-        self.legend(f"{prime_hint}🟡 counts indicate copies you own.")
-        await self.picture("Matching variants", art.roster, here, list(map(name, here)), label,
+        wishes = {k for k in here if r.wants(k)}
+        wish_hint = "✨ marks Wishlisted Variants. " if wishes else ""
+        self.legend(f"{prime_hint}{wish_hint}🟡 counts indicate copies you own.")
+        await self.picture("Matching Variants", art.roster, here, list(map(name, here)), label,
                            art.grid_detail(self.i.user.display_name, len(keys), page), (),
-                           {k:r.count(k) for k in here}, primes)
+                           {k:r.count(k) for k in here}, primes, wishes)
         self.search_controls()
         if len(keys) == 1:
           k = here[0]
@@ -914,10 +920,10 @@ class Hub(PrivateView):
       else:
         if s.filtered:
           p.add_notices(f"No {label} variants match **{discord.utils.escape_markdown(s.query)}**." if s.query
-                        else "No variants match this category.")
+                        else "No Variants match this category.")
           self.search_controls()
         else:
-          p.add_notices("No variants match this category anymore. Go back to choose another character.")
+          p.add_notices("No Variants match this category anymore. Go back to choose another Character.")
       return
     p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
     p.add_row(self.go("Use Universal Upgrade Units", s.child("unit_picker"), PRIMARY,
@@ -929,12 +935,12 @@ class Hub(PrivateView):
       names.sort(key=lambda group: len(groups[group]), reverse=s.order == "variants_desc")
     page = min(s.page, max(0, (len(names)-1)//20))
     if names:
-      self.legend("🔵 counts indicate matching variants.")
+      self.legend("🔵 counts indicate matching Variants.")
       here = names[page*20:page*20+20]
       keys = [max(groups[g], key=lambda k: (r.enhancements.get(k, 0), k == r.prime.get(g))) for g in here]
       self.character_count = len(names)
       self.match_count = sum(map(len, groups.values()))
-      await self.picture("Matching characters", art.roster, keys, list(map(character_label, keys)), categories[mode],
+      await self.picture("Matching Characters", art.roster, keys, list(map(character_label, keys)), categories[mode],
                          f"{self.i.user.display_name} / {len(names)} Character{'s' if len(names) != 1 else ''} / Page {page+1}",
                          (), None, (), (), {k:len(groups[family(k)]) for k in keys})
     else:
@@ -944,7 +950,7 @@ class Hub(PrivateView):
       if mode == "ready" and not s.filtered:
         p.add_text("Collect more duplicates or earn Universal Upgrade Units on Away Missions.")
     self.search_controls()
-    self.choose("Category", [option(k, label, selected=k == mode) for k,label in categories.items()],
+    self.choose("Select a Category", [option(k, label, selected=k == mode) for k,label in categories.items()],
                 lambda v: replace(s, mode=v, page=0), label="Category", remember=False)
     if names:
       self.choose("Select a Character", [option(k, character_label(k), f"{len(groups[family(k)])} matching") for k in keys],
@@ -1071,7 +1077,7 @@ class Hub(PrivateView):
   async def hub(self):
     r, p = self.r, self.panel
     await self.picture("Holodeck", art.banner, "Holodeck")
-    welcome = "Welcome to the Holodeck! Collect your favorite characters, pick their Prime variants, and put together a crew."
+    welcome = "Welcome to the Holodeck! Collect your favorite Characters, pick their Prime Variants, and put together a crew."
     if not r.last:
       welcome += "\n\nCaptain DeSoto will meet you at your next Echelon Level with a welcome Holo and 3 Pattern Buffers."
     p.add_text(welcome)
@@ -1079,16 +1085,16 @@ class Hub(PrivateView):
     # Groups match the button rows below.
     sections = (
       ("Achievements • Database • Roster",
-       "Review your earned achievements, explore the catalog to find missing variants, "
+       "Review your earned achievements, explore the catalog to find missing Variants, "
        "and browse your Holos to choose Primes and manage trade availability."),
       ("Dustbuster Club • Bridge Crew",
-       "Pick six favorites for a landing party (multiple variants are welcome), or assign nine stations "
+       "Pick six favorites for a landing party (multiple Variants are welcome), or assign nine stations "
        "and share a full-width portrait of your Senior Staff."),
       ("Wishlist • Trading",
-       "Track a specific Holo, any version of a character, or a whole set. "
+       "Track a specific Holo, any version of a Character, or a whole set. "
        "Swap Holos with a crewmate or review an incoming offer."),
       ("Enhancements • Away Missions • The Arch",
-       "Upgrade your Holos using duplicates or Universal Upgrade Units, send three different characters "
+       "Upgrade your Holos using duplicates or Universal Upgrade Units, send three different Characters "
        "on a mission, or run a Program to generate up to four Holos for 1–3 Pattern Buffers each."),
     )
     p.add_text("\n".join(f"### {section}\n{help_text}" for section, help_text in sections))
@@ -1130,13 +1136,13 @@ class Hub(PrivateView):
                  else f"You need **{buffers(total-balance)}** more.")
     p.add_notices(f"### Pattern Buffers: `{balance:,}`",
                   f"**Per Holo**: `{price}` • **Holos**: `{s.qty}` • **Total**: `{total}` • {remaining}")
-    self.choose(None, programs(s.program), lambda k: replace(s, program=k), remember=False)
+    self.choose("Select a Program", programs(s.program), lambda k: replace(s, program=k), remember=False)
     quantities = [option(q, f"{q} Holo{'s' if q > 1 else ''} • {buffers(q * price)}",
                          selected=s.qty_selected and q == s.qty) for q in range(1, affordable + 1)]
     if quantities:
-      self.choose("Choose your Amount", quantities, lambda q: replace(s, qty=int(q), qty_selected=True), remember=False)
+      self.choose("Select a Quantity", quantities, lambda q: replace(s, qty=int(q), qty_selected=True), remember=False)
     else:
-      p.add_row(discord.ui.Select(placeholder="Choose your Amount", disabled=True,
+      p.add_row(discord.ui.Select(placeholder="Select a Quantity", disabled=True,
                                   options=[option("empty", "Not enough Pattern Buffers")]))
     token = uuid4().hex
 
@@ -1161,7 +1167,7 @@ class Hub(PrivateView):
         return await self.publish(i, DECK, title, image, [v["symbol"] for v in items], results=items)
       except (discord.HTTPException, TradeConflict):
         return Screen(), ("Your Holos were saved, but AGIMUS couldn't confirm the announcement. "
-                          "Open **Roster → Browse by Variant → Recent Acquisitions** to see your results.")
+                          "Open **Roster → By Variant → Recent Acquisitions** to see your results.")
 
     browse = s.child("grid", mode="catalog", program_pool=s.program)
     p.add_row(self.go("Browse Program", browse),
@@ -1172,7 +1178,7 @@ class Hub(PrivateView):
     targets = self.r.character_targets(s.group)
     pub.heading(p, f"Trade Availability • {character_label(FAMILIES[s.group][0])}")
     if not targets:
-      p.add_text("No tradable variants remain.")
+      p.add_text("No tradable Variants remain.")
       return
     locked = sum(value == "locked" for value in targets.values())
     current = self.r.character_defaults.get(s.group)
@@ -1180,16 +1186,18 @@ class Hub(PrivateView):
     copies = sum(affected.values())
     effect = {
       "locked": "Crewmates cannot request these Holos.",
-      "spares": "Crewmates can request duplicates only. You keep one copy of each variant.",
+      "spares": "Crewmates can request duplicates only. You keep one copy of each Variant.",
       "open": "Crewmates can request your last copy. You still approve each trade.",
     }[s.mode]
     unit = "Holo" if copies == 1 else "Holos"
     p.add_text(f"Set **{TRADE_FLAGS[s.mode]}** for all current and future variants?\n{effect}\n\n"
                f"**{copies} owned {unit}** affected • **{len(affected)} of {len(targets)}** owned variants will change.\n"
-               "This includes variants outside your filters. You can override individual variants later.")
+               "This includes Variants outside your filters. You can override individual Variants later.")
+    if affected and (s.mode == "locked" or (s.mode == "spares" and "open" in targets.values())):
+      p.add_text("⚠️ Pending trades that become invalid will be automatically cancelled.")
     preference = self.r.wishlist_trade
     if s.mode != "locked" and preference not in ("defaults", s.mode):
-      p.add_text(f"-# New Wishlist matches will use {TRADE_FLAGS[preference]}.")
+      p.add_text(f"-# Newly acquired Holos on your Wishlist will use {TRADE_FLAGS[preference]}.")
     if s.mode != "locked" and locked:
       p.add_notices(f"⚠️ This will unlock **{locked}** previously locked variant(s).")
     apply = self.update(s.back, "character_trade", group=s.group, value=s.mode, expected=targets,
@@ -1350,7 +1358,9 @@ class Hub(PrivateView):
       title = "Find Holos"
     if s.side:
       r = await db.read(s.draft.partner) if s.side == "request" else r
-      title = "Your Offer" if s.side == "offer" else "Your Request"
+      scope_label = "Wishlisted" if s.draft.wishlist_only(s.side) else "Full Collection"
+      title = "Add to Offer" if s.side == "offer" else "Add to Request"
+      title += f" / {scope_label}"
     elif s.slot:
       title = s.slot
     elif s.group:
@@ -1363,7 +1373,7 @@ class Hub(PrivateView):
     elif roster:
       await self.section_header("Wishlist" if s.wish_browse else "Roster" if s.owned_only else "Database")
     elif s.side:
-      await self.section_header(trading.TITLE, trading.side_title(s.draft, s.side))
+      await self.section_header(trading.TITLE, trading.side_title(s.draft, s.side), page_title=True)
     elif s.slot:
       await self.section_header(TITLES[s.team], s.slot)
     else:
@@ -1374,43 +1384,43 @@ class Hub(PrivateView):
     if s.side:
       help_text = ("Choose one of your unlocked Holos, then select how many copies to offer." if s.side == "offer"
                    else "Choose from your crewmate's available Holos.")
-      if s.draft.mutual:
-        receiver = self.r if s.side == "request" else await db.read(s.draft.partner)
+      receiver = self.r if s.side == "request" else await db.read(s.draft.partner)
+      if s.draft.wishlist_only(s.side):
         help_text = ("Showing Holos on their Wishlist." if s.side == "offer" else
                      "Showing Holos on your Wishlist.")
+      if r.outgoing:
+        help_text += " Copies already offered in other trades are excluded."
       selected = getattr(s.draft, s.side)
       opposite = s.draft.request if s.side == "offer" else s.draft.offer
-      if len(selected) >= db.MAX_VARIANTS:
-        help_text += " All five slots are filled. Remove a variant to add a different one."
-      elif selected and characters:
+      if selected and characters:
         help_text += " Choose **Back** to keep these Holos and edit either side."
     elif s.slot:
-      help_text = "Select a character, then select an owned variant to assign to this position."
+      help_text = "Select a Character, then select an owned Variant to assign to this position."
     elif s.program_pool:
       help_text = "Select a Variant for Holo Details. Go back to The Arch to change Programs."
     elif characters:
-      help_text = ("Select a character to wishlist variants, including additional copies." if s.wish_browse else
-                   "Select a character to view your variants and change trade availability." if s.owned_only else
-                   "Select a character to see all variants. Incomplete sets have at least one owned and one missing variant.")
+      help_text = ("Select a Character to wishlist Variants, including additional copies." if s.wish_browse else
+                   "Select a Character to view your Variants and change trade availability." if s.owned_only else
+                   "Select a Character to see all Variants. Incomplete sets have at least one owned and one missing Variant.")
       help_text += " The menu shows your progress out of the full set."
     elif s.group:
       members = FAMILIES[s.group]
       owned = sum(bool(r.count(k)) for k in members)
-      help_text = ("Your Prime represents this character "
+      help_text = ("Your Prime represents this Character "
                    "on your Roster and in Bridge Crew and Dustbuster Club positions set to Follow Prime.")
       if r.character_targets(s.group):
-        help_text += "\n\nSelect a variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future variants."
+        help_text += "\n\nSelect a Variant to view its card and change its trade availability. Use **Trade Availability** below to set all current and future Variants."
         if s.group in r.character_defaults:
           character_default = TRADE_FLAGS[r.character_defaults[s.group]]
     else:
       help_text = {
-        "prime": "Your chosen version of each character. Select Manage Character to change your Prime.",
-        "owned": "Every variant you own. Select a Holo to view its card, make it Prime, or set trade availability.",
-        "missing": "Variants you don't own. Choose a Holo to view its card or add it to your Wishlist.",
+        "prime": "Your chosen version of each Character. Select Manage Character to change your Prime.",
+        "owned": "Every Variant you own. Select a Holo to view its card, make it Prime, or set trade availability.",
+        "missing": "Variants you don't own. Select a Holo to view its card or add it to your Wishlist.",
         "spares": "Variants you own more than once.",
         "recent": "Recent acquisitions appear once per Variant.",
         "favorites": "Fill Recommended skips every copy of a Favorite. Select an owned Holo to change its Favorite status.",
-        "archive": "Every variant you've collected, including Holos you've since traded away.",
+        "archive": "Every Variant you've collected, including Holos you've since traded away.",
         "catalog": "Browse every Holo. Select one to see its card and collection status.",
       }[s.mode]
     if s.share_availability and s.availability != "all":
@@ -1420,9 +1430,9 @@ class Hub(PrivateView):
         "duplicates_only": "Only extras can be requested. A single copy can still have this setting.",
         "locked": "These Holos cannot be offered or requested while locked.",
       }[s.availability]
-    mark_primes = bool(s.group) or (roster and not s.wish_browse and (characters or s.mode in ("owned", "catalog")))
+    mark_primes = not s.side and (roster or bool(s.group))
     if s.side:
-      help_text += (" Select a character to see eligible variants." if characters else
+      help_text += (" Select a Character to see eligible Variants." if characters else
                     " The menu shows how many more copies you can add.")
     if not s.group:
       help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
@@ -1469,9 +1479,10 @@ class Hub(PrivateView):
       keys = [k for k in keys if k != CAPTAIN and r.flags.get(k, "spares") in allowed]
     if s.side:
       keys = [k for k in keys if k not in opposite and trading.limit(r, k, s.side) > selected.get(k, 0)]
-      if s.draft.mutual:
+      has_more = len(selected) < db.MAX_VARIANTS and bool(keys)
+      if s.draft.wishlist_only(s.side):
         keys = [k for k in keys if db.matches_wish(r, receiver, k)]
-      elif len(selected) >= db.MAX_VARIANTS:
+      if len(selected) >= db.MAX_VARIANTS:
         keys = [k for k in keys if k in selected]
 
     if s.program_pool:
@@ -1512,11 +1523,13 @@ class Hub(PrivateView):
                     f"{'Variant' if len(keys) == 1 else 'Variants'} with copy counts and trade settings"
                     + (", including locked Holos." if any(r.flags.get(k) == "locked" for k in keys) else ".")
                     + " Posting never changes availability.")
+    if here and s.side and len(selected) >= db.MAX_VARIANTS:
+      help_text += "\n\nAll five Variant slots are filled. Remove a Variant to add another."
     p.add_text(help_text)
-    help_item = p.items[-1]
     if s.side and selected:
       chosen = ", ".join(f"{name(k)} ×{n}" for k, n in selected.items())
       p.add_notices(f"**Current {s.side.title()}:** {chosen}")
+    legend_anchor = p.items[-1]
     if roster or s.side:
       p.add_separator()
     if here:
@@ -1525,7 +1538,8 @@ class Hub(PrivateView):
       missing = {k for k in here if not counts[k]}
       primes = {k for k in here if self.r.prime.get(family(k)) == k} if mark_primes else set()
       descriptions = [f"{name(k)} ×{counts[k]}" + (" (Prime)" if k in primes else "") for k in here]
-      wishes = {k for k in missing if self.r.wants(k)}
+      wishlist_owner = receiver if s.side else self.r
+      wishes = {k for k in here if wishlist_owner.wants(k)}
       variants = None
       labels = [name(k) for k in here]
       detail_text = art.grid_detail(self.i.user.display_name, len(keys), page)
@@ -1534,8 +1548,10 @@ class Hub(PrivateView):
       if characters:
         labels = [character_label(k) for k in here]
         variants = {k: owned_variants(r, k) for k in here}
-        if s.wish_browse:
-          wishes = {k for k in here if any(r.wants(v) for v in grouped[family(k)])}
+        if s.side or s.wish_browse:
+          wishes = {k for k in here if any(wishlist_owner.wants(v) for v in grouped[family(k)])}
+        else:
+          wishes = {k for k in here if any(r.wants(v) for v in FAMILIES[family(k)])}
         if s.side:
           variants = {k: len(grouped[family(k)]) for k in here}
           descriptions = [f"{character_label(k)} • {variants[k]} matching" for k in here]
@@ -1549,21 +1565,20 @@ class Hub(PrivateView):
       legend = []
       if primes - missing:
         legend.append("⭐ marks your Prime.")
-      if wishes & missing:
-        legend.append("✨ marks missing Holos on your Wishlist.")
-      elif characters:
-        if s.side:
-          menu_match = s.side == "request" and any(
-            self.r.wants(v) for k in here for v in grouped[family(k)])
-        else:
-          menu_match = any(r.wants(v) for k in here for v in FAMILIES[family(k)])
-        if menu_match:
-          legend.append("✨ marks Wishlisted Holos in the menu.")
-      elif any(self.r.wants(k) for k in here):
-        legend.append("✨ marks Wishlisted Holos in the menu.")
-      if characters and any(variants.values()):
-        legend.append("🟢 counts indicate eligible variants." if s.side else
-                      "🔵 counts indicate distinct variants you own.")
+      if wishes:
+        whose = "their" if s.side == "offer" else "your"
+        subject = "Characters with a Variant" if characters else "Holos"
+        legend.append(f"✨ marks {subject} on {whose} Wishlist.")
+      missing_counts = {}
+      if database and characters and any(variants.values()):
+        missing_counts = {k: len(FAMILIES[family(k)]) - n for k, n in variants.items()
+                          if 0 < n < len(FAMILIES[family(k)])}
+        legend.append("🟡 counts indicate distinct Variants you own.")
+        if missing_counts:
+          legend.append("⚪ counts indicate missing Variants.")
+      elif characters and any(variants.values()):
+        legend.append("🟢 counts indicate eligible Variants." if s.side else
+                      "🔵 counts indicate distinct Variants you own.")
       elif not characters and any(counts.values()):
         legend.append("🟡 counts include the copy you keep." if s.mode == "spares" else
                       "🟡 counts indicate copies you own.")
@@ -1574,24 +1589,26 @@ class Hub(PrivateView):
         favorites = {k for k in here if k in r.favorites and r.count(k)}
         if favorites:
           legend.append("👑 marks a favorite Variant.")
-      self.legend(*legend, anchor=help_item)
+      self.legend(*legend, anchor=legend_anchor)
       grid_args = (*grid_args, wishes, variants, flags)
-      if s.side and characters:
+      if database and characters:
+        grid_args = (*grid_args, art.GOLD, favorites, None, missing_counts)
+      elif s.side and characters:
         grid_args = (*grid_args, art.TRADE_GREEN)
-      if favorites:
+      elif favorites:
         grid_args = (*grid_args, art.VARIANT_BLUE, favorites)
       await self.picture(", ".join(descriptions), art.roster, *grid_args, keys=here, levels=r.enhancements)
     elif s.owned_only and not r.copies:
       welcome = "" if r.last else "You'll receive your first Holo at your next Echelon Level. "
       p.add_notices(f"Your Roster is empty. {welcome}"
                     "Explore the **Database** or spend Pattern Buffers at **The Arch** to generate Holos.")
-    elif s.side and selected and not s.filtered:
-      p.add_notices("No more eligible copies here. Go back to remove a variant or change your selection.")
-    elif s.side and s.draft.mutual and not s.filtered:
-      p.add_notices("No available Wishlist matches remain on this side.")
     elif s.side and not s.filtered:
-      p.add_notices("You have no available Holos to offer." if s.side == "offer" else
-                    "Your crewmate has no Holos available to request. Only duplicates are requestable by default. They can change this by choosing a character and variant in Roster.")
+      if len(selected) >= db.MAX_VARIANTS:
+        p.add_notices("All five Variant slots are filled. Remove a Variant from your draft to add another.")
+      elif s.draft.wishlist_only(s.side) and has_more:
+        p.add_notices("No additional Wishlisted Holos are available. Switch to **Full Collection** to browse other eligible Holos.")
+      else:
+        p.add_notices(f"No additional Holos are available to {s.side}.")
     else:
       await self.picture("No Results", art.no_results)
     if s.group and not (s.side or s.slot):
@@ -1609,10 +1626,15 @@ class Hub(PrivateView):
       mode = "spares" if s.mode == "spares" else "owned"
       toggle = replace(s, by_character=not characters, mode=mode, availability="all", page=0, picks={},
                        sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("Browse by Variant" if characters else "Browse by Character", toggle, PRIMARY))
+      p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
     if database:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("Browse All Variants" if characters else "Browse By Character", toggle, PRIMARY))
+      p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
+    if s.side and s.draft.from_matches:
+      wishlist = s.draft.wishlist_only(s.side)
+      draft = s.draft.scope(s.side, "all" if wishlist else "wishlist")
+      target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
+      p.add_row(self.go(f"🔘 {scope_label}", target, PRIMARY))
     if manage:
       self.sort_menu()
     else:
@@ -1627,12 +1649,12 @@ class Hub(PrivateView):
         return replace(s, mode=mode, page=0, sort_by=order, search_sort="" if mode != s.mode else s.search_sort,
                        picks={} if s.owned_only else s.picks)
 
-      self.choose("Choose a Category", [option(k, v, selected=k == s.mode) for k, v in categories.items()],
+      self.choose("Select a Category", [option(k, v, selected=k == s.mode) for k, v in categories.items()],
                   select_category, label="Category", remember=False)
 
       if s.share_availability:
         p.add_text("-# Availability")
-        self.choose("Choose Availability", [
+        self.choose("Select Availability", [
           option(key, label, AVAILABILITY_DESCRIPTIONS[key], selected=key == s.availability)
           for key, label in AVAILABILITY_LABELS.items()
         ], lambda value: replace(s, availability=value, page=0, picks={}), compact=True, remember=False)
@@ -1655,14 +1677,14 @@ class Hub(PrivateView):
     def choice(k):
       if characters:
         if s.side:
-          mark = "✨ " if s.side == "request" and any(self.r.wants(v) for v in grouped[family(k)]) else ""
+          mark = "✨ " if k in wishes else ""
           return option(k, character_label(k), f"{mark}{variants[k]} matching variant{'s' if variants[k] != 1 else ''}")
         members = FAMILIES[family(k)]
         owned = variants[k]
-        mark = "✨ " if any(r.wants(v) for v in members) else ""
+        mark = "✨ " if k in wishes else ""
         star = "⭐ " if r.prime.get(family(k)) == k else ""
         return option(k, character_label(k), f"{mark}{owned}/{len(members)} variants owned • {star}{name(k)}")
-      match = "✨ " if self.r.wants(k) else ""
+      match = "✨ " if k in wishes else ""
       if s.side:
         info = f"{rarity_label(CARDS[k]['rarity'])} • Remaining: {trading.limit(r, k, s.side) - selected.get(k, 0)}"
         if k in selected:
@@ -1673,7 +1695,7 @@ class Hub(PrivateView):
         info += f" • {TRADE_FLAGS[r.flags.get(k, 'spares')]} • {r.available(k)} of {r.count(k)} requestable"
       return option(k, name(k), match + info)
 
-    if s.side and characters and not s.draft.mutual and len(selected) < db.MAX_VARIANTS:
+    if s.side and characters and not s.draft.from_matches and len(selected) < db.MAX_VARIANTS:
       pool = [k for k in eligible if k not in selected]
       count = min(len(pool), db.MAX_VARIANTS - len(selected))
       if count:
@@ -1684,19 +1706,16 @@ class Hub(PrivateView):
           return replace(s, draft=draft, back=replace(s.back, draft=draft), page=0)
 
         self.choose(f"{s.side.title()} Random Holos", [
-          option(str(n), f"{n} random Holo{'s' if n > 1 else ''}", "One copy per variant from the filtered results")
+          option(str(n), f"{n} random Holo{'s' if n > 1 else ''}", "One copy per Variant from the filtered results")
           for n in range(1, count + 1)
         ], pick_random, remember=False)
     label = "Character" if characters else "Manage Variants" if manage else "Variant"
     choices = here
-    if s.side and s.draft.mutual and len(selected) >= db.MAX_VARIANTS:
-      choices = [k for k in here if k in selected]
-      label = "Change Quantity" if choices else None
     self.choose("Select a Character" if characters else "Select a Variant", [choice(k) for k in choices], detail,
                 label=label, remember=False)
     if manage and any(r.count(k) for k in here):
       prime = r.prime.get(s.group)
-      self.choose("Choose your Prime", [option(k, ("⭐ " if k == prime else "") + name(k), rarity_label(CARDS[k]["rarity"]))
+      self.choose("Select your Prime", [option(k, ("⭐ " if k == prime else "") + name(k), rarity_label(CARDS[k]["rarity"]))
                   for k in here if r.count(k)], lambda k: self.update(s, "prime", key=k), remember=False, compact=True)
     if manage and r.character_targets(s.group):
       self.choose("Trade Availability • Current and Future Variants", [option(k, label) for k, label in TRADE_FLAGS.items()],
@@ -1712,7 +1731,7 @@ class Hub(PrivateView):
       preview = s.child("wish_add_all", picks=targets)
       p.add_row(self.go("Add All To Wishlist", preview, PRIMARY, disabled=not targets))
       if here and not targets:
-        p.add_notices("All matching variants are already covered by your Wishlist.")
+        p.add_notices("All matching Variants are already covered by your Wishlist.")
 
 
   async def character_favorites(self):
@@ -1726,8 +1745,8 @@ class Hub(PrivateView):
     page = min(s.page, max(0, (len(keys) - 1) // GRID_SIZE))
     here = keys[page * GRID_SIZE:(page + 1) * GRID_SIZE]
     message = (f"👑 **{len(owned & saved)} of {len(owned)} owned variants favorited**\n"
-               "Favorite All includes every currently owned variant across all pages and filters. "
-               "Clear Favorites removes every favorite for this character.")
+               "Favorite All includes every currently owned Variant across all pages and filters. "
+               "Clear Favorites removes every favorite for this Character.")
     if saved - owned:
       message += f"\n**{len(saved - owned)}** previously owned favorites will also be cleared."
     p.add_text(message)
@@ -1769,6 +1788,11 @@ class Hub(PrivateView):
     await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user) if owned else None, keys=[key])
 
     metadata = []
+    if owned and key in r.deployment.get("crew", ()):
+      status = "🚀 **On an Away Mission**" + (" • 1 copy deployed" if owned > 1 else "")
+      if r.mission_due:
+        status += f" • **Expected Return:** <t:{r.mission_due}:R>"
+      metadata.append(status)
     if len(siblings) > 1:
       metadata.append(character_summary(r, key))
     if key == CAPTAIN:
@@ -1787,33 +1811,25 @@ class Hub(PrivateView):
       if len(siblings) > 1 and prime != key:
         actions.append(self.go("Make Prime", self.update(s, "prime", key=key), PRIMARY))
     if key != CAPTAIN:
-      if "any:" + group in r.wishes:
-        p.add_notices("Your **Any Variant** entry covers this Holo. Additional copies are welcome.")
-        actions.append(self.go("Character Wishlist", s.child("wish_find", group=group)))
-      else:
-        saved = r.wants(key)
-        if saved and "missing:" + group in r.wishes:
-          p.add_notices("Removing this Variant keeps the others on your Wishlist individually.")
-        async def toggle(i):
-          await db.edit(self.actor, "wish", target=key, example=key, remove=saved)
-          return s, "Removed from your Wishlist." if saved else "Added to your Wishlist."
-        actions.append(self.go("Remove from Wishlist" if saved else "Add to Wishlist", toggle,
-                               discord.ButtonStyle.secondary if saved else PRIMARY))
-      if not owned:
-        actions.insert(0, self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
+      saved = r.wants(key)
+
+      async def toggle(i):
+        await db.edit(self.actor, "wish", target=key, example=key, remove=saved)
+        return s, "Removed from your Wishlist." if saved else "Added to your Wishlist."
+
+      actions.insert(0, self.go("❌ Unwishlist" if saved else "✨ Wishlist", toggle,
+                                discord.ButtonStyle.secondary if saved else PRIMARY))
     if len(siblings) > 1:
       parent = s.back
       character = (parent if parent and parent.kind == "grid" and parent.group == group
                    and not parent.filtered and parent.mode == "catalog"
                    else s.child("grid", mode="catalog", group=group, owned_only=False))
-      details = self.go("Manage Character", character)
-      if owned:
-        actions.insert(0, details)
-      else:
-        p.add_row(details)
+      actions.insert(0, self.go("Manage Character", character))
     self.post_title = name(key)
     if actions:
       p.add_toggle_row(*actions)
+    if not owned and key != CAPTAIN:
+      p.add_row(self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
 
     if owned and key != CAPTAIN:
       level = r.enhancements.get(key, 0)
@@ -1827,7 +1843,9 @@ class Hub(PrivateView):
         "spares": "You can offer any copy. Crewmates can only request duplicates.",
         "open": "Crewmates can request your last copy. You still approve trades.",
       }
-      p.add_notices(f"### Trade Availability\n{TRADE_FLAGS[flag]} • {r.available(key)} of {owned} requestable\n{availability[flag]}")
+      offered = owned - r.uncommitted(key)
+      status = f" • {offered} in outgoing offers" if offered else ""
+      p.add_notices(f"### Trade Availability\n{TRADE_FLAGS[flag]} • {r.available(key)} of {owned} requestable{status}\n{availability[flag]}")
       p.add_toggle_row(*(self.go(label, self.update(s, "flag", key=key, value=value),
                                  PRIMARY if value == flag else discord.ButtonStyle.secondary, value == flag)
                          for value, label in TRADE_FLAGS.items()))
@@ -1844,7 +1862,7 @@ class Hub(PrivateView):
     p.add_text(f"## {character_label(s.key)}")
     p.add_separator()
     await self.picture(name(s.key), art.single, s.key, await art.owner_plate(self.i.user))
-    p.add_notices("Choose a position to review an assignment. Clear Position removes this Holo from that team.")
+    p.add_notices("Select a position to review an assignment. Clear Position removes this Holo from that team.")
     for team in ("bridge", "club"):
       current = r.assigned_slot(team, s.key)
       crew = s.child("crew", team=team)
@@ -1852,7 +1870,7 @@ class Hub(PrivateView):
       def choose_position(slot, crew=crew):
         return crew.child("assignment", team=crew.team, slot=slot, key=s.key)
 
-      self.choose(TITLES[team], [
+      self.choose("Select a Position for " + TITLES[team], [
         option(slot, slot, name(k) if k else "Open", selected=slot == current)
         for slot, k in zip(TEAMS[team], r.lineup(team))
       ], choose_position, label=TITLES[team], remember=False)
@@ -1873,14 +1891,13 @@ class Hub(PrivateView):
         p.add_notices("Assign a crew member to preview your Bridge Crew.")
       return
     await self.section_header(TITLES[team])
-    p.add_text("Different variants of a character can serve together. Each variant can occupy one station. "
+    p.add_text("Different Variants of a Character can serve together. Each Variant can occupy one station. "
                "Use View Layout to preview your group portrait before posting." if team == "bridge"
-               else "Pin a variant or follow its Prime. Different variants of the same character can join the Club.")
+               else "Pin a Variant or follow its Prime. Different Variants of the same Character can join the Club.")
     p.add_separator()
     await self.picture(TITLES[team], art.cast, team, keys, self.i.user.display_name, custom, keys=keys)
-    placeholder = "Choose a Position" if team == "club" else "Choose a position"
-    self.choose(placeholder, [option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[team], keys)],
-                lambda slot: s.child("position", team=team, slot=slot), remember=team != "club")
+    self.choose("Select a Position", [option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[team], keys)],
+                lambda slot: s.child("position", team=team, slot=slot))
     rename = self.prompt("Rename", "Leave blank to remove the custom name", r.titles.get(team, ""),
                          lambda t: self.update(s, "title", team=team, title=t), 32)
     actions = [rename]
@@ -1897,14 +1914,14 @@ class Hub(PrivateView):
     key = keys[slots.index(s.slot)]
     await self.section_header(TITLES[s.team], s.slot)
     if not key:
-      p.add_text("This position is open. Choose a Holo from your collection to fill it.")
+      p.add_text("This position is open. Select a Holo from your collection to fill it.")
     else:
-      status = "Pinned variant" if r.teams[s.team][s.slot]["pin"] else "Follows Prime"
+      status = "Pinned Variant" if r.teams[s.team][s.slot]["pin"] else "Follows Prime"
       p.add_text(f"**{name(key)}**\n\n-# {status}")
-      p.add_text("Select **Choose Holo** to pin a variant or follow its Prime. "
+      p.add_text("Select **Choose Holo** to pin a Variant or follow its Prime. "
                  "You can also swap positions or clear this assignment.")
       await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user))
-    self.choose("Swap positions", [option(slot, slot, name(k) if k else "Open") for slot,k in zip(slots, keys)
+    self.choose("Select a Position to Swap", [option(slot, slot, name(k) if k else "Open") for slot,k in zip(slots, keys)
                                    if slot != s.slot and (key or k)],
                 lambda v: self.update(s.back, "swap", team=s.team, slot=s.slot, other=v), remember=False)
     p.add_row(self.go("Clear Position", self.update(s.back, "seat", team=s.team, slot=s.slot), disabled=not key),
@@ -1920,7 +1937,7 @@ class Hub(PrivateView):
       p.add_notices(f"**{s.slot}** is currently occupied by **{name(current_key)}**.")
     assign = partial(self.update, s.ancestor("crew"), "seat", team=s.team, slot=s.slot, key=s.key)
     choices = [("Pin This Variant", True, s.key)]
-    p.add_text("**Pin This Variant** keeps this exact Holo in the position. **Follow Prime** updates the assignment when you change this character's Prime.")
+    p.add_text("**Pin This Variant** keeps this exact Holo in the position. **Follow Prime** updates the assignment when you change this Character's Prime.")
     prime = self.r.prime.get(family(s.key))
     if prime:
       p.add_text(f"**Current Prime:** {name(prime)}")

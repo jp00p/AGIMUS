@@ -77,7 +77,7 @@ class InspectMany(discord.ui.Select):
   def __init__(self, keys=(), *, characters=False):
     self.characters = characters
     label = character_label if characters else name
-    super().__init__(placeholder="Character Details • Select a Character" if characters else "Holo Details • Choose a Holo",
+    super().__init__(placeholder="Character Details • Select a Character" if characters else "Holo Details • Select a Holo",
                      custom_id="agimus:holodeck:inspect_character" if characters else "agimus:holodeck:inspect",
                      options=[discord.SelectOption(label=label(k), value=k) for k in dict.fromkeys(keys)])
 
@@ -169,8 +169,8 @@ async def choose_result(interaction, *, wishlist):
 
   panel = BadgeContainer(color=GOLD)
   heading(panel, "Add Holo to Wishlist" if wishlist else "Holo Details")
-  panel.add_text("Choose one Holo to add to your Wishlist." if wishlist else "Choose a Holo to inspect.")
-  picker = discord.ui.Select(placeholder="Choose a Holo", options=[
+  panel.add_text("Choose one Holo to add to your Wishlist." if wishlist else "Select a Holo to inspect.")
+  picker = discord.ui.Select(placeholder="Select a Holo", options=[
     discord.SelectOption(label=name(k), value=k, description=rarity_label(CARDS[k]["rarity"])) for k in keys
   ])
   panel.add_row(picker)
@@ -242,7 +242,7 @@ def persistent_controls():
 def summary(item):
   extra = " • Prime" if item["prime"] else ""
   if item["matched"]:
-    extra += " • ✨ Wishlist Match"
+    extra += " • ✨ On Your Wishlist"
   return f'## {name(item["symbol"])}\n`{rarity_label(item["rarity"])}` • {item["label"]}{extra}'
 
 
@@ -303,9 +303,9 @@ async def introduce(channel, member, crystals):
   panel.add_text(f"**{member.mention}**, your first Holo has been added to your collection!")
   deck, bazaar, lab = map(location, ("holodeck-4", "bahrats-bazaar", "gelrak-v"))
   panel.add_notices(
-    "### Collect Holos\nEvery time you reach a new Echelon Level, you'll receive a randomly generated Holo featuring a character from across the Star Trek universe.",
+    "### Collect Holos\nEvery time you reach a new Echelon Level, you'll receive a randomly generated Holo featuring a Character from across the Star Trek universe.",
     f"### Run a Program\nOpen **The Arch** through `/holodeck` to generate Holos. Results appear in {deck}.",
-    "### Assemble Your Crew\nChoose your favorite character variants, build your very own Bridge Crew, and assemble a six-member Dustbuster Club.",
+    "### Assemble Your Crew\nChoose your favorite Character Variants, build your very own Bridge Crew, and assemble a six-member Dustbuster Club.",
     f"### Trade with Crewmates\nOpen **Trading** in the Holodeck. Offers and completed trades appear in {bazaar}."
   )
   panel.add_notices("## 🎁 You've received 3 Pattern Buffers!",

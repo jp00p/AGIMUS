@@ -51,7 +51,7 @@ PHASES = (
 
 
 def intro(mission):
-  return (f"## {DIFFICULTIES[mission['difficulty']]} • {DISCIPLINES[mission['discipline']]}\n"
+  return (f"## Difficulty: {DIFFICULTIES[mission['difficulty']]} • {DISCIPLINES[mission['discipline']]}\n"
           f"> {mission['brief']}")
 
 
@@ -103,8 +103,8 @@ async def away(view):
     phases = PHASES[a["mission"]["discipline"]]
     elapsed = rules.DURATION - (active["due_at"] - time.time())
     phase = min(len(phases)-1, max(0, int(elapsed * len(phases) / rules.DURATION)))
-    p.add_text(f"## {a['mission']['title']} • {DISCIPLINES[a['mission']['discipline']]}\n> {a['mission']['brief']}\n**Mission Status:** {phases[phase]}"
-               f"\n**Report Expected:** <t:{active['due_at']}:R>.")
+    p.add_text(f"## 🚀 {a['mission']['title']} • {DISCIPLINES[a['mission']['discipline']]}\n> {a['mission']['brief']}\n**Mission Status:** {phases[phase]}"
+               f"\n**Expected Return:** <t:{active['due_at']}:R>.")
     p.add_separator()
     if s.mode == "launch":
       await beam(p, view.files, a["crew"])
@@ -116,14 +116,14 @@ async def away(view):
       f"{deployment_probabilities(a)}"
     )
     p.add_separator()
-    p.add_text("\n".join(f"**{role}**: {who}" + (" • Transporter Lock" if a["lock"] == i else "")
+    p.add_text("\n".join(f"**{role}:** {who}" + (" • Transporter Lock" if a["lock"] == i else "")
                          for i, (role, who) in enumerate(zip(ROLES, a["names"]))))
     p.add_row(view.go("Refresh Status", home(s)))
   else:
     p.add_text(INTRO + "\n\nEvery mission rewards a badge or at least two crystals, even on failure.")
     detail = ("Lower risk • 1 possible Pattern Buffer", "Moderate risk • 1–2 possible Buffers • Universal Upgrade Units",
               "Highest risk • 2–3 possible Buffers • Up to 2 Universal Upgrade Units")
-    view.choose("Choose a Difficulty", [option(i, label, detail[i]) for i, label in enumerate(DIFFICULTIES)],
+    view.choose("Select a Difficulty", [option(i, label, detail[i]) for i, label in enumerate(DIFFICULTIES)],
                 lambda d: home(s).child("orders", qty=int(d)), label="Today’s Simulations", remember=False)
   if recent:
     row = recent[0]
@@ -147,11 +147,11 @@ async def orders(view):
     discipline = DISCIPLINES[index]
     filename = f"{discipline.lower()}.png"
     view.files.append(pub.file(await art.render(art.discipline_icon, index), filename))
-    text = f"### {m['title']} • {discipline}\n> {m['brief']}\n**Bonus trait**: {m['bonus']}"
+    text = f"### {m['title']} • {discipline}\n> {m['brief']}\n**Bonus Trait**: {m['bonus']}"
     p.add_section(discord.ui.TextDisplay(text),
                   accessory=discord.ui.Thumbnail(url=f"attachment://{filename}", description=discipline))
   options = [option(n, MISSIONS[n]["title"], DISCIPLINES[MISSIONS[n]["discipline"]]) for n in ids]
-  view.choose("Choose an Assignment", options, lambda n: s.child("mission_team", deployment=Team(day, int(n))),
+  view.choose("Select an Assignment", options, lambda n: s.child("mission_team", deployment=Team(day, int(n))),
               remember=False)
 
 
@@ -165,7 +165,7 @@ def team_text(roster, team):
   rows = []
   for i, key in enumerate(team.crew):
     if not key:
-      rows.append(f"**{ROLES[i]}**: Choose a crewmember\n{' • '.join(m['roles'][i])}")
+      rows.append(f"**{ROLES[i]}**: Select a crewmember\n{' • '.join(m['roles'][i])}")
       continue
     matches = rules.matches(m, i, key)
     traits = matches or ["No matching traits"]
@@ -178,8 +178,7 @@ def team_text(roster, team):
 def forecast(panel, team, *, explain=True):
   if explain:
     d = team.mission["difficulty"]
-    panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Each team point adds {rules.SCORE_PERCENT[d]/100:g} "
-                      f"percentage points. The total is rounded and capped at {rules.CAP[d]}%.")
+    panel.add_notices(f"-# Success starts at {rules.BASE[d]}%. Maximum is {rules.CAP[d]}%.")
   panel.add_separator()
   casualty = f"{100*rules.loss_probability(team):.1f}%" if any(team.crew) else "~"
   panel.add_text(f"## Success Probability: {rules.odds(team)}% • Casualty Probability: {casualty}")
@@ -196,8 +195,8 @@ async def team_screen(view):
   if stale:
     t = replace(t, crew=tuple(k if rules.eligible(r, k, t.safe) else "" for k in t.crew), lock=None)
     s = replace(s, deployment=t)
-    p.add_notices("Your collection changed. Choose a replacement for each vacant position.")
-  p.add_text(intro(m) + f"\n**Bonus trait**: {m['bonus']} • +3 points per matching crewmember")
+    p.add_notices("Your collection changed. Select a replacement for each vacant position.")
+  p.add_text(intro(m) + f"\n**Bonus Trait**: {m['bonus']} • +3 points per matching crewmember")
   p.add_separator()
   await staging(view, t)
   p.add_text(team_text(r, t))
@@ -289,12 +288,28 @@ async def pick(view):
   view.search_controls()
   view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
               lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
-  view.choose("Choose a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
+  view.choose("Select a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
               label=ROLES[i], remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
   if t.crew[i]:
     p.add_row(view.go("Clear Position", replace(s.back, deployment=t.assign(i, ""))))
+
+
+def trade_warning(team, affected):
+  if not affected:
+    return ""
+  lines = ["### ⚠️ Pending Trades"]
+  for index, key in enumerate(team.crew):
+    roles = {role for _, i, role in affected if i == index}
+    if "deployed" in roles:
+      lines.append(f"**{name(key)}** • Deploying a copy in a pending offer.")
+    if "protected" in roles:
+      lines.append(f"**{name(key)}** • A copy in a pending offer will be protected aboard.")
+  lines.append("Affected trades and gifts can’t be accepted until the mission ends.")
+  if any(role == "deployed" and i != team.lock for _, i, role in affected):
+    lines.append("If a deployed copy in an offer is lost, that offer will be cancelled automatically.")
+  return "\n".join(lines)
 
 
 async def review(view):
@@ -305,6 +320,7 @@ async def review(view):
     t = replace(t, lock=None)
     s = replace(s, deployment=t)
   expected = db.review(r, t)
+  affected = await db.pending_offers(view.actor, expected)
   pub.heading(p, "Deployment Review")
   p.add_text(f"## {t.mission['title']}\n{intro(t.mission)}")
   p.add_separator()
@@ -312,10 +328,11 @@ async def review(view):
   last = [name(k) for i, k in enumerate(t.crew) if r.count(k) == 1 and i != t.lock]
   risk = "Last Copies" if len(last) > 1 else "Last Copy"
   forecast(p, t, explain=False)
+  p.add_text("-# Casualty Probability is the chance that at least one member of your Away Team will be lost.")
   safety = "### 🟢 Safety Protocols On" if t.safe else "### ⚠️ Safety Protocols Disabled"
   if last:
     safety += (f"\n❗**{risk}** • " + ", ".join(last) +
-               "\n\nA loss permanently removes that variant from your collection and clears its assignments. "
+               "\n\nA loss permanently removes that Variant from your collection and clears its assignments. "
                "Enhancements and Lifetime Archive records are preserved.")
   else:
     safety += "\nA casualty permanently costs one copy. Your last copies are safe."
@@ -323,6 +340,9 @@ async def review(view):
   if favorites:
     safety += "\n👑 **Selected Favorites:** " + ", ".join(favorites)
   p.add_notices(safety + "\n\nDeployed copies are reserved for three hours. If you send a duplicate, one copy also stays safe aboard.")
+
+  if affected:
+    p.add_notices(trade_warning(t, affected))
 
   cost = int(t.lock is not None)
   p.add_notices("### Transporter Lock:\nSpend 1 Pattern Buffer to guarantee one return. No change to success odds.",
@@ -332,13 +352,13 @@ async def review(view):
   choices = [option("none", "No Transporter Lock", "No Pattern Buffer cost", t.lock is None)]
   if balance:
     choices += [option(i, name(k), f"{ROLES[i]}{warning(r, k)}", i == t.lock) for i, k in enumerate(t.crew)]
-    view.choose("Choose a Transporter Lock", choices,
+    view.choose("Select a Transporter Lock", choices,
                 lambda value: replace(s, deployment=replace(t, lock=None if value == "none" else int(value))))
   else:
     p.add_row(discord.ui.Select(placeholder="Transporter Lock requires 1 Pattern Buffer", options=choices, disabled=True))
 
   async def launch(interaction):
-    await db.launch(view.actor, t, expected)
+    await db.launch(view.actor, t, expected, reviewed_offers=affected)
     return replace(home(s), mode="launch"), ""
 
   p.add_row(view.go(f"Energize • Risk {risk}" if last else "Energize", launch,
@@ -348,15 +368,21 @@ async def review(view):
 async def log(view):
   p, s = view.panel, view.s
   pub.heading(p, "Mission Log")
-  rows = await db.history(view.actor, s.page)
+  total = await db.history_count(view.actor)
+  if not total:
+    p.add_text("Your completed Away Missions will appear here.")
+    return
+  page = min(s.page, (total - 1) // 20)
+  rows = await db.history(view.actor, page)
   options = []
   for row in rows[:20]:
     day = datetime.fromtimestamp(row["due_at"], timezone.utc).strftime("%b %d, %Y • %H:%M UTC")
     options.append(option(row["id"], row["title"], f"{day} • {OUTCOMES[row['outcome']]}"))
-  view.choose("Choose a Mission Report", options, lambda key: s.child("mission_report", key=key), remember=False)
-  if s.page or len(rows) > 20:
-    p.add_row(view.go("Previous", replace(s, page=s.page-1), disabled=not s.page),
-              view.go("Next", replace(s, page=s.page+1), disabled=len(rows) <= 20))
+  view.choose("Select a Mission Report", options, lambda key: s.child("mission_report", key=key), remember=False)
+  if total > 20:
+    view.pages(total)
+  else:
+    p.add_page_count(0, 1)
 
 
 def loot(result):
@@ -372,7 +398,7 @@ def loot(result):
       rewards.append(f"{emoji} **{n}** {title}{'s' if n > 1 else ''}")
   if result["badge"]:
     badge = result["badge"]
-    match = " • Wishlist Match" if badge["wanted"] else ""
+    match = " • ✨ On Your Wishlist" if badge["wanted"] else ""
     rewards.append(f"🛡️ **{badge['name']}** • {PRESTIGE_TIERS[badge['tier']]}{match}")
   rewards.extend(f"{item['emoji']} {item['name']}" for item in result["crystals"])
   return "\n".join(f"* {reward}" for reward in rewards)
@@ -410,7 +436,7 @@ async def report_body(p, files, row, *, compact=False):
   p.add_separator()
   difficulty, _, level = DIFFICULTIES[m["difficulty"]].partition(" ")
   p.add_text(
-    f"-# **{difficulty}** {level} • **{DISCIPLINES[m['discipline']]}** • <t:{row['due_at']}:f>\n"
+    f"-# **Difficulty:** {difficulty} {level} • **{DISCIPLINES[m['discipline']]}** • <t:{row['due_at']}:f>\n"
     f"-# {deployment_probabilities(a)}"
   )
   p.add_separator()

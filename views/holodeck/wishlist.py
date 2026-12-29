@@ -66,16 +66,10 @@ async def home(view):
   groups = tracked(r)
   add = view.go("Find Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
   settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
-  if not groups and r.wishes:
-    p.add_text("## Wishlist Fulfilled\nSaved entries return when you lose the last qualifying copy. "
-               "Open an owned Holo’s details to remove a saved entry.")
-    p.add_row(add)
-    p.add_row(settings_button)
-    return
+  assess = view.go("Assess Programs", s.child("wish_programs"), disabled=not groups)
   if not groups:
-    p.add_text("## Your Wishlist is Empty\nAdd a character or variant to find trading partners and Programs that can generate it.")
-    p.add_row(add)
-    p.add_row(settings_button)
+    p.add_text("## Your Wishlist is Empty\nAdd a Character or Variant to find trading partners and Programs that can generate it.")
+    p.add_row(settings_button, assess, add)
     return
   keys = [items[0] if len(items) == 1 and items[0] in r.wishes else default_portrait(group)
           for group, items in groups.items()]
@@ -85,9 +79,9 @@ async def home(view):
   counts = {k: len(groups[family(k)]) for k in here}
   total = sum(map(len, groups.values()))
   p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**\n"
-             "Select a character to manage your Wishlist.")
+             "Select a Character to manage your Wishlist.")
   if here:
-    view.legend("✨ marks Wishlisted characters.", "🟣 counts indicate the number of Wishlisted variants.")
+    view.legend("✨ marks Wishlisted Characters.", "🟣 counts indicate the number of Wishlisted Variants.")
   labels = [character_label(k) for k in here]
   await view.picture(", ".join(f"{character_label(k)} ×{counts[k]}" for k in here), art.roster,
                      here, labels, "My Wishlist", f"{view.i.user.display_name} / Page {page+1}",
@@ -106,7 +100,7 @@ async def home(view):
               lambda k: character_screen(s, k), label="Character", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
-  p.add_row(settings_button, view.go("Assess Programs", s.child("wish_programs")), add)
+  p.add_row(settings_button, assess, add)
 
 
 def wishlist_home(screen, *, fallback=None):
@@ -134,8 +128,13 @@ async def variants(view, keys, title, *, program_menu=None, actions=()):
       view.search_controls()
     return
   wishes = {k for k in here if r.wants(k)}
+  primes = set(r.prime.values()).intersection(here)
+  legend = []
+  if primes:
+    legend.append("⭐ marks your Prime.")
   if wishes:
-    view.legend("✨ marks variants on your Wishlist.")
+    legend.append("✨ marks Variants on your Wishlist.")
+  view.legend(*legend)
   captions = [name(k) for k in here]
   view.match_count = len(keys)
   if s.group:
@@ -143,7 +142,7 @@ async def variants(view, keys, title, *, program_menu=None, actions=()):
     detail = f"{size-len(missing(r, s.group))}/{size} owned / Page {page+1}"
   else:
     detail = f"{len(keys)} Wishlisted / Page {page+1}"
-  await view.picture(", ".join(captions), art.roster, here, captions, title, detail, {k for k in here if not r.count(k)}, None, (), wishes)
+  await view.picture(", ".join(captions), art.roster, here, captions, title, detail, {k for k in here if not r.count(k)}, None, primes, wishes)
   if s.kind == "wish_find":
     view.shared_keys = tuple(keys)
     view.post_title = f"Wishlist • {character_label(keys[0])}"
@@ -173,10 +172,10 @@ async def find(view):
   pool = [k for k in FAMILIES[group] if k != CAPTAIN]
   saved = sum(r.wants(k) for k in pool)
   size = len(FAMILIES[group])
-  await view.section_header("Wishlist", character_label(FAMILIES[group][0]))
+  await view.section_header("Wishlist", character_label(FAMILIES[group][0]), page_title=True)
   summary = f"**{size-len(missing(r, group))}/{size} collected • {saved} Wishlisted**" if size > 1 else ""
   if not pool:
-    p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
+    p.add_notices("You already own this Holo." if size == 1 else "You already own every Variant of this Character.")
     return
   if summary:
     p.add_text(summary.strip())
@@ -194,13 +193,13 @@ async def find(view):
   controls = []
   if size > 1 and not any_saved:
     if saved:
-      hints.append("A character wish replaces your current wishes for this character, including filtered variants.")
+      hints.append("A Character Wishlist entry replaces existing entries for this Character, including Variants hidden by filters.")
     def track(prefix):
       return view.update(s, "wish", target=prefix + group, example=pool[0], remove=False)
-    hints.append("**Any Variant** includes owned variants.")
+    hints.append("**Any Variant** includes owned Variants.")
     controls.append(view.go("Wishlist Any Variant", track("any:"), PRIMARY))
     if not all_saved and missing(r, group):
-      hints.append("**All Missing** keeps tracking each missing variant after acquisition.")
+      hints.append("**All Missing** keeps tracking each missing Variant after acquisition.")
       controls.append(view.go("Wishlist All Missing", track("missing:"), PRIMARY))
   if hints:
     p.add_notices(" ".join(hints))
@@ -239,10 +238,10 @@ async def guide(view):
   def program_menu():
     choices = [option(k, PROGRAMS[k][0], f"{len(pools[k])} Wishlisted", preview and s.program == k)
                for k in ["all", *ranked]]
-    view.choose("Choose a Program", choices, select_program, label="Programs", remember=False)
+    view.choose("Select a Program", choices, select_program, label="Programs", remember=False)
 
   if not preview:
-    p.add_text("Choose a Program to preview Wishlisted variants. A variant can appear in several Programs.")
+    p.add_text("Select a Program to preview Wishlisted Variants. A Variant can appear in several Programs.")
     if ranked:
       p.add_notices("### Wishlisted Variants\n" + "\n".join(map(line, ranked)))
     p.add_notices("### Full Catalog\n" + line("all"))
@@ -268,23 +267,23 @@ async def settings(view):
   pub.heading(p, "Wishlist Settings")
   help_text = {
     "defaults": "**⚙️ Use My Defaults** follows the individual Character's setting. If none is configured, "
-                "your **Incoming Variants Preferences** apply.",
-    "spares": "**🔑 Duplicates Only** lets crewmates request extra copies of incoming Wishlist Holos. "
+                "your **Incoming Variant Preferences** apply.",
+    "spares": "**🔑 Duplicates Only** lets crewmates request extra copies of incoming Wishlisted Holos. "
               "You can still offer your last copy.",
     "locked": "**🔒 Locked** prevents you from offering these Holos or receiving requests for them, "
               "even if your default is Any Copy.",
     "open": "**🔓 Any Copy** lets crewmates request any copy, including your last copy or a Prime.",
   }
-  p.add_text("## Incoming Wishlist Holos\nWhen you receive a Holo on your Wishlist, it becomes a 👑 Favorite. "
-             "Favoriting a Holo doesn't change its trade availability.\n\n"
+  p.add_text("## Incoming Wishlisted Holos\nWhen you acquire a Wishlisted Variant you don’t currently own, it becomes a 👑 Favorite. "
+             "Additional copies keep your existing Favorite and trade settings.\n\n"
              f"> {help_text[r.wishlist_trade]}\n\n"
              "Characters set to 🔒 Locked stay locked when you receive a Wishlist Holo.\n\n"
              "-# These preferences apply to future acquisitions only.")
   choices = {
-    "defaults": ("⚙️ Use My Defaults", "Use the Character setting, then your Incoming Variants preference."),
+    "defaults": ("⚙️ Use My Defaults", "Use the Character setting, then your Incoming Variant preference."),
     **TRADE_OPTIONS,
   }
-  view.choose("Incoming Wishlist Holos",
+  view.choose("Incoming Wishlisted Holos",
               [option(k, label, desc, k == r.wishlist_trade) for k, (label, desc) in choices.items()],
               lambda value: view.update(s, "wishlist_trade", value=value), remember=False)
   p.add_separator()
@@ -293,7 +292,7 @@ async def settings(view):
     "spares": "**🔑 Duplicates Only** lets crewmates request extra copies. You can still offer your last copy.",
     "locked": "**🔒 Locked** prevents offers and requests for every copy until you change the Variant's availability.",
   }
-  p.add_text("## Incoming Variants Preferences\nChoose the default trade availability when you acquire a Variant "
+  p.add_text("## Incoming Variant Preferences\nChoose the default trade availability when you acquire a Variant "
              "you don't currently own.\n\n"
              f"> {variant_help[r.new_trade]}\n\n"
              "Character settings and Wishlist preferences take priority. Additional copies keep the Variant's current setting.\n\n"
@@ -307,7 +306,7 @@ async def settings(view):
 CATEGORIES = {
   "favorite": "👑 Favorites", "!favorite": "Non-Favorites",
   "prime": "⭐ Primes", "!prime": "Non-Primes",
-  "matched": "✨ Past Wishlist Matches", "!matched": "No Past Wishlist Match",
+  "matched": "✨ Acquired from Wishlist", "!matched": "Not Acquired from Wishlist",
   "assigned": "Assigned to Bridge Crew or Dustbuster Club", "!assigned": "Unassigned",
   "enhanced": "Enhanced", "!enhanced": "Unenhanced",
 }
@@ -416,7 +415,7 @@ def availability_controls(view, *, has_matches=True):
                 "\n\n-# Combine filters to narrow the list. Select Any Copy and Duplicates Only for all unlocked Holos.")
 
   if "matched" in categories or "!matched" in categories:
-    p.add_text("-# Past matches are Variants you received while they were on your Wishlist, even if you later removed the Favorite.")
+    p.add_text("-# Acquired from Wishlist includes Variants received while Wishlisted, even if you later removed them from your Wishlist.")
 
   async def collection_filters(i):
     await open_filters(view, i, True)
@@ -439,7 +438,7 @@ def availability_controls(view, *, has_matches=True):
     button("Collection Filters", collection_filters), button("Holo Filters", holo_filters)))
   if not has_matches:
     return
-  view.choose("Choose trade availability", [option(k, label, desc, k == s.key)
+  view.choose("Select Trade Availability", [option(k, label, desc, k == s.key)
               for k, (label, desc) in TRADE_OPTIONS.items()],
               lambda value: replace(s, key=value, page=0, mode="protected"),
               label="New Availability", remember=False)
@@ -450,7 +449,7 @@ async def bulk_availability(view):
   pub.heading(p, "Bulk Availability Actions")
   flags = list(r.bulk_targets(True).values())
   p.add_text("Change trade availability for Holos you already own. Future preferences and Favorites stay unchanged.\n\n"
-             "**Total Collection Availabilities:** " + " • ".join(f"{label}: {flags.count(k):,}" for k, label in AVAILABILITY.items()))
+             "**Collection Availability:** " + " • ".join(f"{label}: {flags.count(k):,}" for k, label in AVAILABILITY.items()))
   if not flags:
     p.add_notices("No tradable Variants yet.")
     await availability_grid(view, {})
@@ -498,7 +497,7 @@ async def bulk_availability(view):
   await availability_grid(view, changes or matches)
   availability_controls(view)
   if changes:
-    p.add_notices("-# Applies to every page. Pending trades are checked again at acceptance.")
+    p.add_notices("-# Changes apply to every page. Pending trades that become invalid will be automatically cancelled.")
 
     label = f"Apply to {changed:,} Variant{'s' if changed != 1 else ''}"
     preview = s.child("bulk_confirm", key=s.key, picks=changes)
@@ -525,6 +524,8 @@ async def bulk_confirm(view):
   proposed = {k: (s.key, count) for k, (_, count) in changes.items()}
   n = len(proposed)
   summary = f"Apply this change to **{n:,}** Variant{'s' if n != 1 else ''}?"
+  if s.key == "locked" or (s.key == "spares" and any(flag == "open" for flag, _ in changes.values())):
+    summary += "\n\n⚠️ Pending trades that become invalid will be automatically cancelled."
   if s.back.picks.get("query"):
     summary += "\n" + search_summary(s.back.picks["query"])
   if locked:
@@ -558,8 +559,8 @@ async def confirm_wishes(view):
   applies = summary.replace("**", "`")
   p.add_text(f"**Applies to:** {applies}\n**Filters:** {scope}")
   p.add_separator()
-  p.add_text("Add these variants from **all pages** to your Wishlist? "
-             "Owned variants are included for extra copies. Existing entries are skipped. Each variant is tracked individually.")
+  p.add_text("Add these Variants from **all pages** to your Wishlist? "
+             "Owned Variants are included for extra copies. Existing entries are skipped. Each Variant is tracked individually.")
 
   async def confirm(i):
     await db.edit(i.user.id, "wish", additions=targets, remove=False)
