@@ -48,10 +48,10 @@ def warning(entry):
   return "⚠️ Last copy" + (f" • Affects: {impacts}" if impacts else "")
 
 
-async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None, lineup=False):
+async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_title=None, lineup=False, subtitle=""):
   """Keep large trades within the component and attachment limits."""
   panel.add_separator()
-  panel.add_text(f"## {heading}")
+  panel.add_text(f"## {heading}" + (f"\n{subtitle}" if subtitle else ""))
   if not rows:
     panel.add_text(empty)
     return
@@ -248,8 +248,13 @@ async def trade_matches(v):
       other = await db.read(partner.id)
       give = db.matched_variants(current, other)
       get = db.matched_variants(other, current)
-      d = Draft(str(partner.id), offer=dict.fromkeys(give[:db.MAX_VARIANTS], 1),
-                request=dict.fromkeys(get[:db.MAX_VARIANTS], 1), mutual=True)
+      # Reserve one distinct match per side before filling the remaining slots.
+      pair = next(((a, b) for a in give for b in get if a != b), None)
+      db.require(pair, "No distinct reciprocal Wishlist matches remain.")
+      offer = [k for k in give if k != pair[1]][:db.MAX_VARIANTS]
+      request = [k for k in get if k not in offer][:db.MAX_VARIANTS]
+      d = Draft(str(partner.id), offer=dict.fromkeys(offer, 1),
+                request=dict.fromkeys(request, 1), mutual=True)
       db.require_mutual(current, other, d.offer, d.request)
       note = ""
       if len(give) > db.MAX_VARIANTS or len(get) > db.MAX_VARIANTS:
@@ -270,14 +275,16 @@ async def draft(v):
   s, d, p = v.s, v.s.draft, v.panel
   await v.section_header(TITLE, f"Trade with <@{d.partner}>")
   partner = await db.read(d.partner) if d.request or d.mutual else None
+  summaries = {}
   if d.mutual:
     lines = ["**Draft with Matches** • Keep at least one Wishlist match on each side."]
     for side, label, giver, receiver in (("offer", "They want", v.r, partner),
                                          ("request", "You want", partner, v.r)):
-      matches = db.matched_variants(giver, receiver)
+      opposite = d.request if side == "offer" else d.offer
+      matches = [k for k in db.matched_variants(giver, receiver) if k not in opposite]
       chosen = getattr(d, side)
       count = sum(k in chosen for k in matches)
-      lines.append(f"**{label}:** {count} of {len(matches)} possible in draft {side}.")
+      summaries[side] = f"**{label}:** {count} of {len(matches)} possible in draft {side}."
     lines.append("-# Edit either side to see all matches. Remove a variant to free a slot.")
     p.add_text("\n\n".join(lines))
   else:
@@ -293,7 +300,8 @@ async def draft(v):
     if d.mutual:
       empty = f"Select Edit {label} to add a Wishlist match."
     rows = [(k, n, "") for k, n in items.items()]
-    await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None)
+    await add_side(p, v.files, f"Your {label}", rows, empty, levels=owner.enhancements if items else None,
+                   subtitle=summaries.get(side, ""))
     if items:
       selected = s.picks.get(side, ())
       options = [option(k, name(k), f"Copies: {n}", selected=k in selected) for k, n in items.items()]

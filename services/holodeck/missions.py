@@ -15,14 +15,14 @@ DIFFICULTIES = ("Routine (Easy)", "Priority (Medium)", "Critical (Hard)")
 DISCIPLINES = ("Command", "Science", "Engineering", "Diplomacy")
 OUTCOMES = {"success": "🟩 Success", "exceptional": "🏆 Exceptional Success",
             "failure": "🟥 Failure", "catastrophic": "🚨 Catastrophic Failure"}
-BASE = (45, 34, 22)
-CAP = (90, 82, 70)
-SCORE_PERCENT = (75, 80, 80)
+BASE = (49, 35, 23)
+CAP = (90, 86, 78)
+SCORE_PERCENT = (85, 90, 90)
 BUFFER_RANGES = ((1, 1), (1, 2), (2, 3))
 EXCEPTIONAL = (.15, .20, .25)
 CATASTROPHIC = (.05, .15, .20)
-RISK = {"exceptional": (0, 0, 0), "success": (.03, .06, .09),
-        "failure": (.16, .24, .32), "catastrophic": (.30, .40, .50)}
+RISK = {"exceptional": (0, 0, 0), "success": (.015, .04, .07),
+        "failure": (.11, .19, .28), "catastrophic": (.21, .34, .48)}
 
 # Deployments launched before v4.5.5 stored odds but no per-outcome risks or Buffer range.
 LEGACY_RISK = {"exceptional": (0, 0, 0), "success": (.0075, .025, .05),

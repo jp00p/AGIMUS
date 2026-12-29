@@ -78,8 +78,8 @@ class Roster:
 
   def wants(self, key):
     group = family(key)
-    return (key in self.wishes or ("any:" + group in self.wishes and group not in self.prime)
-            or ("missing:" + group in self.wishes and key not in self.copies))
+    return (key in self.wishes or "any:" + group in self.wishes
+            or ("missing:" + group in self.wishes and not self.count(key)))
 
   def remove_copy(self, key, instance):
     group = family(key)
@@ -135,7 +135,9 @@ class Roster:
     label = ("Additional Copy" if self.count(key) else "Welcome Back!" if key in self.archive
              else "New Variant!" if any(k in self.archive for k in FAMILIES[group]) else "New Character!")
     matched = self.wants(key)
-    if matched:
+    if matched and "missing:" + group in self.wishes:
+      self.wishes[key] = key
+    if matched and not self.count(key):
       self.favorites[key] = True
     if instance is None:
       await db.execute("INSERT INTO holo_instances(owner_id,symbol) VALUES (%s,%s)", (self.owner, key))
@@ -150,10 +152,6 @@ class Roster:
       self.flags[key] = setting
     self.copies.setdefault(key, []).append(instance)
     self.prime.setdefault(group, key)
-    self.wishes.pop(key, None)
-    self.wishes.pop("any:" + group, None)
-    if all(k in self.copies for k in FAMILIES[group]):
-      self.wishes.pop("missing:" + group, None)
     result = dict(symbol=key, instance=instance, label=label, source=source, matched=matched,
                   rarity=CARDS[key]["rarity"], character=group, prime=self.prime[group] == key, **extra)
     if source == "level" and key != CAPTAIN:
@@ -208,7 +206,7 @@ async def read(owner):
 
 
 async def unwishlisted_targets(db, roster):
-  # Fulfilled wishes disappear from the active list. History retains the match across duplicates.
+  # Match history survives subsequent Wishlist edits.
   await db.execute("""
     SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(details, '$.symbol')) AS symbol
     FROM holo_events
@@ -388,7 +386,7 @@ async def edit(owner, action, **params):
     elif action == "wish" and "additions" in params:
       additions = params.pop("additions")
       require(additions and not params["remove"] and all(
-        k in CARDS and k != CAPTAIN and not r.count(k) and not r.wants(k) for k in additions
+        k in CARDS and k != CAPTAIN and not r.wants(k) for k in additions
       ), "Your collection or Wishlist changed. Go back and review your matches again.")
       r.wishes.update((k, k) for k in additions)
       params["count"] = len(additions)
@@ -399,7 +397,7 @@ async def edit(owner, action, **params):
           group = family(target)
           require("any:" + group not in r.wishes, "Remove Any Variant from the character first.")
           if r.wishes.pop("missing:" + group, None) is not None:
-            # Preserve the other missing variants as individual wishes.
+            # Preserve the other variants, including temporarily fulfilled entries.
             for k in FAMILIES[group]:
               if k != target and k != CAPTAIN and not r.count(k):
                 r.wishes[k] = k
@@ -408,13 +406,10 @@ async def edit(owner, action, **params):
         example = params["example"]
         require(example in CARDS and example != CAPTAIN, "Choose a collectible Holo.")
         group = family(example)
-        if target == "any:" + group:
-          require(group not in r.prime, "You already own a variant of this character.")
-        elif target == "missing:" + group:
+        if target == "missing:" + group:
           require(any(not r.count(k) for k in FAMILIES[group]), "You already own every variant.")
-        else:
+        elif target != "any:" + group:
           require(target == example, "Choose a valid Holo.")
-          require(target not in r.copies, "You already own this Holo.")
         require(target not in r.wishes, "This Holo is already on your Wishlist.")
         if target == example:
           require(not r.wants(example), "A character wish already covers this Holo.")
@@ -502,7 +497,7 @@ def requestable(key, copies, setting):
 
 
 def matches_wish(giver, receiver, key, quantity=1):
-  return giver.available(key) >= quantity and not receiver.count(key) and receiver.wants(key)
+  return giver.available(key) >= quantity and receiver.wants(key)
 
 
 def require_mutual(a, b, offer, request):
@@ -521,7 +516,7 @@ async def wishlist_matches(roster):
   offered = [k for k in roster.copies if k in CARDS and roster.available(k)]
   if not roster.wishes or not offered:
     return []
-  wanted = [k for k in CARDS if k != CAPTAIN and not roster.count(k) and roster.wants(k)]
+  wanted = [k for k in CARDS if k != CAPTAIN and roster.wants(k)]
   if not wanted:
     return []
   slots = ",".join(["%s"] * len(wanted))
@@ -554,7 +549,7 @@ async def wishlist_matches(roster):
     give = matched_variants(roster, other)
     if give:
       get = matched_variants(other, roster)
-      if get:
+      if get and len(set(give).union(get)) > 1:
         matches.append((owner, give, get))
   return matches
 

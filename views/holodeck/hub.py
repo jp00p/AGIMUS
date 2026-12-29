@@ -778,7 +778,7 @@ class Hub(PrivateView):
           changed = wishlist.tracked(current) != wishlist.tracked(self.r)
         else:
           def snapshot(roster):
-            return [(k, roster.wants(k)) for k in wishlist.missing(roster, self.s.group)]
+            return [(k, roster.wants(k), roster.count(k)) for k in FAMILIES[self.s.group]]
           changed = snapshot(current) != snapshot(self.r)
         if changed:
           return self.s, "Your Wishlist changed. Review the refreshed grid before posting."
@@ -1389,7 +1389,7 @@ class Hub(PrivateView):
     elif s.program_pool:
       help_text = "Select a Variant for Holo Details. Go back to The Arch to change Programs."
     elif characters:
-      help_text = ("Select a character to see missing variants." if s.wish_browse else
+      help_text = ("Select a character to wishlist variants, including additional copies." if s.wish_browse else
                    "Select a character to view your variants and change trade availability." if s.owned_only else
                    "Select a character to see all variants. Incomplete sets have at least one owned and one missing variant.")
       help_text += " The menu shows your progress out of the full set."
@@ -1556,7 +1556,7 @@ class Hub(PrivateView):
           menu_match = s.side == "request" and any(
             self.r.wants(v) for k in here for v in grouped[family(k)])
         else:
-          menu_match = any(r.wants(v) and not r.count(v) for k in here for v in FAMILIES[family(k)])
+          menu_match = any(r.wants(v) for k in here for v in FAMILIES[family(k)])
         if menu_match:
           legend.append("✨ marks Wishlisted Holos in the menu.")
       elif any(self.r.wants(k) for k in here):
@@ -1602,7 +1602,7 @@ class Hub(PrivateView):
       can_manage = any(r.count(k) or k in r.favorites for k in members)
       actions.append(self.go("Character Favorites", s.child("character_favorites", group=s.group),
                              disabled=not can_manage))
-      if wishlist.missing(r, s.group):
+      if any(k != CAPTAIN for k in members):
         actions.append(self.go("Character Wishlist", s.child("wish_find", group=s.group)))
       discord.ui.Container.add_item(p, discord.ui.ActionRow(*actions))
     if roster and s.owned_only:
@@ -1659,7 +1659,7 @@ class Hub(PrivateView):
           return option(k, character_label(k), f"{mark}{variants[k]} matching variant{'s' if variants[k] != 1 else ''}")
         members = FAMILIES[family(k)]
         owned = variants[k]
-        mark = "✨ " if any(r.wants(v) and not r.count(v) for v in members) else ""
+        mark = "✨ " if any(r.wants(v) for v in members) else ""
         star = "⭐ " if r.prime.get(family(k)) == k else ""
         return option(k, character_label(k), f"{mark}{owned}/{len(members)} variants owned • {star}{name(k)}")
       match = "✨ " if self.r.wants(k) else ""
@@ -1708,11 +1708,11 @@ class Hub(PrivateView):
       self.post_title = title.replace("Favorites", "Owned Variants", 1) if s.mode == "favorites" else title
     self.pages(len(keys), per_page=GRID_SIZE)
     if s.wish_browse and characters:
-      targets = {k: k for k in eligible if not r.count(k) and not r.wants(k)}
+      targets = {k: k for k in eligible if not r.wants(k)}
       preview = s.child("wish_add_all", picks=targets)
       p.add_row(self.go("Add All To Wishlist", preview, PRIMARY, disabled=not targets))
       if here and not targets:
-        p.add_notices("All matching variants are already owned or covered by your Wishlist.")
+        p.add_notices("All matching variants are already covered by your Wishlist.")
 
 
   async def character_favorites(self):
@@ -1756,7 +1756,7 @@ class Hub(PrivateView):
     if owned > 1:
       status += f" ×{owned}"
     if r.wants(key):
-      status = "On your Wishlist"
+      status = f"{status} • On your Wishlist" if owned else "On your Wishlist"
     status_line = f"**{status}**"
     if key in r.favorites:
       status_line += " • **👑 Favorite**"
@@ -1786,20 +1786,21 @@ class Hub(PrivateView):
                              self.update(s, "favorite", key=key, value=not favorite)))
       if len(siblings) > 1 and prime != key:
         actions.append(self.go("Make Prime", self.update(s, "prime", key=key), PRIMARY))
-    elif key != CAPTAIN:
+    if key != CAPTAIN:
       if "any:" + group in r.wishes:
-        p.add_notices("Your **Any Variant** entry covers this Holo. Collecting any Variant completes it.")
+        p.add_notices("Your **Any Variant** entry covers this Holo. Additional copies are welcome.")
         actions.append(self.go("Character Wishlist", s.child("wish_find", group=group)))
       else:
         saved = r.wants(key)
-        if "missing:" + group in r.wishes:
+        if saved and "missing:" + group in r.wishes:
           p.add_notices("Removing this Variant keeps the others on your Wishlist individually.")
         async def toggle(i):
           await db.edit(self.actor, "wish", target=key, example=key, remove=saved)
           return s, "Removed from your Wishlist." if saved else "Added to your Wishlist."
         actions.append(self.go("Remove from Wishlist" if saved else "Add to Wishlist", toggle,
                                discord.ButtonStyle.secondary if saved else PRIMARY))
-      actions.insert(0, self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
+      if not owned:
+        actions.insert(0, self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
     if len(siblings) > 1:
       parent = s.back
       character = (parent if parent and parent.kind == "grid" and parent.group == group
