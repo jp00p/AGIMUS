@@ -9,7 +9,7 @@ from common.logs import logger
 from views.shared.loading import check_navigation, loading
 
 from rendering.holodeck import cards as art
-from services.holodeck.catalog import CARDS
+from services.holodeck.catalog import CARDS, FAMILIES, family
 from views.shared.components import BadgeContainer
 from services.holodeck.search import character_label
 from . import public as pub
@@ -139,7 +139,7 @@ class VariantGrids(discord.ui.Select):
     if self.availability:
       panel.add_text("-# Legend: 🔓 Any Copy • 🔑 Duplicates Only • 🔒 Locked • 🟡 Copies owned")
     elif self.wishlist:
-      panel.add_text("-# Legend: ✨ Wishlisted Characters • 🟣 Wishlisted Variants" if self.characters else
+      panel.add_text("-# Legend: ✨ Wishlisted Characters • 🟣 Wishlisted Variants • ⚪ Missing Variants" if self.characters else
                      "-# Legend: ✨ marks Wishlisted Variants.")
     panel.add_gallery(image)
     if self.availability or self.wishlist:
@@ -224,6 +224,20 @@ class Turn(discord.ui.Button):
       gallery.busy = False
 
 
+MISSING_LEGEND = "⚪ counts indicate missing Variants."
+
+
+def missing_counts(roster, keys):
+  """Count gaps in partially owned sets across the entire catalog."""
+  result = {}
+  for key in keys:
+    members = FAMILIES[family(key)]
+    count = sum(not roster.count(k) for k in members)
+    if 0 < count < len(members):
+      result[key] = count
+  return result
+
+
 @dataclass
 class Gallery:
   title: str
@@ -237,6 +251,7 @@ class Gallery:
   owner_name: str = ""
   availability: dict | None = None
   wishlist: bool = False
+  missing_variants: dict | None = None
 
   @property
   def total(self):
@@ -265,8 +280,13 @@ class Gallery:
       if self.availability is not None:
         flags = {k: [self.availability[k]] for k in keys if k in self.availability}
         args = (*args, flags)
-      if self.wishlist and characters:
-        args = (*args, None, "#c7a4ff")
+      if characters:
+        color = "#c7a4ff" if self.wishlist else art.GOLD
+        if self.availability is None:
+          args = (*args, None)
+        args = (*args, color, (), None, self.missing_variants)
+        if self.missing_variants and any(k in self.missing_variants for k in keys):
+          legend.append(MISSING_LEGEND)
       data = await art.enhanced(art.roster, args, self.levels, summary=self.summary)
       extension = "webp" if data.startswith(b"RIFF") else "png"
       filename = f"holos-{number}.{extension}"
@@ -288,7 +308,7 @@ class Gallery:
       if primes - missing:
         legend.append("⭐ marks the owner's Prime.")
       if variants is not None and any(variants.values()):
-        legend.append("🔵 counts indicate distinct Variants owned.")
+        legend.append("🟡 counts indicate distinct Variants owned.")
       elif any(counts.values()):
         legend.append("🟡 counts indicate copies owned.")
     if self.availability is not None:
