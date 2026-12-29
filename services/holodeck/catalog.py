@@ -35,7 +35,7 @@ CLUB = tuple(f"Position {i}" for i in range(1, 7))
 TEAMS = {"bridge": BRIDGE, "club": CLUB}
 TITLES = {"bridge": "Bridge Crew", "club": "Dustbuster Club"}
 # Persisted family keys must survive display name changes.
-FAMILY_KEYS = {"Species 42069": "Species 8472"}
+FAMILY_KEYS = {"Species 42069": "Species 8472", "Bokai": "Buck"}
 CARDS = {}
 FAMILIES = defaultdict(list)
 POOLS = {p: {r: [] for r in RARITIES[1:]} for p in PROGRAMS}
