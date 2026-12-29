@@ -99,14 +99,12 @@ db-seed: ## Reload the database from a file at $DB_SEED_FILEPATH
 	@docker compose exec -T app mysql -h$(DB_HOST) -u$(DB_USER) -p$(DB_PASS) <<< "create database FoD;"
 	@docker compose exec -T app mysql -h$(DB_HOST) -u$(DB_USER) -p$(DB_PASS) $(DB_NAME) < $(DB_SEED_FILEPATH)
 
-DB_DUMP_S3_PREFIX=$(shell date +%Y-%m-%d)
-DB_DUMP_FILENAME_WITH_TIMESTAMP=$(DB_DUMP_FILENAME)-$(shell date +%s).sql
 
 .PHONY: db-backup
-db-backup: ## Back the database to a file at $DB_DUMP_FILENAME then commit it to the private database repository (intended to run inside AGIMUS container)
+db-backup: ## Upload a compressed database backup to S3
 	$(call guard,AWS_SECRET_ACCESS_KEY)
 	$(call guard,AWS_ACCESS_KEY_ID)
-	@./scripts/db-backup.sh
+	@bash ./scripts/db-backup.sh
 
 .PHONY: db-restore
 db-restore: ## Restore the database from the private database repository (intended to run inside AGIMUS container)
@@ -114,15 +112,16 @@ db-restore: ## Restore the database from the private database repository (intend
 	$(call guard,AWS_ACCESS_KEY_ID)
 	@./scripts/db-restore.sh
 
+.PHONY: db-get-latest-backup db-get-latest-backup-download-url
 db-get-latest-backup:
 	$(call guard,AWS_SECRET_ACCESS_KEY)
 	$(call guard,AWS_ACCESS_KEY_ID)
-	@./scripts/db-get-latest-backup.sh
+	@bash ./scripts/db-get-latest-backup.sh
 
 db-get-latest-backup-download-url:
 	$(call guard,AWS_SECRET_ACCESS_KEY)
 	$(call guard,AWS_ACCESS_KEY_ID)
-	@s3cmd --config .s3cfg signurl $(shell make db-get-latest-backup --no-print-directory) $(shell date -d 'now + 15 minutes' +%s)
+	@uri=$$(bash ./scripts/db-get-latest-backup.sh) && s3cmd --config .s3cfg signurl "$$uri" "$$(( $$(date +%s) + 900 ))"
 
 ##@ Kubernetes in Docker (KinD) stuff
 
