@@ -1779,6 +1779,11 @@ class Hub(PrivateView):
     await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user) if owned else None, keys=[key])
 
     metadata = []
+    if owned and key in r.deployment.get("crew", ()):
+      status = "🚀 **On an Away Mission**" if owned == 1 else "🚀 **1 copy on an Away Mission**"
+      if r.mission_due:
+        status += f" • **Expected Return:** <t:{r.mission_due}:R>"
+      metadata.append(status)
     if len(siblings) > 1:
       metadata.append(character_summary(r, key))
     if key == CAPTAIN:
@@ -1805,21 +1810,17 @@ class Hub(PrivateView):
 
       actions.insert(0, self.go("❌ Unwishlist" if saved else "✨ Wishlist", toggle,
                                 discord.ButtonStyle.secondary if saved else PRIMARY))
-      if not owned:
-        actions.insert(0, self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
     if len(siblings) > 1:
       parent = s.back
       character = (parent if parent and parent.kind == "grid" and parent.group == group
                    and not parent.filtered and parent.mode == "catalog"
                    else s.child("grid", mode="catalog", group=group, owned_only=False))
-      details = self.go("Manage Character", character)
-      if owned:
-        actions.insert(0, details)
-      else:
-        p.add_row(details)
+      actions.insert(0, self.go("Manage Character", character))
     self.post_title = name(key)
     if actions:
       p.add_toggle_row(*actions)
+    if not owned and key != CAPTAIN:
+      p.add_row(self.go("My Wishlist", wishlist.wishlist_home(s, fallback=s.child("wishlist"))))
 
     if owned and key != CAPTAIN:
       level = r.enhancements.get(key, 0)
