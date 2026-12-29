@@ -150,11 +150,11 @@ def head(key, size, level, phase):
     ImageDraw.Draw(im).ellipse((14,13,144,143),outline="#ffdc8d",width=2)
     motion(im,level,phase,True)
   light(im,79,77,81,(101,255,247),.23 if level>=3 else .62)
-  p = face(key,size)
-  im.paste(p,((size-p.width)//2,size-p.height-4),p)
   if level >= 3:
     for x,y,r in [(22,52,6),(30,64,3),(130,28,4),(137,41,8),(134,102,4)]:
       foil.star(ImageDraw.Draw(im),x,y,r,"#fff6ce")
+  p = face(key,size)
+  im.paste(p,((size-p.width)//2,size-p.height-4),p)
   if level >= 5:
     light(im,79,135,42,(255,186,54),.28+.17*sin(3*tau*phase))
   if level == 6:

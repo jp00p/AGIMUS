@@ -1639,8 +1639,8 @@ class Hub(PrivateView):
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
     if s.side and s.draft.from_matches:
-      wishlist = s.draft.wishlist_only(s.side)
-      draft = s.draft.scope(s.side, "all" if wishlist else "wishlist")
+      wishlist_only = s.draft.wishlist_only(s.side)
+      draft = s.draft.scope(s.side, "all" if wishlist_only else "wishlist")
       target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
       p.add_row(self.go(f"🔘 {scope_label}", target, PRIMARY))
     if manage:
