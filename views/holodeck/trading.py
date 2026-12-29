@@ -161,14 +161,14 @@ async def trade(v):
   full = outgoing_count >= db.MAX_OUTGOING
   await v.section_header(TITLE)
   p.add_text(f"You can send up to `{db.MAX_OUTGOING}` trades or gifts at a time, one per crewmate.")
-  p.add_text("Each side can include up to `5` variants and `10` copies per variant. "
+  p.add_text("Each side can include up to `5` Variants and `10` copies per Variant. "
              "Leave your request empty to send a gift. Your crewmate still needs to accept it.")
-  p.add_text("You can offer your last unlocked copy. To unlock a Holo, open **Roster**, choose a character and variant, then select **Duplicates Only** or **Any Copy**.")
+  p.add_text("You can offer your last unlocked copy. To unlock a Holo, open **Roster**, choose a Character and Variant, then select **Duplicates Only** or **Any Copy**.")
   partner_id = s.picks.get("partner")
   defaults = []
   if partner_id and not full and not v.r.has_offer(partner_id) and v.i.guild.get_member(partner_id):
     defaults.append(discord.SelectDefaultValue(id=partner_id, type=discord.SelectDefaultValueType.user))
-  select = discord.ui.UserSelect(placeholder="Choose a crewmate", disabled=full, default_values=defaults)
+  select = discord.ui.UserSelect(placeholder="Select a Crewmate", disabled=full, default_values=defaults)
 
   async def start(i):
     async def check(event):
@@ -192,8 +192,8 @@ async def trade(v):
   outgoing = [t for t in pending if t["sender"] == v.actor]
   if pending:
     p.add_separator()
-    p.add_text(f"## Trades In Progress\n**Incoming:** `{len(incoming) or '~'}` • "
-               f"**Outgoing:** `{outgoing_count or '~'} / {db.MAX_OUTGOING}`")
+    p.add_text(f"## Trades In Progress\n**Incoming:** `{len(incoming)}` • "
+               f"**Outgoing:** `{outgoing_count} / {db.MAX_OUTGOING}`")
   for sent, title, rows in ((False, "Incoming", incoming), (True, "Outgoing", outgoing)):
     if not rows:
       continue
@@ -243,7 +243,7 @@ async def trade_matches(v):
   page = min(s.page, (len(matches)-1)//20)
   here = matches[page*20:page*20+20]
   p.add_text(FULL if full else
-             "**Draft** starts empty. **Draft With Results** adds one copy of up to five matching variants per side in alphabetical order. "
+             "**Draft** starts empty. **Draft With Results** adds one copy of up to five matching Variants per side in alphabetical order. "
              "Both start with Wishlist filters on. Switch either side to **Full Collection** to see all eligible Holos.")
   lines, options = [], []
   for index, (member, give, get) in enumerate(here, 1):
@@ -285,7 +285,7 @@ async def trade_matches(v):
     return start
 
   blocked = full or selected is None or v.r.has_offer(selected.id)
-  v.choose("Choose a Trade Match", options, lambda value: replace(s, key=value, page=page), remember=False)
+  v.choose("Select a Trade Match", options, lambda value: replace(s, key=value, page=page), remember=False)
   p.add_row(v.go("Draft", begin(False), disabled=blocked),
             v.go("Draft With Results", begin(True), PRIMARY, disabled=blocked))
   v.pages(len(matches), v.go("Refresh", replace(s, page=0)))
@@ -294,7 +294,7 @@ async def trade_matches(v):
 async def draft(v):
   from .hub import option
   s, d, p = v.s, v.s.draft, v.panel
-  await v.section_header(TITLE, f"Trade with <@{d.partner}>")
+  await v.section_header(TITLE, f"Trade with <@{d.partner}>", page_title=True)
   partner = await db.read(d.partner) if d.request or d.from_matches else None
   summaries = {}
   if d.from_matches:
@@ -307,7 +307,7 @@ async def draft(v):
       count = sum(k in chosen for k in matches)
       summaries[side] = f"**{label}:** {count} of {len(matches)} possible in draft {side}."
   else:
-    p.add_text("Choose what to give and what to request. Remove a fully allocated variant to change its quantity.")
+    p.add_text("Choose what to give and what to request. Remove a fully allocated Variant to change its quantity.")
   pending = sum(len(s.picks.get(side, ())) for side in ("offer", "request"))
   if pending:
     p.add_text(f"**{pending} selected for removal** • All drafted copies of each selected variant will be removed.")
@@ -349,11 +349,12 @@ async def quantity(v):
   count = limit(r, s.key, s.side)
   items = getattr(d, s.side)
   db.require(count, "That Holo is no longer available.")
-  db.require(s.key in items or len(items) < 5, "Remove a variant before adding another.")
-  await v.section_header(TITLE, side_title(d, s.side))
-  p.add_text(f"Choose the total number of copies to {s.side}. This replaces the quantity in your draft.")
+  db.require(s.key in items or len(items) < 5, "Remove a Variant before adding another.")
+  await v.section_header(TITLE, side_title(d, s.side), page_title=True)
+  p.add_text(f"Select the total number of copies to include in your {s.side}.")
   p.add_separator()
-  quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`")
+  quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`"
+                   f" • **Currently in Draft:** `{items.get(s.key, 0)}`")
   remaining = r.uncommitted(s.key)
   if count == remaining:
     owner_text = "your" if s.side == "offer" else "your crewmate's"
@@ -367,7 +368,7 @@ async def quantity(v):
     new = replace(d, **{s.side: {**items, s.key: int(value)}})
     return replace(s.ancestor("draft"), draft=new)
 
-  v.choose("Choose an Amount", [option(n, f"{n} {'copy' if n == 1 else 'copies'}",
+  v.choose("Select a Quantity", [option(n, f"{n} {'copy' if n == 1 else 'copies'}",
            "⚠️ Last copy" if n == remaining else "", selected=n == items.get(s.key))
            for n in range(1, count+1)], add, label="Quantity", remember=False)
 
@@ -376,7 +377,7 @@ def mission_notice(blocks, sent):
   lines = ["The recipient can accept after the mission ends." if sent else
            "Refresh after the mission ends to accept this offer."]
   for key, role, due in blocks:
-    state = "On an Away Mission" if role == "deployed" else "Protected aboard during an Away Mission"
+    state = "🚀 On an Away Mission" if role == "deployed" else "🛡️ Protected During an Away Mission"
     lines.append(f"### {name(key)}")
     lines.append(f"**Reason:** {state}.")
     if due:
@@ -426,9 +427,7 @@ async def review(v):
   else:
     subtitle = f"Incoming {noun} from <@{sender}>"
     help_text = "Accept to transfer the listed Holos immediately. Decline to leave both collections unchanged."
-  await v.section_header(TITLE, subtitle if d else "")
-  if not d:
-    p.add_text(f"# {subtitle}")
+  await v.section_header(TITLE, subtitle, page_title=True)
   if problem:
     p.add_separator()
     if not blocks:
@@ -448,7 +447,7 @@ async def review(v):
     await add_side(p, v.files, heading, rows, "Nothing", levels=owner.enhancements)
   if reviewed_last:
     p.add_notices("⚠️ Giving away your last copy clears its pinned positions. "
-                  "If it was your Prime, another owned variant becomes Prime when available.")
+                  "If it was your Prime, another owned Variant becomes Prime when available.")
 
   async def send(i):
     channel(i)

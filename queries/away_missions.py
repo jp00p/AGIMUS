@@ -193,13 +193,20 @@ async def due():
     return [r["active_owner"] for r in await db.fetchall()]
 
 
+async def history_count(owner):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT COUNT(*) AS total FROM holo_away_missions
+                        WHERE owner_id=%s AND result IS NOT NULL""", (str(owner),))
+    return (await db.fetchone())["total"]
+
+
 async def history(owner, page=0):
   async with AgimusDB(dictionary=True) as db:
     await db.execute("""SELECT id,due_at, JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.title')) AS title,
                         JSON_UNQUOTE(JSON_EXTRACT(deployment,'$.mission.difficulty')) AS difficulty,
                         JSON_UNQUOTE(JSON_EXTRACT(result,'$.outcome')) AS outcome
                         FROM holo_away_missions WHERE owner_id=%s AND result IS NOT NULL
-                        ORDER BY id DESC LIMIT 21 OFFSET %s""", (str(owner), page * 20))
+                        ORDER BY id DESC LIMIT 20 OFFSET %s""", (str(owner), page * 20))
     return await db.fetchall()
 
 

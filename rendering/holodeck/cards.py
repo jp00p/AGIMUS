@@ -459,25 +459,25 @@ def grid_badge(count=None):
   return badge.resize((48, 48), Image.Resampling.LANCZOS)
 
 
-@lru_cache(maxsize=1)
-def wishlist_marker():
+@lru_cache(maxsize=2)
+def wishlist_marker(size=48):
   tile = Image.new("RGBA", (144,144))
   draw = ImageDraw.Draw(tile)
   draw.ellipse((0,0,143,143), fill=BLACK)
   draw.ellipse((8,8,135,135), fill=PANEL, outline=GOLD, width=6)
   with Image.open("fonts/twemoji/2728.png") as source:
     tile.alpha_composite(source.convert("RGBA").resize((86,86),Image.Resampling.LANCZOS),(29,29))
-  return tile.resize((48,48), Image.Resampling.LANCZOS)
+  return tile.resize((size, size), Image.Resampling.LANCZOS)
 
 
 @lru_cache(maxsize=64)
-def variant_badge(total, color=VARIANT_BLUE):
+def variant_badge(total, color=VARIANT_BLUE, size=56, *, text_offset=0):
   tile = Image.new("RGBA", (168,168))
   draw = ImageDraw.Draw(tile)
   draw.ellipse((0,0,167,167), fill=BLACK)
   draw.ellipse((8,8,159,159), fill=color)
-  pill_text(tile,84,84,str(total),110,118,BLACK,face="fonts/starfleet_1.ttf")
-  return tile.resize((56,56), Image.Resampling.LANCZOS)
+  pill_text(tile,84 + text_offset,84,str(total),110,118,BLACK,face="fonts/starfleet_1.ttf")
+  return tile.resize((size, size), Image.Resampling.LANCZOS)
 
 
 class GridStrip(NamedTuple):
@@ -531,7 +531,7 @@ def favorite_marker():
   return marker.resize((44, 44), Image.Resampling.LANCZOS)
 
 
-def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), trait_markers=None, *, levels=None, phase=0, summary="", base=None, template=False):
+def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), trait_markers=None, missing_counts=None, *, levels=None, phase=0, summary="", base=None, template=False):
   offset = 48 if summary else 0
   h = 141+offset+((len(keys)+4)//5)*218
   if base is None:
@@ -576,7 +576,11 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
     copies = counts.get(k, 0) if counts else 0
     if variants is not None and variants.get(k,0):
       badge = variant_badge(variants[k], badge_color)
-      im.paste(badge, (x+138,y+111), badge)
+      bx, by = x+138, y+111
+      if missing_counts and missing_counts.get(k):
+        marker = variant_badge(missing_counts[k], "#bfc3ca", round(badge.width * .72), text_offset=-13 if missing_counts[k] >= 10 else 0)
+        im.paste(marker, (bx - marker.width + 10, by + badge.height - marker.height), marker)
+      im.paste(badge, (bx, by), badge)
     elif variants is None and copies and k not in missing:
       badge = grid_badge(copies)
       im.paste(badge, (x+145, y+117), badge)
@@ -584,12 +588,14 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
       icon = mission_icon(f"{ord(trait_markers[k][0]):x}", 39)
       ImageDraw.Draw(im).rounded_rectangle((x+4, y-9, x+48, y+35), 10, fill=BLACK)
       im.paste(icon, (x+7, y-6), icon)
-    elif k in wishes:
-      marker = wishlist_marker()
-      im.paste(marker, (x+6,y-8), marker)
-    elif k in primes and copies and k not in missing:
-      star = grid_badge()
-      im.paste(star, (x+6,y-8), star)
+    else:
+      prime = k in primes and k not in missing
+      if prime:
+        star = grid_badge()
+        im.paste(star, (x+6, y-8), star)
+      if k in wishes:
+        marker = wishlist_marker(38 if prime else 48)
+        im.paste(marker, (x+58 if prime else x+6, y-8), marker)
     if base is None:
       header_text(im, x+99, y+182, label, 34, 196, "#aaa" if k in missing else "white", "mm", tracking=.5)
   return im
