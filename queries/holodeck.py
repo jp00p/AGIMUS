@@ -36,6 +36,8 @@ class Roster:
   mission_dms: bool = False
   trade_dms: bool = True
   deployment: dict = field(default_factory=dict, init=False)
+  mission_due: int = field(default=0, init=False)
+  outgoing: dict = field(default_factory=dict, init=False)
 
   def __post_init__(self, auto_lock):
     # Legacy profiles stored only the Auto-Lock toggle. Preserve opt-outs.
@@ -99,22 +101,46 @@ class Roster:
       self.clear_overlapping_followers()
 
   def spendable(self, key):
-    """Reserve the exact deployed instance and, under Safety Protocols, one at home."""
+    """Keep both mission reservations stable when an older instance arrives."""
     copies = self.copies.get(key, ())
     if key not in self.deployment.get("crew", ()):
       return copies
     reserved = self.deployment["instances"][self.deployment["crew"].index(key)]
     home = [i for i in copies if i != reserved]
-    return home[1:] if key in self.deployment["protected"] else home
+    if key not in self.deployment["protected"]:
+      return home
+    protected = self.deployment.get("home_instances", {}).get(key)
+    if protected not in home:
+      return home[1:]
+    return [i for i in home if i != protected]
 
   def duplicates(self, key):
     return min(len(self.spendable(key)), max(0, self.count(key) - 1))
 
+  def promised(self, key, exclude=None):
+    return {instance for trade_id, (_, offer) in self.outgoing.items() if trade_id != exclude
+            for line in offer if line["key"] == key for instance in line["ids"]}
+
+  def uncommitted(self, key):
+    reserved = self.promised(key)
+    return sum(i not in reserved for i in self.copies.get(key, ()))
+
+  def trade_copies(self, key, exclude=None):
+    if key == CAPTAIN or self.flags.get(key) == "locked":
+      return []
+    reserved = self.promised(key, exclude)
+    return [i for i in self.spendable(key) if i not in reserved]
+
   def available(self, key):
-    limit = requestable(key, self.count(key), self.flags.get(key))
-    if key in self.deployment.get("crew", ()):
-      limit = min(limit, max(0, self.count(key) - 1 - int(key in self.deployment["protected"])))
-    return limit
+    limit = requestable(key, self.uncommitted(key), self.flags.get(key))
+    return min(limit, len(self.trade_copies(key)))
+
+  def has_offer(self, recipient):
+    return any(partner == str(recipient) for partner, _ in self.outgoing.values())
+
+  def require_slot(self, recipient):
+    require(not self.has_offer(recipient), "You already have an outgoing offer to this crewmate. Check Outgoing Trades.")
+    require(len(self.outgoing) < MAX_OUTGOING, "All three outgoing slots are in use. Check Outgoing Trades.")
 
   async def save(self, db):
     fields = ("prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
@@ -161,9 +187,19 @@ class Roster:
     await self.log(db, "received", result, f"level:{extra['level']}" if source == "level" else None)
     return result
 
+async def load_outgoing(db, rosters):
+  """Only copies offered by the sender are committed. Incoming requests never reserve inventory."""
+  slots = ",".join(["%s"] * len(rosters))
+  await db.execute(f"""SELECT id,sender,recipient,terms FROM holo_trades
+                       WHERE sender IN ({slots}) AND status='active'""", tuple(rosters))
+  for row in await db.fetchall():
+    roster = rosters[str(row["sender"])]
+    roster.outgoing[row["id"]] = (str(row["recipient"]), json.loads(row["terms"])[0])
+
+
 async def load(db, owner):
   owner = str(owner)
-  await db.execute("""SELECT p.preferences, p.last_level, u.holo_achievement_dms, a.deployment
+  await db.execute("""SELECT p.preferences, p.last_level, u.holo_achievement_dms, a.deployment, a.due_at
                       FROM users u LEFT JOIN holo_profiles p ON p.owner_id=u.discord_id
                       LEFT JOIN holo_away_missions a ON a.active_owner=u.discord_id
                       WHERE u.discord_id=%s""", (owner,))
@@ -171,12 +207,14 @@ async def load(db, owner):
   preferences = json.loads(profile.get("preferences") or "{}")
   preferences["achievement_dms"] = bool(profile.get("holo_achievement_dms", True))
   roster = Roster(owner, profile.get("last_level") or 0, **preferences)
+  roster.mission_due = profile.get("due_at") or 0
   roster.deployment = json.loads(profile.get("deployment") or "{}")
   await db.execute("SELECT id,symbol FROM holo_instances WHERE owner_id=%s ORDER BY id", (owner,))
   for item in await db.fetchall():
     roster.copies.setdefault(item["symbol"], []).append(item["id"])
   await db.execute("SELECT symbol FROM holo_archive WHERE owner_id=%s", (owner,))
   roster.archive = {r["symbol"] for r in await db.fetchall()}
+  await load_outgoing(db, {owner: roster})
   # Resolve preferences saved before the two hockey variants were retired.
   for key, group in (("kim_hockey_crew", "Kim"), ("paris_hockey_crew", "Tom Paris")):
     roster.flags.pop(key, None)
@@ -395,12 +433,12 @@ async def edit(owner, action, **params):
       if params["remove"]:
         if target in CARDS:
           group = family(target)
-          require("any:" + group not in r.wishes, "Remove Any Variant from the character first.")
-          if r.wishes.pop("missing:" + group, None) is not None:
-            # Preserve the other variants, including temporarily fulfilled entries.
-            for k in FAMILIES[group]:
-              if k != target and k != CAPTAIN and not r.count(k):
-                r.wishes[k] = k
+          # Expand a character preference before removing just one variant.
+          if "any:" + group in r.wishes or "missing:" + group in r.wishes:
+            remaining = [k for k in FAMILIES[group] if k != target and k != CAPTAIN and r.wants(k)]
+            r.wishes.pop("any:" + group, None)
+            r.wishes.pop("missing:" + group, None)
+            r.wishes.update((k, k) for k in remaining)
         r.wishes.pop(target, None)
       else:
         example = params["example"]
@@ -453,6 +491,18 @@ async def edit(owner, action, **params):
     await r.log(db, action, dict(params, teams=r.teams) if team else params)
 
 MAX_VARIANTS = 5
+MAX_OUTGOING = 3
+
+
+def trade_limit(r, key, outgoing):
+  return min(10, len(r.trade_copies(key)) if outgoing else r.available(key))
+
+
+def last_impacts(r, key):
+  impacts = ["Prime"] if r.prime.get(family(key)) == key else []
+  for team, slots in TEAMS.items():
+    impacts.extend(slot for slot, k in zip(slots, r.lineup(team)) if k == key)
+  return impacts
 
 
 def describe(r, quantities, outgoing):
@@ -460,32 +510,28 @@ def describe(r, quantities, outgoing):
   lines = []
   require(len(quantities) <= MAX_VARIANTS, "Use up to five variants per side.")
   for key, qty in sorted(quantities.items()):
-    limit = len(r.spendable(key)) if outgoing and r.flags.get(key) != "locked" else r.available(key)
-    require(key != CAPTAIN and 1 <= qty <= min(10, limit), f"{name(key)} is no longer available in that quantity.")
-    last = qty == r.count(key)
-    impacts = []
-    if last:
-      if r.prime[family(key)] == key:
-        impacts.append("Prime")
-      for team, slots in TEAMS.items():
-        impacts.extend(slot for slot, k in zip(slots, r.lineup(team)) if k == key)
-    lines.append(dict(key=key, ids=r.spendable(key)[-qty:], last=last, impacts=impacts))
+    require(1 <= qty <= trade_limit(r, key, outgoing), f"{name(key)} is no longer available in that quantity.")
+    last = qty == r.uncommitted(key)
+    line = dict(key=key, ids=r.trade_copies(key)[-qty:], last=last,
+                impacts=last_impacts(r, key) if last else [])
+    if last and qty < r.count(key):
+      line["also_offered"] = [str(trade_id) for trade_id, (_, offer) in r.outgoing.items()
+                              if any(e["key"] == key for e in offer)]
+      line["also_offered"].sort()
+    lines.append(line)
   return lines
 
 def terms(a, b, offer, request):
   require(a.owner != b.owner and (offer or request), "Choose a crewmate and at least one Holo.")
+  a.require_slot(b.owner)
   require(not set(offer).intersection(request), "Remove matching variants from one side.")
   return [describe(a, offer, True), describe(b, request, False)]
 
-async def send_trade(owner, partner, offer, request, reviewed, *, mutual=False):
+async def send_trade(owner, partner, offer, request, reviewed):
   async with xp_transaction() as db:
     await lock_trade_users(db, owner, partner)
     a, b = await load(db, owner), await load(db, partner)
-    if mutual:
-      require_mutual(a, b, offer, request)
     require(terms(a, b, offer, request) == reviewed, "The trade changed. Review it again.")
-    await db.execute("SELECT id FROM holo_trades WHERE sender=%s AND status='active'", (a.owner,))
-    require(not await db.fetchone(), "Review your outgoing trade first.")
     await db.execute("INSERT INTO holo_trades(sender,recipient,terms) VALUES (%s,%s,%s)",
                      (a.owner, b.owner, json.dumps(reviewed)))
     return db.lastrowid
@@ -498,12 +544,6 @@ def requestable(key, copies, setting):
 
 def matches_wish(giver, receiver, key, quantity=1):
   return giver.available(key) >= quantity and receiver.wants(key)
-
-
-def require_mutual(a, b, offer, request):
-  require(any(matches_wish(a, b, k, n) for k,n in offer.items()) and
-          any(matches_wish(b, a, k, n) for k,n in request.items()),
-          "Both sides need an available Wishlist match. Refresh matches or start a regular trade.")
 
 
 def matched_variants(giver, receiver):
@@ -539,11 +579,12 @@ async def wishlist_matches(roster):
       return []
     owners = ",".join(["%s"] * len(partners))
     symbols = ",".join(["%s"] * (len(wanted) + len(offered)))
-    await cursor.execute(f"""SELECT owner_id, symbol, COUNT(*) AS copies FROM holo_instances
+    await cursor.execute(f"""SELECT owner_id, symbol, id FROM holo_instances
                              WHERE owner_id IN ({owners}) AND symbol IN ({symbols})
-                             GROUP BY owner_id, symbol""", (*partners, *wanted, *offered))
+                             ORDER BY owner_id, id""", (*partners, *wanted, *offered))
     for row in await cursor.fetchall():
-      partners[str(row["owner_id"])].copies[row["symbol"]] = range(row["copies"])
+      partners[str(row["owner_id"])].copies.setdefault(row["symbol"], []).append(row["id"])
+    await load_outgoing(cursor, partners)
   matches = []
   for owner, other in partners.items():
     give = matched_variants(roster, other)
@@ -560,7 +601,196 @@ async def trades(owner):
                         AND status='active' ORDER BY id DESC""", (str(owner), str(owner)))
     return list(await db.fetchall())
 
-async def decide(owner, trade, action):
+
+def cancellation_reason(a, b, sides):
+  """Deployment and competing reservations can clear without changing the reviewed offer."""
+  for roster, side, label in ((a, sides[0], "offered"), (b, sides[1], "requested")):
+    for line in side:
+      key, ids = line["key"], line["ids"]
+      item = f"**{name(key)}** ×{len(ids)} ({label})"
+      if not set(ids).issubset(roster.copies.get(key, ())):
+        return f"{item} • A copy included in this offer is no longer in its owner’s collection."
+      setting = roster.flags.get(key, "spares")
+      if setting == "locked":
+        return f"{item} • This variant is now locked."
+      if roster is b and len(ids) > requestable(key, roster.count(key), setting):
+        return f"{item} • The request would take a last copy protected by **Duplicates Only**."
+      if len(ids) == roster.count(key):
+        if not line["last"]:
+          return f"{item} • The transfer would now remove a last copy that wasn't approved."
+        if line["impacts"] != last_impacts(roster, key):
+          return f"{item} • The Prime or crew assignments affected by this transfer have changed."
+  return ""
+
+
+async def cancel_invalid(db, trade, a, b):
+  """Both users and the active trade are locked. Queue the notices in the same transaction."""
+  sides = json.loads(trade["terms"])
+  reason = cancellation_reason(a, b, sides)
+  if not reason:
+    return ""
+  await db.execute("UPDATE holo_trades SET status='cancel_notice' WHERE id=%s AND status='active'", (trade["id"],))
+  for owner, partner in ((a.owner, b.owner), (b.owner, a.owner)):
+    details = dict(trade=trade["id"], partner=partner, gift=not sides[1], reason=reason)
+    await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
+                        VALUES (%s,'trade_cancel_dm',%s,%s)""",
+                     (owner, json.dumps(details), f"trade_cancel:{trade['id']}"))
+  return reason
+
+
+async def recheck_trade(trade):
+  async with xp_transaction() as db:
+    sender, recipient = trade["sender"], trade["recipient"]
+    await lock_trade_users(db, sender, recipient)
+    await db.execute("""SELECT * FROM holo_trades WHERE id=%s AND status='active'
+                        AND sender=%s AND recipient=%s FOR UPDATE""", (trade["id"], sender, recipient))
+    current = await db.fetchone()
+    if current:
+      return await cancel_invalid(db, current, await load(db, sender), await load(db, recipient))
+
+
+async def sweep_trades(owner=None):
+  """Prefilter in batches. Only suspected conflicts need account locks and complete rosters."""
+  async with AgimusDB(dictionary=True) as db:
+    where = " AND (sender=%s OR recipient=%s)" if owner is not None else ""
+    await db.execute("SELECT * FROM holo_trades WHERE status='active'" + where,
+                     (str(owner), str(owner)) if owner is not None else ())
+    active = list(await db.fetchall())
+    if not active:
+      return False
+    rosters = {t[k]: Roster(t[k]) for t in active for k in ("sender", "recipient")}
+    slots = ",".join(["%s"] * len(rosters))
+    await db.execute(f"SELECT owner_id, preferences FROM holo_profiles WHERE owner_id IN ({slots})", tuple(rosters))
+    for row in await db.fetchall():
+      user = str(row["owner_id"])
+      rosters[user] = Roster(user, **json.loads(row["preferences"]))
+    symbols = {e["key"] for t in active for side in json.loads(t["terms"]) for e in side}
+    keys = ",".join(["%s"] * len(symbols))
+    await db.execute(f"""SELECT owner_id,symbol,id FROM holo_instances
+                         WHERE owner_id IN ({slots}) AND symbol IN ({keys})""", (*rosters, *symbols))
+    for row in await db.fetchall():
+      rosters[str(row["owner_id"])].copies.setdefault(row["symbol"], []).append(row["id"])
+  changed = False
+  for trade in active:
+    if cancellation_reason(rosters[trade["sender"]], rosters[trade["recipient"]], json.loads(trade["terms"])):
+      if await recheck_trade(trade):
+        changed = True
+  return changed
+
+
+async def cancellation_notices():
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT e.id, e.owner_id, e.details FROM holo_trades t
+                        JOIN holo_events e ON e.owner_id IN (t.sender,t.recipient)
+                          AND e.receipt=CONCAT('trade_cancel:',t.id)
+                        WHERE t.status='cancel_notice' AND e.event_type='trade_cancel_dm'
+                          AND COALESCE(CAST(JSON_EXTRACT(e.details,'$.retry_after') AS UNSIGNED),0) <= UNIX_TIMESTAMP()
+                        ORDER BY e.id LIMIT 40""")
+    return list(await db.fetchall())
+
+
+async def claim_cancellation(event_id):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""UPDATE holo_events SET details=JSON_SET(details,'$.retry_after',UNIX_TIMESTAMP()+120)
+                        WHERE id=%s AND event_type='trade_cancel_dm'
+                          AND COALESCE(CAST(JSON_EXTRACT(details,'$.retry_after') AS UNSIGNED),0) <= UNIX_TIMESTAMP()""", (event_id,))
+    return db.rowcount == 1
+
+
+async def finish_cancellation(event_id, trade_id, outcome):
+  async with xp_transaction() as db:
+    await db.execute("SELECT sender,recipient FROM holo_trades WHERE id=%s FOR UPDATE", (trade_id,))
+    trade = await db.fetchone()
+    await db.execute("""UPDATE holo_events SET event_type='trade_cancelled',
+                        details=JSON_SET(JSON_REMOVE(details,'$.retry_after'),'$.delivery',%s)
+                        WHERE id=%s""", (outcome, event_id))
+    await db.execute("""SELECT id FROM holo_events WHERE owner_id IN (%s,%s)
+                        AND receipt=%s AND event_type='trade_cancel_dm'""",
+                     (trade["sender"], trade["recipient"], f"trade_cancel:{trade_id}"))
+    if not await db.fetchone():
+      await db.execute("UPDATE holo_trades SET status='cancelled' WHERE id=%s AND status='cancel_notice'", (trade_id,))
+
+
+def mission_blocks(a, b, sides):
+  """Identify the deployed and protected instances on both sides of an active offer."""
+  blocks = []
+  for roster, side in ((a, sides[0]), (b, sides[1])):
+    crew = roster.deployment.get("crew", ())
+    for line in side:
+      key = line["key"]
+      if key not in crew:
+        continue
+      deployed = roster.deployment["instances"][crew.index(key)]
+      if deployed in line["ids"]:
+        blocks.append((key, "deployed", roster.mission_due))
+      elif set(line["ids"]).intersection(roster.copies.get(key, ())).difference(roster.spendable(key)):
+        blocks.append((key, "protected", roster.mission_due))
+  return blocks
+
+
+def trade_problem(a, b, trade_id, sides):
+  """Validate the original instances without selecting replacements from today's inventory."""
+  if (a.owner == b.owner or not any(sides) or
+      {e["key"] for e in sides[0]}.intersection(e["key"] for e in sides[1])):
+    return "The two sides of this offer are no longer valid."
+  blocks = mission_blocks(a, b, sides)
+  if blocks:
+    key, status, due = blocks[0]
+    state = "on an Away Mission" if status == "deployed" else "reserved aboard during an Away Mission"
+    return f"**{name(key)}** is {state}." + (f" Expected return <t:{due}:R>." if due else "")
+  for roster, side, sent in ((a, sides[0], True), (b, sides[1], False)):
+    if len(side) > MAX_VARIANTS or len({line["key"] for line in side}) != len(side):
+      return "The list of variants is no longer valid."
+    exclude = trade_id if sent else None
+    for line in side:
+      key, ids = line["key"], line["ids"]
+      if not 1 <= len(ids) <= 10 or len(set(ids)) != len(ids) or not set(ids).issubset(roster.trade_copies(key, exclude)):
+        return f"{name(key)} is no longer available for this offer."
+      if not sent and len(ids) > roster.available(key):
+        return f"{name(key)} is no longer requestable in that quantity."
+      # The recipient must also see any new last-copy risk before accepting.
+      last = len(ids) == (roster.count(key) if sent else roster.uncommitted(key))
+      if last and (not line["last"] or line["impacts"] != last_impacts(roster, key)):
+        return f"The last-copy warning or assignments for {name(key)} have changed."
+  return ""
+
+
+async def carry_last_warning(db, roster, line):
+  """Keep the reviewed warning with the remaining copies if the last offer completes first."""
+  key = line["key"]
+  covered = line["also_offered"]
+  if not roster.count(key) or last_impacts(roster, key) != line["impacts"]:
+    return
+  remaining = {i for tid, (_, offer) in roster.outgoing.items() if str(tid) in covered
+               for e in offer if e["key"] == key for i in e["ids"]}
+  if not remaining.issuperset(roster.copies[key]):
+    return
+  for other_id, (_, offer) in roster.outgoing.items():
+    if str(other_id) not in covered:
+      continue
+    for entry in offer:
+      if entry["key"] == key and not entry["last"]:
+        entry.update(last=True, impacts=line["impacts"])
+        await db.execute("""UPDATE holo_trades SET terms=JSON_REPLACE(terms, '$[0]', CAST(%s AS JSON))
+                            WHERE id=%s AND sender=%s AND status='active'""",
+                         (json.dumps(offer), other_id, roster.owner))
+
+
+async def pin_legacy_home(db, roster, received):
+  """Preserve a pre-update deployment's home copy before a transfer can reorder the inventory."""
+  deployment = roster.deployment
+  if "home_instances" in deployment or not any(e["key"] in deployment.get("protected", ()) for e in received):
+    return
+  home = {}
+  for key in deployment["protected"]:
+    deployed = deployment["instances"][deployment["crew"].index(key)]
+    home[key] = next(i for i in roster.copies[key] if i != deployed)
+  deployment["home_instances"] = home
+  await db.execute("UPDATE holo_away_missions SET deployment=%s WHERE active_owner=%s",
+                   (json.dumps(deployment), roster.owner))
+
+
+async def decide(owner, trade, action, *, reviewed_last=frozenset()):
   sender, recipient = trade["sender"], trade["recipient"]
   require(action in ("accepted", "declined", "cancelled") and
           str(owner) == (sender if action == "cancelled" else recipient), "This action belongs to the other trader.")
@@ -568,13 +798,27 @@ async def decide(owner, trade, action):
     await lock_trade_users(db, sender, recipient)
     await db.execute("SELECT * FROM holo_trades WHERE id=%s FOR UPDATE", (trade["id"],))
     current = await db.fetchone()
-    require(current and current["status"] == "active" and current["terms"] == trade["terms"]
+    require(current and current["status"] == "active"
             and (sender, recipient) == (current["sender"], current["recipient"]), "This trade has changed.")
     if action == "accepted":
       a, b = await load(db, sender), await load(db, recipient)
       sides = json.loads(current["terms"])
-      quantities = [{line["key"]: len(line["ids"]) for line in side} for side in sides]
-      require(terms(a, b, *quantities) == sides, "Inventory or assignments changed. Decline and create a new offer.")
+      reviewed = json.loads(trade["terms"])
+      # A previous acceptance can update the sender's warning, never the agreed copies.
+      require(sides[1] == reviewed[1] and
+              [(e["key"], e["ids"]) for e in sides[0]] == [(e["key"], e["ids"]) for e in reviewed[0]],
+              "This trade has changed.")
+      reason = await cancel_invalid(db, current, a, b)
+      if reason:
+        return reason
+      problem = trade_problem(a, b, trade["id"], sides)
+      require(not problem, problem)
+      for entry in sides[1]:
+        key = entry["key"]
+        require(len(entry["ids"]) < b.uncommitted(key) or key in reviewed_last,
+                f"{name(key)} may now be your last copy. Refresh the offer before accepting.")
+      await pin_legacy_home(db, a, sides[1])
+      await pin_legacy_home(db, b, sides[0])
       # Resolve unpinned positions only once both sides have arrived. A swap of
       # variants of the same character can keep a Prime-following officer seated.
       for old, new, side in ((a, b, sides[0]), (b, a, sides[1])):
@@ -587,6 +831,8 @@ async def decide(owner, trade, action):
             old.copies[key].remove(instance)
             await new.receive(db, key, "trade", instance=instance, partner=old.owner,
                               trade=trade["id"], gift=not all(sides))
+          if line.get("also_offered"):
+            await carry_last_warning(db, old, line)
           if not old.count(key):
             del old.copies[key]
             old.flags.pop(key, None)
@@ -678,8 +924,9 @@ async def enhance(owner, key, level, method, expected):
     else:
       cost = COSTS[level]
       require(method == "copies" and r.duplicates(key) >= cost, "You need more available duplicates.")
-      # Preserve the newest instances used by pending trade offers where possible.
-      ids = r.spendable(key)[:cost]
+      # Prefer uncommitted copies without blocking an Enhancement.
+      promised = r.promised(key)
+      ids = sorted(r.spendable(key), key=promised.__contains__)[:cost]
       for instance in ids:
         await db.execute("DELETE FROM holo_instances WHERE id=%s AND owner_id=%s AND symbol=%s", (instance, owner, key))
         require(db.rowcount == 1, "Inventory changed. Review the upgrade again.")

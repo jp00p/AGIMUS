@@ -584,7 +584,7 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
       icon = mission_icon(f"{ord(trait_markers[k][0]):x}", 39)
       ImageDraw.Draw(im).rounded_rectangle((x+4, y-9, x+48, y+35), 10, fill=BLACK)
       im.paste(icon, (x+7, y-6), icon)
-    elif k in missing and k in wishes:
+    elif k in wishes:
       marker = wishlist_marker()
       im.paste(marker, (x+6,y-8), marker)
     elif k in primes and copies and k not in missing:

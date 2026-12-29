@@ -28,11 +28,33 @@ def review(roster, team):
   return tuple(tuple(roster.copies[k]) for k in team.crew)
 
 
-async def launch(owner, team, expected):
+def affected_offers(owner, expected, trades):
+  """Launch deploys the first copy and reserves the next one aboard, when present."""
+  affected = set()
+  for trade in trades:
+    side = json.loads(trade["terms"])[0 if trade["sender"] == str(owner) else 1]
+    ids = {i for line in side for i in line["ids"]}
+    for index, copies in enumerate(expected):
+      if copies[0] in ids:
+        affected.add((trade["id"], index, "deployed"))
+      elif len(copies) > 1 and copies[1] in ids:
+        affected.add((trade["id"], index, "protected"))
+  return affected
+
+
+async def pending_offers(owner, expected):
+  return affected_offers(owner, expected, await holos.trades(owner))
+
+
+async def launch(owner, team, expected, *, reviewed_offers=frozenset()):
   async with xp_transaction() as db:
     await lock_trade_users(db, owner)
     roster = await holos.load(db, owner)
     require(review(roster, team) == expected, "Your crew’s available copies changed. Review your team again.")
+    await db.execute("""SELECT id,sender,terms FROM holo_trades
+                        WHERE (sender=%s OR recipient=%s) AND status='active'""", (roster.owner, roster.owner))
+    affected = affected_offers(owner, expected, await db.fetchall())
+    require(affected.issubset(reviewed_offers), "A new offer involves your crew. Review the deployment again.")
     if team.lock is not None:
       require(await pattern_buffers.spend(db, roster.owner, 1), "Transporter Lock requires 1 Pattern Buffer.")
     now = int(time.time())
@@ -44,6 +66,7 @@ async def launch(owner, team, expected):
                       buffer_range=missions.BUFFER_RANGES[difficulty],
                       guaranteed_materials=True,
                       protected=[k for k in team.crew if roster.count(k) > 1],
+                      home_instances={k: ids[1] for k, ids in zip(team.crew, expected) if len(ids) > 1},
                       names=list(map(name, team.crew)))
     await db.execute("""INSERT INTO holo_away_missions(owner_id,started_at,due_at,deployment)
                         VALUES (%s,%s,%s,%s)""",

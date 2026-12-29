@@ -1,6 +1,7 @@
 from views.shared.notification_dms import send_notification
 import asyncio
 import logging
+import json
 
 import discord
 from discord.ext import commands, tasks
@@ -44,6 +45,8 @@ class Holodeck(commands.Cog):
       self.bot.add_view(self.launcher)
     if not self.returns.is_running():
       self.returns.start()
+    if not self.trade_cancellations.is_running():
+      self.trade_cancellations.start()
     if not self.history.is_running():
       self.history.start()
     if not self.announcements.is_running():
@@ -51,10 +54,45 @@ class Holodeck(commands.Cog):
 
   def cog_unload(self):
     self.returns.cancel()
+    self.trade_cancellations.cancel()
     self.history.cancel()
     self.announcements.cancel()
     if self.launcher:
       self.launcher.stop()
+
+  @tasks.loop(seconds=30)
+  async def trade_cancellations(self):
+    try:
+      await db.sweep_trades()
+      for event in await db.cancellation_notices():
+        if await db.claim_cancellation(event["id"]):
+          await self.notify_cancellation(event)
+    except OperationalError as error:
+      if error.args[0] not in (1205, 1213, 2002, 2003, 2006, 2013):
+        raise
+      logging.warning("Holo trade cancellations will retry after a database interruption: %s", error)
+
+  async def notify_cancellation(self, event):
+    owner = str(event["owner_id"])
+    details = json.loads(event["details"])
+    partner = details["partner"]
+    outcome = "muted"
+    if owner in await db.trade_notifications(owner, partner):
+      noun = "Gift" if details["gift"] else "Trade"
+      card = discord.Embed(title=f"Holo {noun} Cancelled", color=0xFF9955,
+                           description=f"Your {noun.lower()} with <@{partner}> was automatically cancelled.\n\n"
+                                       f"## Reason\n{details['reason']}")
+      card.set_footer(text="No Holos were transferred.")
+      try:
+        user = self.bot.get_user(int(owner)) or await self.bot.fetch_user(int(owner))
+        await send_notification(user, "trade_dms", embed=card)
+        outcome = "sent"
+      except (discord.Forbidden, discord.NotFound):
+        outcome = "unreachable"
+      except discord.HTTPException:
+        logging.exception("Holo cancellation DM failed for %s. Delivery will be retried.", owner)
+        return
+    await db.finish_cancellation(event["id"], details["trade"], outcome)
 
   @tasks.loop(hours=24)
   async def history(self):

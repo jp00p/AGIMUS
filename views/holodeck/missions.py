@@ -297,6 +297,22 @@ async def pick(view):
     p.add_row(view.go("Clear Position", replace(s.back, deployment=t.assign(i, ""))))
 
 
+def trade_warning(team, affected):
+  if not affected:
+    return ""
+  lines = ["### ⚠️ Pending Trades"]
+  for index, key in enumerate(team.crew):
+    roles = {role for _, i, role in affected if i == index}
+    if "deployed" in roles:
+      lines.append(f"**{name(key)}** • Deploying a copy in a pending offer.")
+    if "protected" in roles:
+      lines.append(f"**{name(key)}** • A copy in a pending offer will be protected aboard.")
+  lines.append("Affected trades and gifts can’t be accepted until the mission ends.")
+  if any(role == "deployed" and i != team.lock for _, i, role in affected):
+    lines.append("If a deployed copy in an offer is lost, that offer will be cancelled automatically.")
+  return "\n".join(lines)
+
+
 async def review(view):
   p, s, r = view.panel, view.s, view.r
   t = s.deployment
@@ -305,6 +321,7 @@ async def review(view):
     t = replace(t, lock=None)
     s = replace(s, deployment=t)
   expected = db.review(r, t)
+  affected = await db.pending_offers(view.actor, expected)
   pub.heading(p, "Deployment Review")
   p.add_text(f"## {t.mission['title']}\n{intro(t.mission)}")
   p.add_separator()
@@ -324,6 +341,9 @@ async def review(view):
     safety += "\n👑 **Selected Favorites:** " + ", ".join(favorites)
   p.add_notices(safety + "\n\nDeployed copies are reserved for three hours. If you send a duplicate, one copy also stays safe aboard.")
 
+  if affected:
+    p.add_notices(trade_warning(t, affected))
+
   cost = int(t.lock is not None)
   p.add_notices("### Transporter Lock:\nSpend 1 Pattern Buffer to guarantee one return. No change to success odds.",
                 f"### Pattern Buffers: `{balance:,}` • Cost: `{cost}`")
@@ -338,7 +358,7 @@ async def review(view):
     p.add_row(discord.ui.Select(placeholder="Transporter Lock requires 1 Pattern Buffer", options=choices, disabled=True))
 
   async def launch(interaction):
-    await db.launch(view.actor, t, expected)
+    await db.launch(view.actor, t, expected, reviewed_offers=affected)
     return replace(home(s), mode="launch"), ""
 
   p.add_row(view.go(f"Energize • Risk {risk}" if last else "Energize", launch,
