@@ -19,7 +19,7 @@ def missing(roster, group):
 def tracked(r):
   groups = {}
   for k in CARDS:
-    if k != CAPTAIN and not r.count(k) and r.wants(k):
+    if k != CAPTAIN and r.wants(k):
       groups.setdefault(family(k), []).append(k)
   return groups
 
@@ -54,7 +54,7 @@ def shared_gallery(view):
     counts = {k: len(groups[family(k)]) for k in here} if overview else None
     wishes = set(here) if overview else {k for k in here if r.wants(k)}
     detail = f"Grid {len(grids)+1} of {pages}"
-    grids.append((here, labels, title, detail, set(here), {}, set(), wishes, counts))
+    grids.append((here, labels, title, detail, set(here) if overview else {k for k in here if not r.count(k)}, {}, set(), wishes, counts))
   return Gallery(title, view.i.user.mention, grids, {}, summary=strip, owner_name=owner, wishlist=True)
 
 
@@ -66,6 +66,12 @@ async def home(view):
   groups = tracked(r)
   add = view.go("Find Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
   settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
+  if not groups and r.wishes:
+    p.add_text("## Wishlist Fulfilled\nSaved entries return when you lose the last qualifying copy. "
+               "Open an owned Holo’s details to remove a saved entry.")
+    p.add_row(add)
+    p.add_row(settings_button)
+    return
   if not groups:
     p.add_text("## Your Wishlist is Empty\nAdd a character or variant to find trading partners and Programs that can generate it.")
     p.add_row(add)
@@ -90,9 +96,9 @@ async def home(view):
   def detail(k):
     group = family(k)
     if "any:" + group in r.wishes:
-      return "Any Variant • First one completes this wish"
+      return "Any Variant • Includes additional copies"
     if "missing:" + group in r.wishes:
-      return f"All Missing • {counts[k]} remaining"
+      return f"{counts[k]} Wishlisted • Includes additional copies"
     return name(k) if counts[k] == 1 else f"{counts[k]} specific variants"
 
   view.sort_menu()
@@ -118,7 +124,7 @@ async def variants(view, keys, title, *, program_menu=None, actions=()):
     if actions:
       view.panel.add_row(*actions)
     if s.kind == "wish_find" and "missing:" + s.group in r.wishes:
-      view.panel.add_notices("**All Missing** tracks every missing variant until the set is complete.")
+      view.panel.add_notices("**All Missing** keeps acquired matches on your Wishlist for extra copies.")
 
   page, here = page_items(view, keys)
   if not here:
@@ -137,7 +143,7 @@ async def variants(view, keys, title, *, program_menu=None, actions=()):
     detail = f"{size-len(missing(r, s.group))}/{size} owned / Page {page+1}"
   else:
     detail = f"{len(keys)} Wishlisted / Page {page+1}"
-  await view.picture(", ".join(captions), art.roster, here, captions, title, detail, set(here), None, (), wishes)
+  await view.picture(", ".join(captions), art.roster, here, captions, title, detail, {k for k in here if not r.count(k)}, None, (), wishes)
   if s.kind == "wish_find":
     view.shared_keys = tuple(keys)
     view.post_title = f"Wishlist • {character_label(keys[0])}"
@@ -164,11 +170,11 @@ def character_screen(screen, key, **filters):
 async def find(view):
   s, r, p = view.s, view.r, view.panel
   group = s.group
-  pool = missing(r, group)
+  pool = [k for k in FAMILIES[group] if k != CAPTAIN]
   saved = sum(r.wants(k) for k in pool)
   size = len(FAMILIES[group])
   await view.section_header("Wishlist", character_label(FAMILIES[group][0]))
-  summary = f"**{size-len(pool)}/{size} collected • {saved} Wishlisted**" if size > 1 else ""
+  summary = f"**{size-len(missing(r, group))}/{size} collected • {saved} Wishlisted**" if size > 1 else ""
   if not pool:
     p.add_notices("You already own this Holo." if size == 1 else "You already own every variant of this character.")
     return
@@ -179,23 +185,23 @@ async def find(view):
     actions.append(view.go("Remove All", s.child("wish_clear", group=group), discord.ButtonStyle.danger))
   if not s.back or s.back.kind != "grid" or s.back.group != group:
     actions.append(view.go("Manage Character", s.child("grid", mode="catalog", group=group, owned_only=False)))
-  await variants(view, [k for k in pool if s.accepts(k)], "Missing Variants", actions=actions)
+  await variants(view, [k for k in pool if s.accepts(k)], "Character Variants", actions=actions)
   any_saved = "any:" + group in r.wishes
   all_saved = "missing:" + group in r.wishes
   hints = []
   if any_saved:
-    hints.append("**Any Variant** clears when you collect your first variant.")
+    hints.append("**Any Variant** stays active for additional copies.")
   controls = []
-  if size > 1 and not all_saved:
+  if size > 1 and not any_saved:
     if saved:
       hints.append("A character wish replaces your current wishes for this character, including filtered variants.")
     def track(prefix):
       return view.update(s, "wish", target=prefix + group, example=pool[0], remove=False)
-    if len(pool) == size and not any_saved:
-      hints.append("**Any Variant** needs just one.")
-      controls.append(view.go("Wishlist Any Variant", track("any:"), PRIMARY))
-    hints.append("**All Missing** tracks the full set, including filtered variants.")
-    controls.append(view.go("Wishlist All Missing", track("missing:"), PRIMARY))
+    hints.append("**Any Variant** includes owned variants.")
+    controls.append(view.go("Wishlist Any Variant", track("any:"), PRIMARY))
+    if not all_saved and missing(r, group):
+      hints.append("**All Missing** keeps tracking each missing variant after acquisition.")
+      controls.append(view.go("Wishlist All Missing", track("missing:"), PRIMARY))
   if hints:
     p.add_notices(" ".join(hints))
   if controls:
@@ -552,8 +558,8 @@ async def confirm_wishes(view):
   applies = summary.replace("**", "`")
   p.add_text(f"**Applies to:** {applies}\n**Filters:** {scope}")
   p.add_separator()
-  p.add_text("Add these missing variants from **all pages** to your Wishlist? "
-             "Owned variants and existing wishes are excluded. Each variant is tracked individually.")
+  p.add_text("Add these variants from **all pages** to your Wishlist? "
+             "Owned variants are included for extra copies. Existing entries are skipped. Each variant is tracked individually.")
 
   async def confirm(i):
     await db.edit(i.user.id, "wish", additions=targets, remove=False)

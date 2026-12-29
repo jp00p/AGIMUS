@@ -14,6 +14,7 @@ for milestone, title, description in (
   ("away_exceptional", "Above and Beyond", "Achieve an Exceptional Success on an Away Mission."),
   ("away_hard", "Against the Odds", "Succeed on a Critical Away Mission."),
   ("away_lock", "Pattern Acquired", "Save a crewmember with a Transporter Lock."),
+  ("away_wipe", "They're Dead, Jim", "Lose all three crewmembers on a single Away Mission."),
   ("away_recruit", "One More to Beam Up", "Bring a new crewmember back from an Away Mission."),
 ):
   DEFINITIONS.append(dict(id=milestone, approved=True, kind=milestone, value=1, title=title, description=description))
@@ -78,7 +79,7 @@ def event(kind, d):
     success = d["outcome"] in ("success", "exceptional")
     facts.update(away_success=success, away_exceptional=d["outcome"] == "exceptional",
                  away_hard=success and d["difficulty"] == 2, away_lock=d["rescued"] is not None,
-                 away_recruit=bool(d["holo"]))
+                 away_recruit=bool(d["holo"]), away_wipe=set(d.get("lost", ())) == {0, 1, 2})
   elif kind == "sent":
     facts["give"] = d.get("gift",False)
   elif kind == "trade_complete":
