@@ -757,7 +757,7 @@ async def enhanced(draw, args, levels, *, summary=""):
     raise
 
 
-def away_team(keys, roles):
+def away_team(keys, roles, progress=None):
   """Use the Bridge Crew stage and station plates for three field positions."""
   im = canvas(1320, 784, "Away Team", "In the field")
   pen = ImageDraw.Draw(im)
@@ -774,6 +774,11 @@ def away_team(keys, roles):
       pen.line((x, 632, x+66, 632), "#a87f46", 2)
     text(im, cx, 632, roles[i], 37, 184, GOLD)
     text(im, cx, 688, name(key), 46, 358, "white")
+  if progress is not None:
+    for i in range(36):
+      x = 48 + 34*i
+      color = GOLD if i < int(36*progress) else "#443a39"
+      pen.rounded_rectangle((x, 750, x+28, 765), 4, fill=color)
   return im
 
 
@@ -796,6 +801,7 @@ MISSION_THEMES = {
   "failure": ("Mission Failure", "#ff8174", "#ffd0ba", "#ab4840"),
   "catastrophic": ("Catastrophic Failure", "#ff4767", "#ffb7c7", "#a51d46"),
 }
+MISSION_THEMES["lethal"] = ("Lethal Disaster", *MISSION_THEMES["catastrophic"][1:])
 RETURNED = "#72dbac"
 KIA = "#ff7378"
 
@@ -819,10 +825,11 @@ def mission_badge(status):
   return badge.resize((66, 66), Image.Resampling.LANCZOS)
 
 
-def mission_portraits(keys, lost, outcome, *, levels=None, phase=0):
+def mission_portraits(keys, lost, outcome, title=None, *, levels=None, phase=0):
   """The fourth portrait is a recovered Holo, never a deployed slot."""
   width = 100 + len(keys)*222
   label, theme, light, dark = MISSION_THEMES[outcome]
+  label = title or label
   im = canvas(width, 362, "", "", theme=theme, accents=(theme, light, dark))
   pen = ImageDraw.Draw(im)
   summary = f"{3-len(lost)} Returned  /  {len(lost)} KIA" if lost else "All 3 Returned"

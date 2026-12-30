@@ -355,7 +355,7 @@ class Hub(PrivateView):
       self.panel.add_notices(self.notice)
     nav = []
     if self.s.back:
-      nav.append(self.go("Back", self.s.back))
+      nav.append(self.go("Edit Team" if self.s.kind == "mission_review" else "Back", self.s.back))
     nav.append(button("Close", self.close))
     if self.s.back and self.s.back.back is not None:
       nav.append(self.go("Back to Main", Screen(), PRIMARY))
@@ -862,7 +862,7 @@ class Hub(PrivateView):
         return self.s, ""
       return self.go(dms.toggle_label(kind, enabled), toggle, dms.toggle_style(enabled))
 
-    for kind in ("achievement_dms", "trade_dms", "mission_dms"):
+    for kind in ("achievement_dms", "trade_dms", "mission_dms", "checkpoint_dms"):
       title, detail = dms.CATEGORIES[kind]
       p.add_notices(f"## {title}\n{detail}")
       p.add_row(control(kind, flags[kind]))

@@ -12,7 +12,7 @@ from utils.database import AgimusDB
 from common.channel_utils import get_channel_id
 from views.holodeck.diagnostics import report_missed_dispatch
 from views.holodeck.hub import DECK, Hub, Screen
-from views.holodeck.missions import report_message
+from views.holodeck.missions import reminder_message, report_message
 from views.holodeck.public import persistent_controls
 from views.holodeck.achievements import deliver
 
@@ -125,6 +125,24 @@ class Holodeck(commands.Cog):
       except Exception:
         # Isolate one failed transaction so other teams can still return.
         logging.exception("Away Mission settlement failed for %s. The mission remains pending.", owner)
+
+    await away_missions.expire_checkpoints()
+    for _ in range(20):
+      reminder = await away_missions.claim_reminder()
+      if not reminder:
+        break
+      if not reminder["enabled"]:
+        continue
+      owner = int(reminder["owner_id"])
+      try:
+        user = self.bot.get_user(owner) or await self.bot.fetch_user(owner)
+        await send_notification(user, "checkpoint_dms", **reminder_message(reminder))
+      except (discord.Forbidden, discord.NotFound):
+        logging.info("Checkpoint DMs unavailable for %s.", owner)
+      except discord.HTTPException:
+        logging.exception("Checkpoint reminder failed for %s. Retrying within the window.", owner)
+        continue
+      await away_missions.finish_reminder(reminder["id"])
 
     for _ in range(20):
       notice = await away_missions.claim_notice()

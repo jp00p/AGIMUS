@@ -34,6 +34,8 @@ class Roster:
   universal_enhancements: int = 0
   achievement_dms: bool = True
   mission_dms: bool = False
+  checkpoints: bool = True
+  checkpoint_dms: bool = True
   trade_dms: bool = True
   deployment: dict = field(default_factory=dict, init=False)
   mission_due: int = field(default=0, init=False)
@@ -144,7 +146,8 @@ class Roster:
 
   async def save(self, db):
     fields = ("prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
-              "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms")
+              "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms",
+              "checkpoints", "checkpoint_dms")
     prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
@@ -360,6 +363,8 @@ async def edit(owner, action, **params):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
     if action == "trade_dms":
       r.trade_dms = bool(params["value"])
+    elif action in ("checkpoints", "checkpoint_dms"):
+      setattr(r, action, bool(params["value"]))
     elif action == "mission_dms":
       r.mission_dms = bool(params["value"])
     elif action == "achievement_dms":

@@ -204,9 +204,21 @@ class ManageHolo(discord.ui.Button):
     await choose_result(interaction, wishlist=False)
 
 
+class OpenCheckpoint(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Mission Checkpoint", style=discord.ButtonStyle.primary,
+                     custom_id="agimus:holodeck:checkpoint")
+
+  async def callback(self, interaction):
+    from .hub import Hub, Screen
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    view = await Hub(interaction, Screen().child("away")).build()
+    await view.display(interaction)
+
+
 class ViewReport(discord.ui.Button):
   def __init__(self):
-    super().__init__(label="View Full Report", style=discord.ButtonStyle.secondary, custom_id="agimus:holodeck:report")
+    super().__init__(label="Full Report", style=discord.ButtonStyle.secondary, custom_id="agimus:holodeck:report")
 
   async def callback(self, interaction):
     from queries import away_missions
@@ -236,7 +248,7 @@ def persistent_controls():
                                  *(discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
                                                                       wishlist=True, characters=characters))
                                    for characters in (True, False)),
-                                 discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True)), timeout=None)
+                                 discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True), OpenCheckpoint()), timeout=None)
 
 
 def summary(item):

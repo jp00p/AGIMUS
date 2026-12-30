@@ -1,11 +1,13 @@
-"""Daily orders, team composition, and Away Mission probabilities."""
+"""Daily simulations, team composition, and Away Mission probabilities."""
 import json
 import random
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from itertools import product
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
+from services.holodeck import checkpoints as cp
 from services.holodeck.catalog import CARDS, POOLS, RARITIES, ROOT, WEIGHTS, family, name
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -15,9 +17,10 @@ DIFFICULTIES = ("Routine (Easy)", "Priority (Medium)", "Critical (Hard)")
 DISCIPLINES = ("Command", "Science", "Engineering", "Diplomacy")
 OUTCOMES = {"success": "🟩 Success", "exceptional": "🏆 Exceptional Success",
             "failure": "🟥 Failure", "catastrophic": "🚨 Catastrophic Failure"}
-BASE = (49, 35, 23)
-CAP = (90, 86, 78)
-SCORE_PERCENT = (85, 90, 90)
+OUTCOMES["lethal"] = "Lethal Disaster"
+BASE = (55, 39, 25)
+CAP = (95, 90, 76)
+SLOPE = (.5, .6, .4)
 BUFFER_RANGES = ((1, 1), (1, 2), (2, 3))
 EXCEPTIONAL = (.15, .20, .25)
 CATASTROPHIC = (.05, .15, .20)
@@ -29,9 +32,13 @@ LEGACY_RISK = {"exceptional": (0, 0, 0), "success": (.0075, .025, .05),
                "failure": (.05, .14, .24), "catastrophic": (.12, .28, .46)}
 LEGACY_BUFFER_RANGES = ((1, 2), (1, 4), (2, 6))
 
-MISSIONS = json.loads((ROOT / "away_missions.json").read_text(encoding="utf-8"))
+MISSIONS = {int(k): v for k, v in json.loads((ROOT / "mission_stories.json").read_text(encoding="utf-8")).items()}
+for story in MISSIONS.values():
+  if len(story["paths"]) != 3 or any(len(p["ends"]) != 4 or not all(p["ends"]) or not p["lethalDisaster"]
+                                     for p in story["paths"]):
+    raise ValueError(f"Incomplete mission story: {story['title']}")
 TRAITS = {key: set(card["traits"].split(" | ")) for key, card in CARDS.items()}
-BONUS = dict(zip(RARITIES[1:], (1, 2, 3, 5, 7, 9)))
+BONUS = dict(zip(RARITIES[1:], (2, 3, 4, 5, 6, 7)))
 DIPLOMATS = {rank: [k for k in POOLS["all"][rank]
                     if TRAITS[k].intersection({"Diplomat", "Ambassador", "Politician"})]
              for rank in RARITIES[1:]}
@@ -48,12 +55,23 @@ def next_reset(day):
 
 
 def orders(day, difficulty):
-  """All players see the same permutation in each four-day Pacific cycle."""
-  cycle, position = divmod(day, 4)
+  """All players see the same permutation in each Pacific rotation of the available stories."""
   for field in range(4):
-    pool = [n for n, m in enumerate(MISSIONS) if (m["difficulty"], m["discipline"]) == (difficulty, field)]
+    pool = [n for n, m in MISSIONS.items() if (m["difficulty"], m["discipline"]) == (difficulty, field)]
+    if not pool:
+      continue
+    cycle, position = divmod(day, len(pool))
     random.Random(f"{cycle}/{difficulty}/{field}").shuffle(pool)
     yield pool[position]
+
+
+@lru_cache(maxsize=96)
+def assignment(day, index):
+  mission = MISSIONS[index]
+  pool = mission.get("bonuses", [mission["bonus"]])
+  if len(pool) == 1:
+    return mission
+  return dict(mission, bonus=random.Random(f"bonus/{day}/{index}").choice(pool))
 
 
 @dataclass(frozen=True)
@@ -66,7 +84,7 @@ class Team:
 
   @property
   def mission(self):
-    return MISSIONS[self.assignment]
+    return assignment(self.day, self.assignment)
 
   def assign(self, slot, key):
     crew = list(self.crew)
@@ -95,7 +113,7 @@ def matches(mission, slot, key):
 
 def points(mission, slot, key):
   count = len(matches(mission, slot, key))
-  return ((0, 8, 12, 14)[count] + BONUS[CARDS[key]["rarity"]]
+  return ((0, 8, 11, 13)[count] + BONUS[CARDS[key]["rarity"]]
           + 3 * (mission["bonus"] in TRAITS[key]))
 
 
@@ -105,25 +123,54 @@ def candidates(roster, team, slot):
   return sorted(keys, key=lambda k: (-points(team.mission, slot, k), -roster.count(k), name(k), k))
 
 
-def recommend(roster, team):
-  """Retain manual picks. The other two slots can rule out at most two families."""
-  pools = []
-  for i, key in enumerate(team.crew):
-    if key:
-      if not eligible(roster, key, team.safe):
-        return None
-      pools.append([key])
-      continue
+def recommend(roster, team, rng=random):
+  """Fill free seats within three points of the original best legal total."""
+  m = team.mission
+  crew = list(team.crew)
+  if not distinct(crew) or any(k and not eligible(roster, k, team.safe) for k in crew):
+    return None
+  open_slots = [i for i, key in enumerate(crew) if not key]
+  pools = {i: [k for k in candidates(roster, team, i)
+               if k not in roster.favorites and roster.flags.get(k) != "locked"] for i in open_slots}
+  values = {i: {k: points(m, i, k) for k in pool} for i, pool in pools.items()}
+  # At most two better families can be blocked by the other seats.
+  leaders = {}
+  for i, pool in pools.items():
     best = {}
-    for candidate in candidates(roster, team, i):
-      if candidate in roster.favorites or roster.flags.get(candidate) == "locked":
-        continue
-      best.setdefault(family(candidate), candidate)
+    for key in pool:
+      best.setdefault(family(key), key)
       if len(best) == 3:
         break
-    pools.append(best.values())
-  legal = (keys for keys in product(*pools) if distinct(keys))
-  return max(legal, key=lambda keys: score(team.mission, keys), default=None)
+    leaders[i] = tuple(best.values())
+
+  def ceiling(slots, taken):
+    return max((sum(values[i][k] for i, k in zip(slots, keys))
+                for keys in product(*(leaders[i] for i in slots))
+                if distinct(keys) and all(family(k) not in taken for k in keys)), default=None)
+
+  target = ceiling(open_slots, set())
+  if target is None:
+    return None
+  needed = target - 3
+  rng.shuffle(open_slots)
+  blocked = set()
+  while open_slots:
+    i = open_slots.pop()
+    viable = []
+    by_family = {}
+    for key in pools[i]:
+      group = family(key)
+      if group in blocked:
+        continue
+      if group not in by_family:
+        by_family[group] = ceiling(open_slots, blocked | {group})
+      rest = by_family[group]
+      if rest is not None and values[i][key] + rest >= needed:
+        viable.append(key)
+    crew[i] = rng.choice(viable)
+    blocked.add(family(crew[i]))
+    needed -= values[i][crew[i]]
+  return tuple(crew)
 
 
 def score(mission, crew):
@@ -132,9 +179,8 @@ def score(mission, crew):
 
 def odds(team):
   d = team.mission["difficulty"]
-  # Scale the team once, rounding half a percentage point up.
-  gain = (score(team.mission, team.crew) * SCORE_PERCENT[d] + 50) // 100
-  return min(CAP[d], BASE[d] + gain)
+  raw = score(team.mission, team.crew)
+  return min(CAP[d], BASE[d] + min(raw, 36) + max(0, raw-36)*SLOPE[d])
 
 
 def casualty_rates(difficulty, risks=RISK):
@@ -175,6 +221,8 @@ def resolve(snapshot, archive, rng=random):
   """Roll one outcome, then independent casualties and loot for that outcome."""
   mission = snapshot["mission"]
   d = mission["difficulty"]
+  if "checkpoint" in snapshot:
+    return resolve_checkpoint(snapshot, archive, rng)
   win = rng.random() < snapshot["odds"] / 100
   if win:
     outcome = "exceptional" if rng.random() < EXCEPTIONAL[d] else "success"
@@ -197,5 +245,39 @@ def resolve(snapshot, archive, rng=random):
   if rng.random() < (0, .035, .105)[d] * (1 + extra):
     result["universal"] = 1 + int(d == 2 and rng.random() < .25)
   rolls = sum(rng.random() < (.45, .65, .85)[d] for _ in range(1 + extra))
+  result["crystals"] = rolls * rng.randint(*((1, 1), (1, 2), (2, 3))[d])
+  return result
+
+
+def resolve_checkpoint(snapshot, archive, rng):
+  """Only new deployments enter this branch. Keep provisional reward rolls isolated."""
+  decision = snapshot["checkpoint"]
+  grade, provisional, lost, rescued = cp.fates(snapshot, rng)
+  result = dict(outcome=grade, provisional=provisional, lost=lost, rescued=rescued, injured=[],
+                buffers=0, universal=0, badge=False, holo=None, crystals=0)
+  if grade == "lethal":
+    result["universal"] = 1
+    return result
+  mission = snapshot["mission"]
+  d = mission["difficulty"]
+  factor = decision["reward_factors"][decision["choice"]]
+
+  def roll(chance):
+    return rng.random() < min(1, chance*factor)
+
+  if grade == "catastrophic":
+    result["injured"] = [rng.choice([i for i in range(3) if i not in lost])]
+  if grade not in ("success", "exceptional"):
+    result["crystals"] = int(grade == "failure" and roll(.15))
+    return result
+  extra = grade == "exceptional"
+  if roll((.15, .30, .44)[d]):
+    result["buffers"] = rng.randint(*snapshot["buffer_range"])
+  result["badge"] = roll((.25, .50, .75)[d])
+  if roll((.10, .20, .25)[d]):
+    result["holo"] = bonus_holo(mission, snapshot["crew"], archive, rng)
+  if rng.random() < (0, .035, .105)[d] * (1 + extra):
+    result["universal"] = 1 + int(d == 2 and rng.random() < .25)
+  rolls = sum(roll((.45, .65, .85)[d]) for _ in range(1 + extra))
   result["crystals"] = rolls * rng.randint(*((1, 1), (1, 2), (2, 3))[d])
   return result
