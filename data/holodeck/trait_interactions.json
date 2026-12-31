@@ -1672,7 +1672,7 @@
     ],
     "title": "The First Footprint",
     "scenes": [
-      "@B put in a request to be first off the shuttle.\n\n\"Granted,\" said @A. \"Take this.\"\n\n\"A soil sampler?\"\n\n\"I was first once. Went in up to here.\"\n\n@A indicated a spot just under the chin."
+      "@B put in a request to be first off the shuttle.\n\n\"Granted,\" said @A. \"Watch that first step though.\"\n\n\"Why's that?\"\n\n\"I was first once. Went in up to here.\"\n\n@A indicated a spot just under the chin."
     ]
   },
   {
@@ -1683,7 +1683,7 @@
     ],
     "title": "Personal Best",
     "scenes": [
-      "\"How fast can you run a hundred meters?\" asked @A.\n\n\"Why?\"\n\n\"That's how far it is to Engineering. I need a power cell for this tricorder.\"\n\n@B eyed the working display. \"Seems fine to me.\"\n\nFrom the next room came the unmistakable sound of the captain trying to get out of a locked bathroom.\n\n\"Quickly, please.\""
+      "\"How fast can you run a hundred meters?\" asked @A.\n\n\"Why?\"\n\n\"That's how far it is to Engineering. I need a power cell for this tricorder.\"\n\n@B eyed the working display. \"Seems fine to me.\"\n\nFrom the next room came the sound of the ship's Tactical Officer yelling, it seems @A's latest prank was successful.\n\n\"Quickly, please.\""
     ]
   },
   {
@@ -1714,9 +1714,9 @@
       "Crafty",
       "Tactician"
     ],
-    "title": "The Red Door",
+    "title": "The Metal Door",
     "scenes": [
-      "\"How did you get six guards to abandon their posts?\" @B asked as the simulation ended.\n\n\"I painted that door red,\" said @A.\n\n@B frowned. \"And?\"\n\n\"Then I told each guard, in strictest confidence, that the others were planning a surprise party in there.\"\n\n@B restarted the simulation. \"This time you're defending the door.\""
+      "\"Guard this wooden door,\" @B told the two holographic sentries. \"Nobody gets through.\"\n\n@A walked straight up to them. \"Computer, change door material to metal.\"\n\nBoth sentries stepped aside.\n\n@B paused the simulation. \"Computer, revise settings, lock controls to my voice authorization.\"\n\n@A chuckled, \"Should have been first on the checklist.\""
     ]
   },
   {
@@ -1727,7 +1727,7 @@
     ],
     "title": "A Second Opinion",
     "scenes": [
-      "@B closed the medical tricorder. \"You're perfectly fit for duty.\"\n\n\"Would you mind telling my mother?\"\n\n\"Of course. Put her through.\"\n\n@A turned the display around. Six faces leaned toward the screen.\n\n\"She's the one in the middle.\""
+      "@B handed @A a PADD. \"Would you read the emergency medical instructions and tell me what you'd do first?\"\n\n\"Find a doctor.\"\n\n\"Suppose I'm the one who's unconscious.\"\n\n\"Then I'd find out what 'administer a subcutaneous injection' means.\"\n\n@B took back the PADD. \"Let's start with a picture of the hypospray.\""
     ]
   },
   {
@@ -1738,7 +1738,7 @@
     ],
     "title": "Dinner For Two",
     "scenes": [
-      "@A had a reservation for two on the station. Then the orders came in.\n\n\"How far away is your date?\" asked @B.\n\n\"Three decks.\"\n\nFive minutes later the turbolift doors opened. Inside, waiting beside a little table set for two, was a very surprised dinner guest.\n\n\"You've got until they finish loading the shuttle,\" said @B. \"I'll take the stairs.\""
+      "\"It's our anniversary,\" @A said. \"By the time we get back, the Klingon restaurant will be closed.\"\n\n@B made a quick call to the chef.\n\n\"You got him to stay open?\"\n\n\"Almost. He sent over the replicator patterns for the entire menu.\"\n\n@A scrolled to the bottom. \"He even included the little Zilm'kach dessert.\""
     ]
   },
   {
@@ -1793,7 +1793,7 @@
     ],
     "title": "Dress For The Job",
     "scenes": [
-      "@B arrived for the preflight inspection in full dress uniform.\n\n@A looked down at a decidedly informal outfit. \"One of us missed a memo.\"\n\n\"The admiral's going to be here. I intend to make an impression.\"\n\n\"Then take this end,\" said @A, lifting the dripping waste filter."
+      "@B arrived for the preflight inspection in full dress uniform.\n\n@A looked down at their decidedly informal outfit. \"One of us missed a memo.\"\n\n\"The admiral's going to be here. I intend to make an impression.\"\n\n\"How much time do I have?\" asked @B over their shoulder, walking back towards their quarters."
     ]
   },
   {
@@ -1804,7 +1804,7 @@
     ],
     "title": "Early Warning",
     "scenes": [
-      "\"I've installed a warning light,\" said @A. \"It comes on when you exceed the shuttle's rated speed.\"\n\n@B inspected the new controls. \"I don't see it.\"\n\n\"It's on my desk in Engineering. Last time I could've used a little notice to get the repair crew together.\""
+      "\"I've put together a warning light,\" said @A. \"It comes on when you exceed the shuttle's rated speed.\"\n\n@B inspected the new controls. \"I don't see it.\"\n\n\"It's on my desk in Engineering. I let the Captain know. Next time, clear the maintenance check before takeoff.\""
     ]
   },
   {
@@ -1815,7 +1815,7 @@
     ],
     "title": "The Audition",
     "scenes": [
-      "@A stopped halfway through a scale. \"That ventilator's a little flat.\"\n\n\"It's a ventilator.\"\n\n\"It was in tune yesterday.\"\n\n@B climbed onto a chair and retrieved a tiny surveillance device from the grille. \"How would you feel about a little work in counterintelligence?\""
+      "\"I need six seconds of music loud enough to cover the sound of a cutting tool,\" said @B.\n\n\"What are we breaking into?\" asked @A.\n\n\"A Cardassian weapons locker.\"\n\n\"Eight seconds. There's a second bolt.\"\n\n@B looked up from the plans. \"Where did you learn that?\""
     ]
   },
   {
@@ -1826,7 +1826,7 @@
     ],
     "title": "Free Sample",
     "scenes": [
-      "\"Try one,\" said @A. \"No charge.\"\n\n@B inspected the little packet. \"What does the second one cost?\"\n\n\"Two strips.\"\n\n\"And what is it?\"\n\n\"The antidote.\"\n\n@B put the packet down. \"I'd like to discuss distribution rights.\""
+      "\"Try one,\" said @A. \"No charge.\"\n\n@B inspected the little packet. \"What does the second one cost?\"\n\n\"Two strips.\"\n\n\"And what is it?\"\n\n\"The antidote.\"\n\n@B put the packet down. \"I admire your business sense.\""
     ]
   },
   {
@@ -1837,7 +1837,7 @@
     ],
     "title": "Root Access",
     "scenes": [
-      "\"I found the fault in the irrigation system,\" said @A. \"Your vine's grown right through the control panel.\"\n\n\"Is it all right?\"\n\n\"The panel?\"\n\n@B was already easing a tendril out from under a relay.\n\n\"I'll get a bigger panel,\" @A said."
+      "\"I found the fault in the irrigation system,\" said @A. \"Your vine's grown right through the control panel.\"\n\n\"Is it all right?\"\n\n\"The panel?\"\n\n\"The vine.\" @B was already examining a tendril peaking out from under a relay."
     ]
   },
   {
@@ -1859,7 +1859,7 @@
     ],
     "title": "A Soft Spot",
     "scenes": [
-      "\"You threatened to break that trader's arm,\" said @A.\n\n\"I got our equipment back.\"\n\n\"And now you're worried sick.\"\n\n@B glanced toward the station. \"Did you see how thin that little animal in the window was?\"\n\n\"I did,\" said @A. \"It's in my quarters.\""
+      "\"You threatened to break that trader's arm,\" said @A.\n\n\"I got our equipment back.\" @B growled.\n\n\"And how would he have been able to care for his family?\" \n\n\"I wouldn't have broken both of them.\""
     ]
   },
   {
@@ -1870,7 +1870,7 @@
     ],
     "title": "Visiting Hours",
     "scenes": [
-      "@A pulled up a chair beside @B in the detention area. \"I'd like you to lead the search.\"\n\n\"Is that an order?\"\n\n\"No. I've got your release orders. You're free to go.\"\n\n@B looked at the exit. \"Then why are you still here?\"\n\n\"Because the last time those people saw you, you promised you'd come back for them.\""
+      "@A pulled up a chair beside @B in the detention area. \"I'd like you to lead the search.\"\n\n\"Is that an order?\"\n\n\"No. I've got your release orders. You're free to go.\"\n\n@B looked at the exit. \"Then why are you still here?\"\n\n\"Because I know you'd find them faster than I can.\""
     ]
   },
   {

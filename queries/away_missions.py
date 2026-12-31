@@ -135,8 +135,6 @@ async def apply_result(db, roster, deployment, result):
   boosted = decision.get("version", 1) >= 5
   if result["holo"]:
     result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
-    if boosted:
-      result["extra_acquisition"] = await roster.receive(db, result["holo"], "away_mission")
   result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
   if boosted and result["badge"]:
     result["extra_badge"] = await grant_badge(db, roster.owner)
@@ -152,6 +150,10 @@ async def apply_result(db, roster, deployment, result):
   if boosted:
     for kind in ("buffers", "crystals"):
       result[kind] = missions.payout_quantity(result[kind])
+  # Apply the minimum after rounding so a guaranteed single Buffer stays single.
+  if decision.get("version", 1) >= 6 and result["outcome"] == "exceptional":
+    minimum = (1, 2, 2)[deployment["mission"]["difficulty"]]
+    result["buffers"] = max(result["buffers"], minimum)
   if result["buffers"]:
     await pattern_buffers.credit(roster.owner, result["buffers"], cursor=db)
   result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)

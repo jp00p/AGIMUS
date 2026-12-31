@@ -13,7 +13,7 @@ TITLES = dict(zip(GRADES, ("Exemplary Operation", "Mission Accomplished", "Compl
 OPEN = 90 * 60
 CLOSE = 105 * 60
 
-VERSION = 5
+VERSION = 6
 CAP = (95, 85, 75)
 # Diminishing returns start ten percentage points below each difficulty cap.
 TAIL = (10, 10, 10)

@@ -143,7 +143,7 @@ async def balance(team):
   for tier, retention in enumerate((1, .33, .10)):
     index = next(k for k, mission in rules.MISSIONS.items() if mission["difficulty"] == tier)
     a = snapshot(replace(team, assignment=index))
-    assert a["checkpoint"]["version"] == 5 and a["checkpoint"]["reward_factors"] == [.80, 1, 1.30]
+    assert a["checkpoint"]["version"] == 6 and a["checkpoint"]["reward_factors"] == [.80, 1, 1.30]
     cap, tail = cp.CAP[tier], cp.TAIL[tier]
     odds = [cp.success_after(rules.BASE[tier], score, cap, tail) for score in range(201)]
     assert odds == sorted(odds) and odds[-1] == cap - .1

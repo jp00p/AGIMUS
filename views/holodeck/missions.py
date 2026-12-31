@@ -647,7 +647,7 @@ async def report(view):
     return view.go(pub.report_label(label), replace(s, concise=concise, page=page))
 
   shortcut = view.go("Away Missions", home(s), PRIMARY) if s.back.kind == "mission_log" else None
-  await report_body(p, view.files, row, concise=concise_mode(view), page=s.page, control=control, shortcut=shortcut)
+  await report_body(p, view.files, row, concise=concise_mode(view), page=s.page, control=control, shortcut=shortcut, reserved=5)
   fit_report(p, 5)
 
 
@@ -686,7 +686,7 @@ async def report_message(row, *, announcement=None, full=False, concise=None, pa
 
   shortcut = discord.ui.Button(label="Report Announcement", url=announcement) if announcement else None
   await report_body(p, files, row, compact=compact, concise=concise, page=page,
-                    control=None if compact else control, shortcut=shortcut)
+                    control=None if compact else control, shortcut=shortcut, reserved=4 if announcement else 0)
   if compact:
     keys = [*row["deployment"]["crew"], row["result"].get("holo")]
     pub.details_controls(p, [k for k in keys if k in CARDS], pub.ViewReport(), pub.OpenHolodeck())
@@ -695,22 +695,22 @@ async def report_message(row, *, announcement=None, full=False, concise=None, pa
   return dict(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
 
 
+def component_count(item):
+  return 1 + sum(component_count(c) for c in item.get("components", ())) + int(bool(item.get("accessory")))
+
+
 def fit_report(panel, reserved):
   """Trim decorative dividers only when nested components would exceed the message budget."""
-  def size(item):
-    return 1 + sum(size(c) for c in item.get("components", ())) + int(bool(item.get("accessory")))
-
   data = panel.to_component_dict()
-  excess = size(data) + reserved - 40
+  excess = component_count(data) + reserved - 40
   if excess <= 0:
     return
-  # Preserve the heading divider, the divider after the decision, and all button rows.
+  # Section accessories identify the boundaries that must retain their dividers.
   for i in range(len(panel.items) - 2, 1, -1):
     item = panel.items[i]
     if not isinstance(item, discord.ui.Separator) or isinstance(panel.items[i+1], discord.ui.ActionRow):
       continue
-    previous = data["components"][i-1]
-    if any("## Checkpoint Choice" in c.get("content", "") for c in previous.get("components", ())):
+    if any(data["components"][n].get("accessory") for n in (i-1, i+1)):
       continue
     panel.remove_item(item)
     excess -= 1
@@ -718,7 +718,7 @@ def fit_report(panel, reserved):
       break
 
 
-async def report_body(p, files, row, *, compact=False, concise=False, page=0, control=None, shortcut=None):
+async def report_body(p, files, row, *, compact=False, concise=False, page=0, control=None, shortcut=None, reserved=0):
   a, result = row["deployment"], row["result"]
   m = a["mission"]
   decision = a.get("checkpoint")
@@ -746,8 +746,9 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
       scene = (event["text"].rstrip() + "\n\n`[Fade To Black]`\n\n"
                '*"Space, the final frontier. These are the voyages..."*')
       section(p, files, "previously_on", "Previously On...",
-              f"## Previously On...\n### Trait Interaction Bonus • {gain:+.1f}%\n"
-              f"**{left}** + **{right}**\n{quote(scene)}\n-# Success before bonus: {before:.1f}%")
+              f"### Previously On...\n**Trait Interaction Bonus • {gain:+.1f}%**\n"
+              f"**{left}** + **{right}**")
+      p.add_notices(f"{quote(scene)}\n\n-# Success before bonus: {before:.1f}%")
     if not compact:
       mission_context(p, files, a)
       if not concise:
@@ -789,15 +790,31 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
     p.add_notices("\n".join(crew))
   else:
     p.add_text(status_text(result))
+  materials = loot(result)
+  inline = False
   if result["holo"]:
     key = result["holo"]
-    card = await art.render(art.single, key, None, "recruited")
-    files.append(pub.file(card, "recruited.png"))
-    p.add_notices("### Recruited")
-    pub.gallery(p, name(key), "recruited.png")
     copies = " ×2" if result.get("extra_acquisition") else ""
-    p.add_text(f"**{name(key)}**{copies} • {result['acquisition']['label']}")
-  materials = loot(result)
+    label = result["acquisition"]["label"]
+    # Reserve navigation, the controls row and materials before rendering a full card.
+    controls = 7 if compact else reserved + (3 + int(shortcut is not None) if control else 0)
+    card_cost = 4 if compact else 2
+    required = component_count(p.to_component_dict()) + controls + card_cost + (2 if materials else 0)
+    inline = required > 40 or len(files) >= 10
+    if inline:
+      card = CARDS[key]
+      line = (f"* **{name(key)}**{copies} • `{rarity_label(card['rarity'])}` • {card['series']} • "
+              f"{label} • {card['traits'].replace(' | ', ' / ')}")
+      p.items[-1].content += f"\n### Recruited\n{line}"
+    else:
+      card = await art.render(art.single, key, None, "recruited")
+      files.append(pub.file(card, "recruited.png"))
+      if compact:
+        p.add_notices("### Recruited")
+      else:
+        p.items[-1].content += "\n### Recruited"
+      pub.gallery(p, name(key), "recruited.png")
+      p.add_text(f"**{name(key)}**{copies} • {label}")
   reward_text = None
   if materials or not result["holo"]:
     heading = "Commemorative Honor" if result["outcome"] == "lethal" else "Recovered Materials"
@@ -811,20 +828,36 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
       units(child) for child in item.get("components", ()))
 
   buttons = [control("Full" if concise else "Concise", not concise, 0)] if control else []
-  if opening is not None and units(p.to_component_dict()) > 4000:
+  # Reserve the line break between the recruitment caption and materials.
+  limit = 3999 if result["holo"] and reward_text is not None else 4000
+  if opening is not None and units(p.to_component_dict()) > limit:
     # Keep sections and crew visible on both pages. Repeat rewards when space permits.
+    total = units(p.to_component_dict())
+    both_over = total - max(units(part.to_component_dict()) for part in (opening, ending)) > limit
     hidden = opening if page else ending
     position = p.items.index(hidden)
     p.remove_item(hidden)
     if isinstance(p.items[position-1], discord.ui.Separator):
       p.remove_item(p.items[position-1])
-    if reward_text is not None and units(p.to_component_dict()) > 4000:
-      destination = "Previous" if page else "Next"
-      reward_text.content = f"-# See {destination} for recovered materials."
+    if reward_text is not None and units(p.to_component_dict()) > limit:
+      if both_over:
+        title, *lines = reward_text.content.splitlines()
+        split = (len(lines) + 1) // 2
+        portion = lines[split:] if page else lines[:split]
+        reward_text.content = f"{title} • {page + 1}/2\n" + "\n".join(portion)
+      else:
+        destination = "Previous" if page else "Next"
+        reward_text.content = f"-# See {destination} for recovered materials."
     if control:
       buttons.append(control("Previous" if page else "Next", False, 0 if page else 1))
+  footer_cost = reserved + 2 + len(buttons) + int(shortcut is not None)
+  if result["holo"] and reward_text is not None and component_count(p.to_component_dict()) + footer_cost > 40:
+    caption, divider = p.items[-3:-1]
+    caption.content += "\n" + reward_text.content
+    p.remove_item(divider)
+    p.remove_item(reward_text)
   if shortcut is not None:
-    p.add_row(shortcut)
+    buttons.insert(0, shortcut)
   if buttons:
     p.add_row(*buttons)
 

@@ -422,16 +422,18 @@ def checkpoint_rewards(snapshot, result, owned, rng):
     return result
 
   boost = 1.2 if decision["version"] >= 5 else 1.0
-  factor = decision["reward_factors"][route] * boost
+  factor = decision["reward_factors"][route]
 
   def roll(chance):
-    return rng.random() < min(1, chance * factor)
+    return rng.random() < min(1, chance * factor * boost)
 
   extra = grade == "exceptional"
   current = decision["version"] >= 4
   result["buffers"] = int(roll((V4_BUFFERS if current else BUFFER_CHANCES)[d]))
   result["badge"] = roll(BADGE_CHANCES[d])
-  if roll((V4_RECRUITS if current else RECRUIT_CHANCES)[d] + (.05 if extra else 0)):
+  # Recruitment follows the checkpoint modifier alone, including the exemplary bonus.
+  recruitment = (V4_RECRUITS if current else RECRUIT_CHANCES)[d] + (.05 if extra else 0)
+  if rng.random() < min(1, recruitment * factor):
     result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng, missing_weight=4)
   for _ in range(1 + extra):
     if roll(CRYSTAL_CHANCES[d]):
@@ -447,8 +449,7 @@ def supplemental_recruit(snapshot, result, roster, rng):
   size = sum(k in CARDS and CARDS[k]["rarity"] in BONUS and roster.count(k) > 0 for k in roster.copies)
   current = decision["version"] >= 4
   weight = 1 / (1 + (size / 180) ** 2) if current else 1 / (1 + (size / 350) ** 3)
-  chance = .24 if decision["version"] >= 5 else .20
-  if rng.random() >= chance * weight * decision["reward_factors"][decision["choice"]]:
+  if rng.random() >= .20 * weight * decision["reward_factors"][decision["choice"]]:
     return
   blocked = {family(k) for k in snapshot["crew"]}
   pool = RECRUITS[snapshot["mission"]["discipline"]]["Common"]
