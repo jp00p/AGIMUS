@@ -1265,6 +1265,13 @@
             "memoryalpha": "The_Dauphin_(episode)",
             "podcasts": [
                 {
+                    "airdate": "2026.12.28",
+                    "episode": "PopKop KaPop X",
+                    "link": "https://shows.acast.com/the-greatest-generation/episodes/tng-s2e10",
+                    "order": 657,
+                    "title": "The Greatest Generation"
+                },
+                {
                     "airdate": "2016.05.25",
                     "episode": "Wesley's Chick Magnet",
                     "link": "https://shows.acast.com/the-greatest-generation/episodes/69f1194c7beb812869811433",
