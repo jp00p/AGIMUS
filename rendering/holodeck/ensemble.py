@@ -61,7 +61,8 @@ def render(cast, title, owner, canvas, caption):
       cap, target = round(.8 * cap), round(.8 * target)
     figure = ImageOps.contain(source, (cap, target), Image.Resampling.LANCZOS)
     airborne = hovering(key)
-    top = feet-figure.height - (round(120*scale) if airborne else 0)
+    lift = 48 if key == "troi_night_terrors_crew" else 120
+    top = feet-figure.height - (round(lift*scale) if airborne else 0)
     figures.append((depth, cx, top, feet, figure, airborne))
     caption(im, cx+44, stride, role, key, color, column > 0)
   # Composite rear stations first. Keep the glow clear of the floor.

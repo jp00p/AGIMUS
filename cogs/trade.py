@@ -445,8 +445,13 @@ class Trade(commands.Cog):
     if requestor_user and requestor_user.get("receive_notifications"):
       try:
         dm_embed = success_embed.copy()
-        # The receipt can reuse the posted image without uploading a second copy.
-        dm_embed.set_image(url=message.attachments[0].url)
+        # An upload used by an embed can be absent from the returned attachment list.
+        image_url = next((a.url for a in message.attachments if a.filename == "trade_successful.jpg"), None)
+        if not image_url:
+          image_url = next((e.image.url for e in message.embeds
+                            if e.image and e.image.url and e.image.url.startswith("https://")), None)
+        # A DM cannot reference the public message's attachment:// filename.
+        dm_embed.set_image(url=image_url)
         dm_embed.add_field(name="View Confirmation", value=message.jump_url, inline=False)
         dm_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages, or use the toggles below..")
         await send_notification(requestor, "badge_trade", embed=dm_embed)

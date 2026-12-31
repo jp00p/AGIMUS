@@ -191,6 +191,9 @@ def standing_height(key, image):
   height = VARIANTS.get(key, HEIGHTS.get(family(key), 176))
   if key in POSE_SCALE:
     return round(height * POSE_SCALE[key])
+  # Troi floats at full humanoid scale. Only the ground offset changes.
+  if key == "troi_night_terrors_crew":
+    return height
   if hovering(key) or image.width > image.height * .87:
     return None
   return height

@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 
 import discord
@@ -241,15 +242,46 @@ class Admin(commands.Cog):
     await ctx.defer(ephemeral=True)
     return await badges.grant_founders_bucket(private_response(ctx), ctx.guild, dry_run)
 
-  @admin_group.command(name="complete_mission", description="Resolve an active Away Mission immediately with normal odds and rewards.")
-  @option("user", str, description="Choose a member with an active Away Mission.", autocomplete=holodeck.mission_choices)
-  @commands.check(admin_access.authorized)
-  async def complete_mission(self, ctx, user: str):
+  if os.getenv("AGIMUS_MISSION_TESTING") == "1":
+    @admin_group.command(name="clear_recovery", description="Clear all Away Mission rest and injury cooldowns for a member.")
+    @option("user", discord.Member, description="Member whose resting and injured Holos should return to duty.")
+    @commands.check(admin_access.authorized)
+    async def clear_recovery(self, ctx, user: discord.Member):
+      await member_action(ctx, user, lambda: holodeck.clear_recovery(str(user.id)))
+
+    @admin_group.command(name="trigger_checkpoint", description="Advance an active Away Mission to its checkpoint.")
+    @option("user", str, description="Choose a member with an active Away Mission.", autocomplete=holodeck.checkpoint_choices)
+    @option("checkpoint", str, choices=["Safe", "Moderate", "Risky"], required=False,
+            description="Set the checkpoint decision, replacing any saved choice on completion.")
+    @option("trait_interaction", bool, required=False,
+            description="Force an eligible trait scene or suppress it. Omit to keep the launch roll.")
+    @commands.check(admin_access.authorized)
+    async def trigger_checkpoint(self, ctx, user: str, checkpoint=None, trait_interaction=None):
+      await self.mission_action(ctx, user, holodeck.trigger_checkpoint, checkpoint, trait_interaction)
+
+    @admin_group.command(name="complete_mission", description="Settle an active Away Mission immediately. Overrides affect real inventory.")
+    @option("user", str, description="Choose a member with an active Away Mission.", autocomplete=holodeck.mission_choices)
+    @option("injury", bool, description="Force or prevent one injury. Omit for normal odds.", required=False)
+    @option("deaths", int, description="Exact number of permanent Holo losses. Omit for normal odds.", min_value=0, max_value=3, required=False)
+    @option("recruitment", bool, description="Force or prevent a recruit. Omit for normal odds.", required=False)
+    @option("checkpoint", str, choices=["Safe", "Moderate", "Risky"], required=False,
+            description="Set the checkpoint decision, replacing any saved choice on completion.")
+    @option("trait_interaction", bool, required=False,
+            description="Force an eligible trait scene or suppress it. Omit to keep the launch roll.")
+    @commands.check(admin_access.authorized)
+    async def complete_mission(self, ctx, user: str, injury=None, deaths=None, recruitment=None,
+                               checkpoint=None, trait_interaction=None):
+      overrides = {k: v for k, v in dict(
+        injury=injury, deaths=deaths, recruitment=recruitment, checkpoint=checkpoint,
+        trait_interaction=trait_interaction).items() if v is not None}
+      await self.mission_action(ctx, user, holodeck.complete_mission, overrides)
+
+  async def mission_action(self, ctx, user, action, *args):
     owner, _, mission = user.partition(":")
     member = ctx.guild.get_member(int(owner)) if owner.isascii() and owner.isdigit() else None
     if not member or not mission.isascii() or not mission.isdigit():
       return await ctx.respond("Choose a member from the active mission list.", ephemeral=True)
-    await member_action(ctx, member, lambda: holodeck.complete_mission(member, int(mission), ctx.author.id))
+    await member_action(ctx, member, lambda: action(member, int(mission), ctx.author.id, *args))
 
   @admin_group.command(name="grant_holo_enhancements", description="Grant Universal Upgrade Units.")
   @option("user", discord.Member, description="Target member.")
@@ -258,6 +290,14 @@ class Admin(commands.Cog):
   async def grant_holo_enhancements(self, ctx, user: discord.Member, amount: int):
     await member_action(ctx, user, lambda: holodeck.grant_enhancements(
       str(user.id), str(ctx.author.id), ctx.interaction.id, amount))
+
+  @admin_group.command(name="grant_random_holos", description="Grant random Holos from To Boldly Go without spending Pattern Buffers.")
+  @option("user", discord.Member, description="Target member.")
+  @option("number", int, description="Number of random Holos to grant.", min_value=1, max_value=100)
+  @commands.check(admin_access.authorized)
+  async def grant_random_holos(self, ctx, user: discord.Member, number: int):
+    await member_action(ctx, user, lambda: holodeck.grant_random_holos(
+      str(user.id), str(ctx.author.id), ctx.interaction.id, number))
 
   @admin_group.command(name="grant_holo", description="Grant copies of a Holo.")
   @option("user", discord.Member, description="Target member.")

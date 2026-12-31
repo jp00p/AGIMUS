@@ -1,5 +1,6 @@
 """Private, owner-serialized collection corrections for Zed Ops."""
 import json
+import os
 
 import discord
 
@@ -47,9 +48,17 @@ async def choices(ctx):
   return [discord.OptionChoice(name=row[-1][:100], value=row[-2]) for row in sorted(matches)[:25]]
 
 
+async def checkpoint_choices(ctx):
+  return await _mission_choices(ctx, "zed_ops trigger_checkpoint")
+
+
 async def mission_choices(ctx):
+  return await _mission_choices(ctx, "zed_ops complete_mission")
+
+
+async def _mission_choices(ctx, command):
   guild = ctx.interaction.guild
-  if not guild or not permitted("zed_ops complete_mission", ctx.interaction.user.id):
+  if not guild or not permitted(command, ctx.interaction.user.id):
     return []
   query = (ctx.value or "").casefold().strip()
   options = []
@@ -65,8 +74,35 @@ async def mission_choices(ctx):
   return options
 
 
-async def complete_mission(member, deployment, actor):
-  await away_missions.settle(member.id, expedited_id=deployment, admin=actor)
+def require_mission_testing():
+  db.require(os.getenv("AGIMUS_MISSION_TESTING") == "1", "Mission testing is disabled.")
+
+
+async def clear_recovery(owner):
+  require_mission_testing()
+  async with xp_transaction() as cursor:
+    await lock_trade_users(cursor, owner)
+    roster = await db.load(cursor, owner)
+    active = [injured for key, (_, injured) in roster.recovery.items() if roster.recovery_until(key)]
+    if not active:
+      return "No active Away Mission cooldowns."
+    roster.recovery.clear()
+    await roster.save(cursor)
+    injured = sum(active)
+    return f"Recovery cleared • Resting: **{len(active) - injured}** • Injured: **{injured}**"
+
+
+async def trigger_checkpoint(member, deployment, actor, checkpoint=None, trait_interaction=None):
+  require_mission_testing()
+  await away_missions.trigger_checkpoint(member.id, deployment, actor, checkpoint, trait_interaction)
+  if checkpoint is not None:
+    return f"Checkpoint confirmed • **{checkpoint}**. The mission is still active."
+  return "Checkpoint open for 15 minutes. Open Away Missions to choose a route."
+
+
+async def complete_mission(member, deployment, actor, overrides=None):
+  require_mission_testing()
+  await away_missions.settle(member.id, expedited_id=deployment, admin=actor, overrides=overrides)
   return "Mission complete. The report is available in **Away Missions**."
 
 
@@ -125,9 +161,13 @@ async def change(owner, actor, interaction_id, action, key, confirm=False, page=
     title = f"**{name(key)}**"
     if action == "inspect":
       prime = r.prime.get(group)
+      seats = [f"{db.lineup_title(t)} • {slot}" for t in sorted(r.teams) if (slot := r.assigned_slot(t, key))]
+      summary = ", ".join(seats[:8]) or "None"
+      if len(seats) > 8:
+        summary += f" and {len(seats)-8} more"
       return (f"{title} • {count} owned • {r.available(key)} requestable\n"
               f"Prime: {name(prime) if prime else 'None'} • Wishlist match: {'Yes' if r.wants(key) else 'No'}\n"
-              f"Bridge: {r.assigned_slot('bridge', key) or 'None'} • Club: {r.assigned_slot('club', key) or 'None'}")
+              f"Assignments: {summary}")
 
     for trade in await queries.active_terms(cursor, owner):
       db.require(not any(line["key"] == key for side in json.loads(trade["terms"]) for line in side),
@@ -151,10 +191,15 @@ async def change(owner, actor, interaction_id, action, key, confirm=False, page=
     impact = f"{title} • Copies: {count} → {count-1}."
     if prime != r.prime.get(group):
       impact += f"\nNew Prime: {name(r.prime[group]) if group in r.prime else 'None'}."
+    changes = []
     for team, previous in before.items():
-      for slot, old, new in zip(db.TEAMS[team], previous, r.lineup(team)):
+      for slot, old, new in zip(db.TEAMS[db.lineup_kind(team)], previous, r.lineup(team)):
         if old != new:
-          impact += f"\n{slot}: {name(new) if new else 'Empty'}"
+          changes.append(f"{db.lineup_title(team)} • {slot}: {name(new) if new else 'Empty'}")
+    if changes:
+      impact += "\n" + "\n".join(changes[:12])
+      if len(changes) > 12:
+        impact += f"\nand {len(changes)-12} more affected positions."
     if not confirm:
       return f"Preview only. {impact}\nRun again with confirm set to True to remove one copy."
     db.require(await queries.delete_copy(cursor, instance, owner, key), "Inventory changed. Review the collection again.")
@@ -163,6 +208,25 @@ async def change(owner, actor, interaction_id, action, key, confirm=False, page=
     await r.log(cursor, "sent", dict(symbol=key, ids=[instance], source="admin", admin=actor,
                                     teams=r.teams, prime=r.prime.get(group), gift=False), receipt)
     return f"Removed one copy. {impact}"
+
+
+async def grant_random_holos(owner, actor, interaction_id, number):
+  db.require(1 <= number <= 100, "Grant between 1 and 100 Holos.")
+  async with xp_transaction() as cursor:
+    await lock_trade_users(cursor, owner)
+    receipt = f"admin:{interaction_id}"
+    db.require(not await queries.has_receipt(cursor, owner, receipt), "Already processed.")
+    roster = await db.load(cursor, owner)
+    prior = len(roster.archive)
+    symbols = []
+    for _ in range(number):
+      key = db.roll("all", roster.archive)
+      await roster.receive(cursor, key, "admin", admin=actor, program="all", batch=str(interaction_id))
+      symbols.append(key)
+    await roster.save(cursor)
+    await roster.log(cursor, "admin_grant", dict(admin=actor, program="all", copies=number, symbols=symbols), receipt)
+    return (f"Granted {number} {'Holo' if number == 1 else 'Holos'} from **To Boldly Go**. "
+            f"New to the Lifetime Archive: {len(roster.archive) - prior}.")
 
 
 async def grant_enhancements(owner, actor, interaction_id, amount):

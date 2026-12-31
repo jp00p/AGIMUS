@@ -14,6 +14,7 @@ CATEGORIES = {
   "auto_attach": ("Auto-Attach", "Crystal rules waiting for eligible Badges"),
   "tongo": ("Tongo", "Game cancellations, results, and Liquidation rewards"),
   "buffers": ("Pattern Buffers", "Pattern Buffers earned from XP"),
+  "checkpoint_dms": ("Mission Checkpoints", "Reminders when an away team needs a decision"),
   "mission_dms": ("Away Missions", "Mission reports and announcement links"),
   "achievement_dms": ("Holo Achievements", "Newly earned Holodeck achievements"),
   "alerts": ("Activity Alerts", "Activity notices for designated recipients"),
@@ -21,7 +22,7 @@ CATEGORIES = {
 }
 GROUPS = (
   ("Trading", ("badge_trade", "crystal_trade", "trade_dms")),
-  ("Gameplay", ("auto_attach", "tongo", "buffers", "mission_dms", "achievement_dms")),
+  ("Gameplay", ("auto_attach", "tongo", "buffers", "mission_dms", "checkpoint_dms", "achievement_dms")),
   ("Server", ("alerts", "replies")),
 )
 DM_LABELS = {
@@ -33,11 +34,12 @@ DM_LABELS = {
   "tongo": "Tongo",
   "buffers": "Pattern Buffer",
   "mission_dms": "Away Mission",
+  "checkpoint_dms": "Checkpoint",
   "achievement_dms": "Holo Achievement",
   "alerts": "Activity Alert",
   "replies": "Restricted Reply",
 }
-HOLO = {"trade_dms", "mission_dms", "achievement_dms"}
+HOLO = {"trade_dms", "mission_dms", "checkpoint_dms", "achievement_dms"}
 CUSTOM = CATEGORIES.keys() - HOLO - {"buffers"}
 
 
@@ -51,7 +53,7 @@ async def preferences(owner):
   muted = json.loads(row["muted_dm_types"] or "{}")
   holo = json.loads(row["preferences"] or "{}")
   flags = {key: key not in muted for key in CUSTOM}
-  flags.update(buffers=bool(row["pattern_buffer"]), achievement_dms=bool(row["holo_achievement_dms"]),
+  flags.update(checkpoint_dms=holo.get("checkpoint_dms", True), buffers=bool(row["pattern_buffer"]), achievement_dms=bool(row["holo_achievement_dms"]),
                mission_dms=holo.get("mission_dms", False), trade_dms=holo.get("trade_dms", True))
   return bool(row["receive_notifications"]), flags
 
@@ -89,7 +91,7 @@ async def set_preference(owner, kind, enabled):
       await db.execute("SELECT preferences FROM holo_profiles WHERE owner_id=%s FOR UPDATE", (owner,))
       row = await db.fetchone()
       prefs = json.loads(row["preferences"]) if row else {}
-      for key in ("trade_dms", "mission_dms"):
+      for key in ("trade_dms", "mission_dms", "checkpoint_dms"):
         if kind in ("every", key):
           prefs[key] = enabled
       data = json.dumps(prefs)
