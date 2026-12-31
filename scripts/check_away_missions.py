@@ -159,7 +159,7 @@ async def balance(team):
   for tier, retention in enumerate((1, .33, .10)):
     index = next(k for k, mission in rules.MISSIONS.items() if mission["difficulty"] == tier)
     a = snapshot(replace(team, assignment=index))
-    assert a["checkpoint"]["version"] == 6 and a["checkpoint"]["reward_factors"] == [.80, 1, 1.30]
+    assert a["checkpoint"]["version"] == 7 and a["checkpoint"]["reward_factors"] == [.80, 1, 1.30]
     cap, tail = cp.CAP[tier], cp.TAIL[tier]
     odds = [cp.success_after(rules.BASE[tier], score, cap, tail) for score in range(201)]
     assert odds == sorted(odds) and odds[-1] == cap - .1
@@ -185,6 +185,15 @@ async def balance(team):
     for route in range(3):
       trial = deepcopy(a)
       cp.commit(trial, route, "selected")
+      if tier == 0:
+        for grade in cp.GRADES:
+          with patch.object(cp, "fates", return_value=(grade, grade, [], None)):
+            rng = Random(1)
+            rng.random = lambda: 0.0
+            payout = rules.resolve(trial, ROSTER.copies, rng)
+            assert payout["universal"] == 0
+            if grade == "lethal":
+              assert payout["buffers"] in (2, 3)
       for grade, minimum in rules.MIN_ITEMS.items():
         rng = Random(194)
         with patch.object(cp, "fates", return_value=(grade, grade, [], None)):

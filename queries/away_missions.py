@@ -132,7 +132,8 @@ async def apply_result(db, roster, deployment, result):
                                       prime=roster.prime.get(family(key)), teams=roster.teams))
   roster.universal_enhancements += result["universal"]
   decision = deployment.get("checkpoint", {})
-  boosted = decision.get("version", 1) >= 5
+  version = decision.get("version", 1)
+  boosted = version >= 5 and (version < 7 or deployment["mission"]["difficulty"] != 0)
   if result["holo"]:
     result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
   result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
