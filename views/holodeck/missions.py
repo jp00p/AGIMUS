@@ -710,6 +710,8 @@ def fit_report(panel, reserved):
     item = panel.items[i]
     if not isinstance(item, discord.ui.Separator) or isinstance(panel.items[i+1], discord.ui.ActionRow):
       continue
+    if data["components"][i+1].get("content", "").startswith("### Recruited"):
+      continue
     if any(data["components"][n].get("accessory") for n in (i-1, i+1)):
       continue
     panel.remove_item(item)
@@ -798,21 +800,18 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
     label = result["acquisition"]["label"]
     # Reserve navigation, the controls row and materials before rendering a full card.
     controls = 7 if compact else reserved + (3 + int(shortcut is not None) if control else 0)
-    card_cost = 4 if compact else 2
+    card_cost = 4  # Divider, heading, gallery and caption.
     required = component_count(p.to_component_dict()) + controls + card_cost + (2 if materials else 0)
     inline = required > 40 or len(files) >= 10
     if inline:
       card = CARDS[key]
       line = (f"* **{name(key)}**{copies} • `{rarity_label(card['rarity'])}` • {card['series']} • "
               f"{label} • {card['traits'].replace(' | ', ' / ')}")
-      p.items[-1].content += f"\n### Recruited\n{line}"
+      p.add_notices(f"### Recruited\n{line}")
     else:
       card = await art.render(art.single, key, None, "recruited")
       files.append(pub.file(card, "recruited.png"))
-      if compact:
-        p.add_notices("### Recruited")
-      else:
-        p.items[-1].content += "\n### Recruited"
+      p.add_notices("### Recruited")
       pub.gallery(p, name(key), "recruited.png")
       p.add_text(f"**{name(key)}**{copies} • {label}")
   reward_text = None

@@ -48,6 +48,11 @@ def check(view, files, label=""):
     parts = data[0]["components"]
     idx = next(i for i, part in enumerate(parts) if "Success Probability:" in part.get("content", ""))
     assert [v["type"] for v in parts[idx-2:idx]] == [12, 14]
+  for panel in data:
+    parts = panel.get("components", [])
+    for i, part in enumerate(parts):
+      if "### Recruited" in part.get("content", ""):
+        assert part["content"].startswith("### Recruited") and i and parts[i-1]["type"] == 14
   count = sum(map(size, data))
   texts = [c.content for c in view.walk_children() if isinstance(c, discord.ui.TextDisplay)]
   text = "\n".join(texts)
