@@ -63,8 +63,13 @@ async def staging(view, team):
   await view.picture("Away team on the transporter pad", lineup, team.crew, ROLES, gains)
 
 
-def marker(traits):
-  return ("⬜", "☑️", "✅")[min(2, len(traits))]
+def position_traits(mission, slot, traits):
+  specialty = rules.specialty(mission, slot)
+  return " • ".join(f"★ {trait}" if trait == specialty else trait for trait in traits)
+
+
+def marker(mission, slot, key):
+  return ("⬜", "☑️", "✅")[min(2, rules.match_count(mission, slot, key))]
 
 
 def warning(roster, key):
@@ -141,11 +146,15 @@ async def settings(view):
     style = discord.ButtonStyle.success if enabled else discord.ButtonStyle.secondary
     return view.go(f"{label} {'On' if enabled else 'Off'}", change, style)
 
-  p.add_text("### Interactive Checkpoints\nChoose a route 90 minutes after launch. "
+  p.add_text("### Holodeck Safeties Default\nOn limits new away teams to non-Favorite duplicates. "
+             "Off allows Favorites and last copies, which can be permanently lost. "
+             "You can change safeties for any individual mission.")
+  p.add_row(toggle("mission_safeties", "Holodeck Safeties Default"))
+  p.add_notices("### Interactive Checkpoints\nChoose a route 90 minutes after launch. "
              "If you don't respond within 15 minutes, your team follows Moderate. Changes apply to future missions.")
   p.add_row(toggle("checkpoints", "Checkpoints"))
-  p.add_notices("### DM Reminders\nSend a reminder when a decision is ready. Your server notification preferences still apply.")
-  p.add_row(toggle("checkpoint_dms", "DM Reminders"))
+  p.add_notices("### Checkpoint DMs\nSend a reminder via DM when a decision is ready. Your server notification preferences still apply.")
+  p.add_row(toggle("checkpoint_dms", "Checkpoint DMs"))
   p.add_notices("### Concise by Default\nHide story passages when opening private checkpoints and reports, including DMs. "
                 "Sections and results stay visible. Select Full to read the story.")
   p.add_row(toggle("concise_missions", "Concise by Default"))
@@ -377,8 +386,11 @@ async def orders(view):
     p.add_section(discord.ui.TextDisplay(text),
                   accessory=discord.ui.Thumbnail(url=f"attachment://{filename}", description=discipline))
   options = [option(n, MISSIONS[n]["title"], DISCIPLINES[MISSIONS[n]["discipline"]]) for n in ids]
-  view.choose("Select an Assignment", options, lambda n: s.child("mission_team", deployment=Team(day, int(n))),
-              remember=False)
+  def select_assignment(value):
+    team = Team(day, int(value), safe=view.r.mission_safeties)
+    return s.child("mission_team", deployment=team)
+
+  view.choose("Select an Assignment", options, select_assignment, remember=False)
 
 
 def match_legend(view, markers, *extras):
@@ -391,13 +403,13 @@ def team_text(roster, team):
   rows = []
   for i, key in enumerate(team.crew):
     if not key:
-      rows.append(f"**{ROLES[i]}**: Select a crewmember\n{' • '.join(m['roles'][i])}")
+      rows.append(f"**{ROLES[i]}**: Select a crewmember\n{position_traits(m, i, m['roles'][i])}")
       continue
     matches = rules.matches(m, i, key)
     traits = matches or ["No matching traits"]
     bonus = f" • {m['bonus']} bonus" if m["bonus"] in rules.TRAITS[key] else ""
     rows.append(f"**{ROLES[i]}**: {name(key)} • `{rarity_label(CARDS[key]['rarity'])}`{warning(roster, key)}\n"
-                f"{marker(matches)} {' • '.join(traits)}{bonus} • +{rules.points(m, i, key)} pts")
+                f"{marker(m, i, key)} {position_traits(m, i, traits)}{bonus} • +{rules.points(m, i, key)} pts")
   return "\n\n".join(rows)
 
 
@@ -429,7 +441,7 @@ async def team_screen(view):
   if active:
     status += f"\n\n-# Recovering Variants: {len(active)} • Next ready <t:{min(active)}:R>"
   p.add_text(status)
-  match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
+  match_legend(view, (marker(t.mission, i, k) for i, k in enumerate(t.crew) if k))
   full = all(t.crew)
   suggested = None if full else rules.recommend(r, t)
   p.add_row(*(view.go(("Change " if t.crew[i] else "Choose ") + role,
@@ -464,7 +476,7 @@ async def team_screen(view):
 async def safety(view):
   p, s = view.panel, view.s
   pub.heading(p, "Disable Safety Protocols?")
-  p.add_text(SAFETY + "\n\nThis applies to this deployment only. Future missions will reset with safeties on.")
+  p.add_text(SAFETY + "\n\nThis applies to this deployment only. New missions use your default from Mission Settings.")
   p.add_row(view.go("Disable for This Mission", replace(s.back, deployment=replace(s.deployment, safe=False)), DANGER))
 
 
@@ -473,7 +485,8 @@ async def pick(view):
   t, i = s.deployment, s.qty
   m = t.mission
   pub.heading(p, f"Choose {ROLES[i]}")
-  info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {' • '.join(m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
+  info = (f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n**Position Traits:** {position_traits(m, i, m['roles'][i])}\n**Bonus Trait:** {m['bonus']}"
+          "\n-# ★ Specialty counts as two matches. 1 match +3 pts • 2 matches +8 pts • 3 or more +13 pts. The bonus trait scores separately."
           f"\n\n{'Non-Favorite duplicates only' if t.safe else '⚠️ Last copies and Favorites eligible'} • Other assigned characters are excluded.")
   p.add_text(info)
   keys = [k for k in rules.candidates(r, t, i) if s.accepts(k)]
@@ -489,7 +502,7 @@ async def pick(view):
   here = keys[page*20:page*20+20]
   if here:
     view.match_count = len(keys)
-    markers = {k: marker(rules.matches(m, i, k)) for k in here}
+    markers = {k: marker(m, i, k) for k in here}
     counts = {k: r.count(k) for k in here}
     favorites = set(here).intersection(r.favorites)
     extras = ["👑 Favorite."] if favorites else []
@@ -505,8 +518,8 @@ async def pick(view):
     count = "⚠️ Last Copy" if r.count(k) == 1 else f"{r.count(k)} copies"
     if k in r.favorites:
       count = "👑 Favorite • " + count
-    detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {' • '.join(traits) or 'No matching traits'}"
-    options.append(option(k, f"{marker(traits)} {name(k)} • +{rules.points(m, i, k)} pts", detail, k == t.crew[i]))
+    detail = f"{rarity_label(CARDS[k]['rarity'])} • {count} • {position_traits(m, i, traits) or 'No matching traits'}"
+    options.append(option(k, f"{marker(m, i, k)} {name(k)} • +{rules.points(m, i, k)} pts", detail, k == t.crew[i]))
   modes = {"all": "All Eligible", "traits": "Matching Traits"}
   if not t.safe:
     modes["non_favorites"] = "Non-Favorites"
@@ -748,9 +761,9 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
       scene = (event["text"].rstrip() + "\n\n`[Fade To Black]`\n\n"
                '*"Space, the final frontier. These are the voyages..."*')
       section(p, files, "previously_on", "Previously On...",
-              f"### Previously On...\n**Trait Interaction Bonus • {gain:+.1f}%**\n"
+              f"## Previously On...\n### Trait Interaction Bonus • {gain:+.1f}%\n"
               f"**{left}** + **{right}**")
-      p.add_notices(f"{quote(scene)}\n\n-# Success before bonus: {before:.1f}%")
+      p.add_notices(f"{quote(scene)}\n-# Success before bonus: {before:.1f}%")
     if not compact:
       mission_context(p, files, a)
       if not concise:

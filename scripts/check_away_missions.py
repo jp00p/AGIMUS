@@ -145,6 +145,17 @@ async def balance(team):
   from math import isclose
   from random import Random
 
+  role_sets = set()
+  for mission in rules.MISSIONS.values():
+    assert len(mission["roles"]) == 3
+    assigned = set()
+    for role in mission["roles"]:
+      traits = frozenset(role)
+      assert len(role) == len(traits) == 4 and traits <= rules.BONUS_TRAITS
+      assert traits not in role_sets and traits.isdisjoint(assigned)
+      assert traits.isdisjoint(mission["bonuses"])
+      role_sets.add(traits)
+      assigned.update(traits)
   for tier, retention in enumerate((1, .33, .10)):
     index = next(k for k, mission in rules.MISSIONS.items() if mission["difficulty"] == tier)
     a = snapshot(replace(team, assignment=index))
