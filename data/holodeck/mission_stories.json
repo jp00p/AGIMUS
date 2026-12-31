@@ -55,19 +55,22 @@
     "discipline": 0,
     "roles": [
       [
-        "Veteran",
+        "Hunter",
+        "Investigator",
         "Explorer",
-        "Investigator"
+        "Resourceful"
       ],
       [
+        "Geologist",
+        "Navigator",
         "Pilot",
-        "Survivalist",
-        "Navigator"
+        "Jury Rigger"
       ],
       [
-        "Resourceful",
-        "Caregiver",
-        "Engineer"
+        "Athlete",
+        "Nurse",
+        "Transporter Specialist",
+        "Protective"
       ]
     ],
     "bonus": "Displaced",
@@ -134,19 +137,22 @@
     "discipline": 0,
     "roles": [
       [
-        "Tactician",
-        "Investigator",
-        "Security"
+        "Veteran",
+        "Security",
+        "Loyal",
+        "Diplomat"
       ],
       [
+        "Constable",
+        "Interrogator",
         "Undercover Operative",
-        "Cyberneticist",
-        "Saboteur"
+        "Tactician"
       ],
       [
-        "Explorer",
-        "Engineer",
-        "Crafty"
+        "Counselor",
+        "Communicator",
+        "Empath",
+        "Civilian"
       ]
     ],
     "bonus": "Hologram",
@@ -213,19 +219,22 @@
     "discipline": 0,
     "roles": [
       [
-        "Caregiver",
-        "Inspiring",
-        "Counselor"
-      ],
-      [
         "Physician",
-        "Scientist",
-        "Telepath"
+        "Communicator",
+        "Counselor",
+        "Empath"
       ],
       [
-        "Resourceful",
+        "Exobiology",
+        "Telepath",
+        "Scientist",
+        "Investigator"
+      ],
+      [
         "Musician",
-        "Educator"
+        "Educator",
+        "Nurse",
+        "Playful"
       ]
     ],
     "bonus": "Veteran",
@@ -292,19 +301,22 @@
     "discipline": 0,
     "roles": [
       [
-        "Pilot",
-        "Communicator",
-        "Tactician"
+        "Navigator",
+        "Tactician",
+        "Maverick",
+        "Communicator"
       ],
       [
         "Engineer",
-        "Jury Rigger",
+        "Warp Theorist",
+        "Astrophysicist",
         "Innovator"
       ],
       [
-        "Survivalist",
-        "Caregiver",
-        "Navigator"
+        "Jury Rigger",
+        "Athlete",
+        "Desperate",
+        "Resourceful"
       ]
     ],
     "bonus": "Merchant",
@@ -371,16 +383,19 @@
     "discipline": 1,
     "roles": [
       [
+        "Botanist",
+        "Explorer",
         "Investigator",
-        "Inspiring",
-        "Resourceful"
+        "Educator"
       ],
       [
+        "Exomycologist",
         "Exobiology",
-        "Scientist",
+        "Geneticist",
         "Physician"
       ],
       [
+        "Gardener",
         "Engineer",
         "Jury Rigger",
         "Survivalist"
@@ -450,19 +465,22 @@
     "discipline": 1,
     "roles": [
       [
-        "Explorer",
-        "Diplomat",
-        "Scientist"
+        "Civilian",
+        "Botanist",
+        "Politician",
+        "Gardener"
       ],
       [
         "Astrophysicist",
-        "Investigator",
-        "Pilot"
+        "Pilot",
+        "Navigator",
+        "Engineer"
       ],
       [
-        "Resourceful",
         "Innovator",
-        "Gardener"
+        "Automated Unit",
+        "Resourceful",
+        "Geologist"
       ]
     ],
     "bonus": "Caregiver",
@@ -529,18 +547,21 @@
     "discipline": 1,
     "roles": [
       [
-        "Investigator",
-        "Communicator",
-        "Maverick"
-      ],
-      [
         "Musician",
-        "Astrophysicist",
-        "Scientist"
+        "Communicator",
+        "Cultural Figure",
+        "Explorer"
       ],
       [
-        "Explorer",
+        "Astrophysicist",
+        "Scientist",
+        "Prodigy",
+        "Navigator"
+      ],
+      [
         "Cyberneticist",
+        "Linguist",
+        "Holographer",
         "Engineer"
       ]
     ],
@@ -608,18 +629,21 @@
     "discipline": 1,
     "roles": [
       [
-        "Caregiver",
-        "Explorer",
-        "Diplomat"
+        "Xenoanthropology",
+        "Scientist",
+        "Diplomat",
+        "Caregiver"
       ],
       [
         "Exobiology",
-        "Scientist",
+        "Hunter",
+        "Telepath",
         "Investigator"
       ],
       [
-        "Resourceful",
         "Pilot",
+        "Navigator",
+        "Athlete",
         "Survivalist"
       ]
     ],
@@ -687,19 +711,22 @@
     "discipline": 2,
     "roles": [
       [
-        "Veteran",
-        "Innovator",
-        "Explorer"
+        "Investigator",
+        "Hunter",
+        "Protective",
+        "Veteran"
       ],
       [
+        "Geologist",
         "Engineer",
-        "Jury Rigger",
-        "Cyberneticist"
+        "Musician",
+        "Navigator"
       ],
       [
-        "Resourceful",
-        "Historian",
-        "Educator"
+        "Educator",
+        "Nurse",
+        "Counselor",
+        "Caregiver"
       ]
     ],
     "bonus": "Scientist",
@@ -809,19 +836,22 @@
     "discipline": 2,
     "roles": [
       [
+        "Cultural Figure",
+        "Artist",
         "Communicator",
-        "Investigator",
         "Educator"
       ],
       [
-        "Musician",
+        "Transporter Specialist",
+        "Engineer",
         "Innovator",
-        "Engineer"
+        "Quantum Mechanics"
       ],
       [
-        "Caregiver",
-        "Resourceful",
-        "Artist"
+        "Physician",
+        "Holographer",
+        "Cyberneticist",
+        "Prodigy"
       ]
     ],
     "bonus": "Hologram",
@@ -937,18 +967,21 @@
     "roles": [
       [
         "Survivalist",
-        "Tactician",
-        "Scientist"
+        "Caregiver",
+        "Historian",
+        "Civilian"
       ],
       [
-        "Engineer",
+        "Jury Rigger",
         "Innovator",
-        "Astrophysicist"
+        "Theoretical Engineer",
+        "Resourceful"
       ],
       [
-        "Pilot",
-        "Resourceful",
-        "Investigator"
+        "Geneticist",
+        "Physician",
+        "Nurse",
+        "Exobiology"
       ]
     ],
     "bonus": "Explorer",
@@ -1069,19 +1102,22 @@
     "discipline": 2,
     "roles": [
       [
-        "Investigator",
-        "Veteran",
+        "Constable",
+        "Merchant",
+        "Civilian",
         "Security"
       ],
       [
         "Cyberneticist",
+        "Automated Unit",
         "Engineer",
-        "Innovator"
+        "Prodigy"
       ],
       [
-        "Explorer",
+        "Courier",
+        "Smuggler",
         "Crafty",
-        "Jury Rigger"
+        "Thief"
       ]
     ],
     "bonus": "Android",
@@ -1190,19 +1226,22 @@
     "discipline": 3,
     "roles": [
       [
-        "Diplomat",
-        "Communicator",
-        "Politician"
+        "Advocate",
+        "Bajoran",
+        "Politician",
+        "Diplomat"
       ],
       [
         "Investigator",
-        "Scientist",
-        "Merchant"
+        "Pilot",
+        "Tactician",
+        "Marksman"
       ],
       [
-        "Resourceful",
-        "Innovator",
-        "Counselor"
+        "Historian",
+        "Writer",
+        "Communicator",
+        "Security"
       ]
     ],
     "bonus": "Survivalist",
@@ -1311,19 +1350,22 @@
     "discipline": 3,
     "roles": [
       [
-        "Cultural Figure",
-        "Diplomat",
+        "Educator",
+        "Advocate",
+        "Investigator",
         "Ambassador"
       ],
       [
-        "Chef",
-        "Physician",
-        "Exobiology"
+        "Navigator",
+        "Maverick",
+        "Hologram",
+        "Prodigy"
       ],
       [
+        "Counselor",
+        "Empath",
         "Caregiver",
-        "Communicator",
-        "Empath"
+        "Rookie"
       ]
     ],
     "bonus": "Festive",
@@ -1426,19 +1468,22 @@
     "discipline": 3,
     "roles": [
       [
-        "Inspiring",
+        "Spiritual",
         "Diplomat",
-        "Spiritual"
+        "Loyal",
+        "Displaced"
       ],
       [
+        "Historian",
+        "Musician",
         "Cultural Figure",
-        "Artist",
-        "Musician"
+        "Writer"
       ],
       [
-        "Crafty",
-        "Counselor",
-        "Historian"
+        "Engineer",
+        "Communicator",
+        "Artist",
+        "Festive"
       ]
     ],
     "bonus": "Politician",
@@ -1541,19 +1586,22 @@
     "discipline": 3,
     "roles": [
       [
-        "Caregiver",
+        "Ambassador",
         "Counselor",
-        "Ambassador"
+        "Empath",
+        "Caregiver"
       ],
       [
-        "Investigator",
+        "Linguist",
+        "Writer",
+        "Cultural Figure",
+        "Xenoanthropology"
+      ],
+      [
+        "Educator",
         "Telepath",
-        "Writer"
-      ],
-      [
-        "Undercover Operative",
-        "Courier",
-        "Displaced"
+        "Artist",
+        "Communicator"
       ]
     ],
     "bonus": "Romantic",
@@ -1668,19 +1716,22 @@
     "discipline": 0,
     "roles": [
       [
+        "Romulan",
+        "Smuggler",
         "Diplomat",
-        "Veteran",
         "Tactician"
       ],
       [
         "Pilot",
+        "Navigator",
         "Undercover Operative",
-        "Navigator"
+        "Courier"
       ],
       [
-        "Caregiver",
         "Physician",
-        "Security"
+        "Nurse",
+        "Caregiver",
+        "Transporter Specialist"
       ]
     ],
     "bonus": "Displaced",
@@ -1783,19 +1834,22 @@
     "discipline": 0,
     "roles": [
       [
+        "Educator",
         "Inspiring",
-        "Politician",
-        "Veteran"
+        "Loyal",
+        "Counselor"
       ],
       [
+        "Physician",
         "Investigator",
-        "Security",
-        "Interrogator"
+        "Telepath",
+        "Neurologist"
       ],
       [
-        "Communicator",
         "Cyberneticist",
-        "Loyal"
+        "Security",
+        "Communicator",
+        "Rookie"
       ]
     ],
     "bonus": "Ambitious",
@@ -1899,18 +1953,21 @@
     "roles": [
       [
         "Pilot",
-        "Tactician",
-        "Caregiver"
+        "Protective",
+        "Veteran",
+        "Navigator"
       ],
       [
         "Astrophysicist",
-        "Navigator",
-        "Explorer"
+        "Geologist",
+        "Tactician",
+        "Maverick"
       ],
       [
         "Physician",
-        "Resourceful",
-        "Engineer"
+        "Engineer",
+        "Caregiver",
+        "Transporter Specialist"
       ]
     ],
     "bonus": "Survivalist",
@@ -2013,19 +2070,22 @@
     "discipline": 0,
     "roles": [
       [
+        "Diplomat",
+        "Ambassador",
         "Communicator",
-        "Inspiring",
-        "Diplomat"
-      ],
-      [
-        "Merchant",
-        "Smuggler",
-        "Pilot"
-      ],
-      [
-        "Counselor",
-        "Tactician",
         "Displaced"
+      ],
+      [
+        "Constable",
+        "Security",
+        "Investigator",
+        "Undercover Operative"
+      ],
+      [
+        "Smuggler",
+        "Merchant",
+        "Holographer",
+        "Crafty"
       ]
     ],
     "bonus": "Politician",
@@ -2042,7 +2102,7 @@
     "meta": "Priority • Science",
     "brief": "Free a researcher trapped in an accelerated time field.",
     "log": "I promised a six-year-old I'd get her father home by bedtime. I made that promise at breakfast. In his perception, it's been almost a year.",
-    "opening": "Dr. Pell had shaved at breakfast. Behind the lab glass his beard now reached his chest.\n\n\"A day a minute,\" said @B. \"The Veyari lent us a device to speed up crystal growth. Ten seconds into the test, the timer failed. That was just over five hours ago. Cutting power would leave him stuck at that speed.\"\n\nPell raised a PADD. @C slowed the feed and watched the man writing in his book. \"He's writing you a diary Ada.\"\n\n\"I know. I'm on page eight.\"\n\nOn the bench a crystal for a medical scanner was outgrowing its tray. Only light crossed the field. Pell had twelve days of replicator power left. Twelve minutes here.\n\nThe station chief took Ada to the control room. The away team descended into the pit below the glass floor. @A checked the controls. \"Ten minutes to ease him down. Two if we match a pulse to his clock. The brake dumps the energy as heat. He could walk out now.\"\n\n@B showed the chief a close-up of a crack in one of the two coils overhead. \"That coil might last ten minutes. Stop too fast and we could shake it loose.\"\n\n\"I'll have a transporter standing by,\" the chief promised.",
+    "opening": "Dr. Pell had shaved at breakfast. Behind the lab glass his beard now reached his chest.\n\n\"A day a minute,\" said @B. \"The Veyari lent us a device to speed up crystal growth. Ten seconds into the test, the timer failed. That was just over five hours ago. Cutting power would leave him stuck at that speed.\"\n\nPell raised a PADD. @C slowed the feed and watched the man writing in his book. \"He's writing you a diary.\"\n\n\"I know. I'm on page eight.\"\n\nOn the bench a crystal for a medical scanner was outgrowing its tray. Only light crossed the field. Pell had twelve days of replicator power left. Twelve minutes here.\n\nThe station chief took Ada to the control room. The away team descended into the pit below the glass floor. @A checked the controls. \"Ten minutes to ease him down. Two if we match a pulse to his clock. The brake dumps the energy as heat. He could walk out now.\"\n\n@B showed the chief a close-up of a crack in one of the two coils overhead. \"That coil might last ten minutes. Stop too fast and we could shake it loose.\"\n\n\"I'll have a transporter standing by,\" the chief promised.",
     "recruit": "Helping Ada, @R spotted a timer diagram on page six and joined the away team to investigate the fault.",
     "paths": [
       {
@@ -2128,19 +2188,22 @@
     "discipline": 1,
     "roles": [
       [
+        "Temporal Agent",
         "Scientist",
-        "Veteran",
-        "Investigator"
+        "Investigator",
+        "Educator"
       ],
       [
+        "Quantum Mechanics",
+        "Theoretical Engineer",
         "Astrophysicist",
-        "Innovator",
-        "Temporal Agent"
+        "Prodigy"
       ],
       [
-        "Resourceful",
-        "Survivalist",
-        "Engineer"
+        "Engineer",
+        "Caregiver",
+        "Displaced",
+        "Innovator"
       ]
     ],
     "bonus": "Explorer",
@@ -2243,19 +2306,22 @@
     "discipline": 1,
     "roles": [
       [
-        "Survivalist",
-        "Caregiver",
-        "Tactician"
-      ],
-      [
-        "Telepath",
-        "Physician",
-        "Cyberneticist"
-      ],
-      [
         "Pilot",
-        "Explorer",
-        "Investigator"
+        "Navigator",
+        "Survivalist",
+        "Maverick"
+      ],
+      [
+        "Temporal Agent",
+        "Astrophysicist",
+        "Quantum Mechanics",
+        "Scientist"
+      ],
+      [
+        "Transporter Specialist",
+        "Engineer",
+        "Protective",
+        "Resourceful"
       ]
     ],
     "bonus": "Hologram",
@@ -2365,18 +2431,21 @@
     "roles": [
       [
         "Explorer",
+        "Exobiology",
         "Diplomat",
         "Educator"
       ],
       [
-        "Exobiology",
+        "Xenoanthropology",
         "Scientist",
+        "Investigator",
         "Telepath"
       ],
       [
+        "Artist",
         "Communicator",
         "Musician",
-        "Innovator"
+        "Holographer"
       ]
     ],
     "bonus": "Cultural Figure",
@@ -2480,18 +2549,21 @@
     "roles": [
       [
         "Physician",
-        "Counselor",
-        "Investigator"
+        "Civilian",
+        "Protective",
+        "Counselor"
       ],
       [
+        "Geneticist",
         "Exobiology",
         "Scientist",
-        "Geneticist"
+        "Neurologist"
       ],
       [
-        "Caregiver",
-        "Cultural Figure",
-        "Historian"
+        "Astrophysicist",
+        "Engineer",
+        "Jury Rigger",
+        "Innovator"
       ]
     ],
     "bonus": "Displaced",
@@ -2594,19 +2666,22 @@
     "discipline": 2,
     "roles": [
       [
+        "Politician",
+        "Civilian",
         "Veteran",
-        "Survivalist",
-        "Engineer"
-      ],
-      [
-        "Jury Rigger",
-        "Innovator",
-        "Warp Theorist"
-      ],
-      [
-        "Resourceful",
-        "Pilot",
         "Caregiver"
+      ],
+      [
+        "Transporter Specialist",
+        "Jury Rigger",
+        "Engineer",
+        "Resourceful"
+      ],
+      [
+        "Sentient Computer",
+        "Hologram",
+        "Historian",
+        "Communicator"
       ]
     ],
     "bonus": "Cyberneticist",
@@ -2710,17 +2785,20 @@
     "roles": [
       [
         "Investigator",
-        "Tactician",
-        "Survivalist"
+        "Geologist",
+        "Survivalist",
+        "Hunter"
+      ],
+      [
+        "Musician",
+        "Linguist",
+        "Communicator",
+        "Cultural Figure"
       ],
       [
         "Engineer",
-        "Cyberneticist",
-        "Scientist"
-      ],
-      [
-        "Caregiver",
-        "Resourceful",
+        "Nurse",
+        "Athlete",
         "Jury Rigger"
       ]
     ],
@@ -2788,19 +2866,22 @@
     "discipline": 2,
     "roles": [
       [
-        "Caregiver",
-        "Innovator",
-        "Pilot"
-      ],
-      [
-        "Engineer",
-        "Cyberneticist",
-        "Transporter Specialist"
-      ],
-      [
+        "Transporter Specialist",
         "Investigator",
+        "Merchant",
+        "Security"
+      ],
+      [
+        "Quantum Mechanics",
+        "Cyberneticist",
+        "Theoretical Engineer",
+        "Innovator"
+      ],
+      [
         "Physician",
-        "Jury Rigger"
+        "Hologram",
+        "Android",
+        "Caregiver"
       ]
     ],
     "bonus": "Scientist",
@@ -2904,19 +2985,22 @@
     "difficulty": 1,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Geologist",
+        "Civilian",
+        "Politician",
+        "Protective"
       ],
       [
         "Jury Rigger",
+        "Cyberneticist",
         "Innovator",
-        "Cyberneticist"
+        "Resourceful"
       ],
       [
-        "Resourceful",
-        "Pilot",
-        "Survivalist"
+        "Gardener",
+        "Botanist",
+        "Athlete",
+        "Desperate"
       ]
     ],
     "bonus": "Survivalist",
@@ -3020,19 +3104,22 @@
     "difficulty": 1,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
+        "Undercover Operative",
         "Diplomat",
-        "Communicator",
-        "Ambassador"
+        "Security",
+        "Interrogator"
       ],
       [
-        "Counselor",
-        "Telepath",
-        "Cultural Figure"
+        "Geologist",
+        "Scientist",
+        "Saboteur",
+        "Section 31"
+      ],
+      [
+        "Pilot",
+        "Navigator",
+        "Survivalist",
+        "Communicator"
       ]
     ],
     "bonus": "Ambassador",
@@ -3136,19 +3223,22 @@
     "difficulty": 1,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
+        "Merchant",
+        "Politician",
         "Diplomat",
-        "Communicator",
-        "Ambassador"
+        "Civilian"
       ],
       [
-        "Counselor",
+        "Geologist",
+        "Engineer",
+        "Jury Rigger",
+        "Investigator"
+      ],
+      [
+        "Empath",
         "Telepath",
-        "Cultural Figure"
+        "Communicator",
+        "Caregiver"
       ]
     ],
     "bonus": "Counselor",
@@ -3252,19 +3342,22 @@
     "difficulty": 1,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
-        "Diplomat",
-        "Communicator",
-        "Ambassador"
-      ],
-      [
-        "Counselor",
-        "Telepath",
+        "Historian",
+        "Ambassador",
+        "Displaced",
         "Cultural Figure"
+      ],
+      [
+        "Gardener",
+        "Geneticist",
+        "Exobiology",
+        "Scientist"
+      ],
+      [
+        "Engineer",
+        "Merchant",
+        "Civilian",
+        "Educator"
       ]
     ],
     "bonus": "Spiritual",
@@ -3368,19 +3461,22 @@
     "difficulty": 1,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Gambler",
+        "Scoundrel",
+        "Crafty",
+        "Diplomat"
       ],
       [
-        "Diplomat",
-        "Communicator",
-        "Ambassador"
+        "Physician",
+        "Nurse",
+        "Exobiology",
+        "Scientist"
       ],
       [
-        "Counselor",
-        "Telepath",
-        "Cultural Figure"
+        "Smuggler",
+        "Thief",
+        "Courier",
+        "Criminal"
       ]
     ],
     "bonus": "Ferengi",
@@ -3484,19 +3580,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
+        "Protective",
+        "Hero",
+        "Explorer",
         "Inspiring"
       ],
       [
         "Pilot",
-        "Tactician",
-        "Maverick"
+        "Geologist",
+        "Navigator",
+        "Survivalist"
       ],
       [
-        "Resourceful",
-        "Survivalist",
-        "Caregiver"
+        "Historian",
+        "Engineer",
+        "Nurse",
+        "Athlete"
       ]
     ],
     "bonus": "Caregiver",
@@ -3600,19 +3699,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Security",
+        "Diplomat",
+        "Maverick",
+        "Communicator"
+      ],
+      [
+        "Automated Unit",
+        "Cyberneticist",
+        "Saboteur",
+        "Android"
       ],
       [
         "Pilot",
-        "Tactician",
-        "Maverick"
-      ],
-      [
-        "Resourceful",
-        "Survivalist",
-        "Caregiver"
+        "Marksman",
+        "Navigator",
+        "Hologram"
       ]
     ],
     "bonus": "Veteran",
@@ -3716,19 +3818,22 @@
     "difficulty": 2,
     "roles": [
       [
+        "Navigator",
+        "Explorer",
         "Tactician",
-        "Veteran",
+        "Veteran"
+      ],
+      [
+        "Warp Theorist",
+        "Astrophysicist",
+        "Quantum Mechanics",
+        "Scientist"
+      ],
+      [
+        "Communicator",
+        "Civilian",
+        "Caregiver",
         "Inspiring"
-      ],
-      [
-        "Pilot",
-        "Tactician",
-        "Maverick"
-      ],
-      [
-        "Resourceful",
-        "Survivalist",
-        "Caregiver"
       ]
     ],
     "bonus": "Pilot",
@@ -3832,19 +3937,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Section 31",
+        "Undercover Operative",
+        "Security",
+        "Investigator"
       ],
       [
-        "Pilot",
-        "Tactician",
-        "Maverick"
+        "Holographer",
+        "Cyberneticist",
+        "Saboteur",
+        "Android"
       ],
       [
-        "Resourceful",
-        "Survivalist",
-        "Caregiver"
+        "Courier",
+        "Smuggler",
+        "Displaced",
+        "Loyal"
       ]
     ],
     "bonus": "Tactician",
@@ -3948,18 +4056,21 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
-        "Astrophysicist",
-        "Exobiology",
-        "Physician"
-      ],
-      [
+        "Temporal Agent",
+        "Protective",
         "Investigator",
-        "Explorer",
+        "Explorer"
+      ],
+      [
+        "Quantum Mechanics",
+        "Theoretical Engineer",
+        "Warp Theorist",
+        "Prodigy"
+      ],
+      [
+        "Pilot",
+        "Engineer",
+        "Transporter Specialist",
         "Resourceful"
       ]
     ],
@@ -4065,19 +4176,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Scientist",
+        "Hunter",
+        "Investigator",
+        "Botanist"
       ],
       [
-        "Astrophysicist",
-        "Exobiology",
+        "Geneticist",
+        "Exomycologist",
+        "Telepath",
         "Physician"
       ],
       [
-        "Investigator",
-        "Explorer",
-        "Resourceful"
+        "Athlete",
+        "Pilot",
+        "Engineer",
+        "Holographer"
       ]
     ],
     "bonus": "Exobiology",
@@ -4181,19 +4295,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Counselor",
+        "Empath",
+        "Civilian",
+        "Caregiver"
       ],
       [
-        "Astrophysicist",
-        "Exobiology",
-        "Physician"
+        "Neurologist",
+        "Geneticist",
+        "Cyberneticist",
+        "Nurse"
       ],
       [
-        "Investigator",
-        "Explorer",
-        "Resourceful"
+        "Historian",
+        "Artist",
+        "Writer",
+        "Romantic"
       ]
     ],
     "bonus": "Telepath",
@@ -4297,19 +4414,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
         "Astrophysicist",
-        "Exobiology",
-        "Physician"
+        "Explorer",
+        "Pilot",
+        "Maverick"
       ],
       [
-        "Investigator",
-        "Explorer",
-        "Resourceful"
+        "Warp Theorist",
+        "Navigator",
+        "Quantum Mechanics",
+        "Scientist"
+      ],
+      [
+        "Transporter Specialist",
+        "Jury Rigger",
+        "Survivalist",
+        "Athlete"
       ]
     ],
     "bonus": "Cosmic",
@@ -4413,19 +4533,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
+        "Hunter",
         "Veteran",
-        "Inspiring"
+        "Security",
+        "Tactician"
       ],
       [
-        "Jury Rigger",
-        "Innovator",
-        "Cyberneticist"
+        "Cyberneticist",
+        "Android",
+        "Engineer",
+        "Compromised"
       ],
       [
-        "Resourceful",
-        "Pilot",
-        "Survivalist"
+        "Undercover Operative",
+        "Caregiver",
+        "Survivalist",
+        "Protective"
       ]
     ],
     "bonus": "Saboteur",
@@ -4529,18 +4652,21 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
-        "Jury Rigger",
-        "Innovator",
-        "Cyberneticist"
-      ],
-      [
-        "Resourceful",
+        "Merchant",
         "Pilot",
+        "Displaced",
+        "Civilian"
+      ],
+      [
+        "Warp Theorist",
+        "Theoretical Engineer",
+        "Jury Rigger",
+        "Prodigy"
+      ],
+      [
+        "Smuggler",
+        "Courier",
+        "Resourceful",
         "Survivalist"
       ]
     ],
@@ -4645,18 +4771,21 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Engineer",
+        "Hero",
+        "Civilian",
+        "Protective"
       ],
       [
-        "Jury Rigger",
-        "Innovator",
-        "Cyberneticist"
+        "Astrophysicist",
+        "Navigator",
+        "Automated Unit",
+        "Scientist"
       ],
       [
-        "Resourceful",
-        "Pilot",
+        "Athlete",
+        "Transporter Specialist",
+        "Maverick",
         "Survivalist"
       ]
     ],
@@ -4761,19 +4890,22 @@
     "difficulty": 2,
     "roles": [
       [
+        "Marksman",
+        "Security",
         "Tactician",
-        "Veteran",
-        "Inspiring"
+        "Investigator"
       ],
       [
-        "Jury Rigger",
-        "Innovator",
-        "Cyberneticist"
+        "Automated Unit",
+        "Cyberneticist",
+        "Engineer",
+        "Crafty"
       ],
       [
-        "Resourceful",
         "Pilot",
-        "Survivalist"
+        "Holographer",
+        "Communicator",
+        "Hero"
       ]
     ],
     "bonus": "Jury Rigger",
@@ -4877,19 +5009,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
+        "Ambassador",
+        "Politician",
+        "Civilian",
         "Inspiring"
       ],
       [
-        "Diplomat",
-        "Communicator",
-        "Ambassador"
+        "Exoarchaeology",
+        "Historian",
+        "Geologist",
+        "Investigator"
       ],
       [
-        "Counselor",
-        "Telepath",
-        "Cultural Figure"
+        "Spiritual",
+        "Festive",
+        "Cultural Figure",
+        "Counselor"
       ]
     ],
     "bonus": "Diplomat",
@@ -4955,19 +5090,22 @@
     "discipline": 3,
     "roles": [
       [
+        "Klingon",
+        "Duelist",
         "Veteran",
-        "Diplomat",
-        "Counselor"
+        "Inspiring"
       ],
       [
-        "Communicator",
         "Linguist",
+        "Interrogator",
+        "Communicator",
         "Tactician"
       ],
       [
-        "Telepath",
-        "Cultural Figure",
-        "Empath"
+        "Dahar Master",
+        "Empath",
+        "Spiritual",
+        "Cultural Figure"
       ]
     ],
     "bonus": "Politician",
@@ -5072,19 +5210,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
+        "Xenoanthropology",
+        "Explorer",
         "Diplomat",
-        "Communicator",
         "Ambassador"
       ],
       [
-        "Counselor",
+        "Musician",
         "Telepath",
-        "Cultural Figure"
+        "Empath",
+        "Investigator"
+      ],
+      [
+        "Artist",
+        "Playful",
+        "Educator",
+        "Civilian"
       ]
     ],
     "bonus": "Communicator",
@@ -5188,19 +5329,22 @@
     "difficulty": 2,
     "roles": [
       [
-        "Tactician",
-        "Veteran",
-        "Inspiring"
-      ],
-      [
+        "Advocate",
+        "Constable",
         "Diplomat",
-        "Communicator",
-        "Ambassador"
+        "Royalty"
       ],
       [
-        "Counselor",
-        "Telepath",
-        "Cultural Figure"
+        "Historian",
+        "Linguist",
+        "Exoarchaeology",
+        "Writer"
+      ],
+      [
+        "Merchant",
+        "Engineer",
+        "Artist",
+        "Crafty"
       ]
     ],
     "bonus": "Investigator",

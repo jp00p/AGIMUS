@@ -135,9 +135,20 @@ def matches(mission, slot, key):
   return [trait for trait in mission["roles"][slot] if trait in TRAITS[key]]
 
 
+def specialty(mission, slot):
+  role = mission["roles"][slot]
+  return role[0] if len(role) == 4 else None
+
+
+def match_count(mission, slot, key):
+  """A position specialty counts as two matches."""
+  hits = matches(mission, slot, key)
+  return len(hits) + int(specialty(mission, slot) in hits)
+
+
 def points(mission, slot, key):
-  count = len(matches(mission, slot, key))
-  return ((0, 8, 11, 13)[count] + BONUS[CARDS[key]["rarity"]]
+  count = min(3, match_count(mission, slot, key))
+  return ((0, 3, 8, 13)[count] + BONUS[CARDS[key]["rarity"]]
           + 3 * (mission["bonus"] in TRAITS[key]))
 
 

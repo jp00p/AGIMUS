@@ -116,9 +116,16 @@ class Holodeck(commands.Cog):
     outcome = "muted"
     if owner in await db.trade_notifications(owner, partner):
       noun = "Gift" if details["gift"] else "Trade"
-      card = discord.Embed(title=f"Holo {noun} Cancelled", color=0xFF9955,
-                           description=f"Your {noun.lower()} with <@{partner}> was automatically cancelled.\n\n"
-                                       f"## Reason\n{details['reason']}")
+      action = details.get("action")
+      if action == "declined":
+        description = f"<@{partner}> declined your {noun.lower()} offer."
+      elif action == "cancelled":
+        description = f"<@{partner}> cancelled the {noun.lower()} offer they sent you."
+      else:
+        description = (f"Your {noun.lower()} with <@{partner}> was automatically cancelled.\n\n"
+                       f"## Reason\n{details['reason']}")
+      status = "Declined" if action == "declined" else "Cancelled"
+      card = discord.Embed(title=f"Holo {noun} {status}", color=0xFF9955, description=description)
       card.set_footer(text="No Holos were transferred.")
       try:
         user = self.bot.get_user(int(owner)) or await self.bot.fetch_user(int(owner))

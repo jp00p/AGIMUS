@@ -38,6 +38,7 @@ class Roster:
   mission_dms: bool = False
   recovery: dict = field(default_factory=dict)
   concise_missions: bool = False
+  mission_safeties: bool = True
   checkpoints: bool = True
   checkpoint_dms: bool = True
   trade_dms: bool = True
@@ -172,7 +173,7 @@ class Roster:
     self.recovery = {k: state for k, state in self.recovery.items() if self.recovery_until(k)}
     fields = ("recovery", "prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
               "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms",
-              "checkpoints", "checkpoint_dms", "concise_missions")
+              "checkpoints", "checkpoint_dms", "concise_missions", "mission_safeties")
     prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
@@ -400,7 +401,7 @@ async def edit(owner, action, **params):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
     if action == "trade_dms":
       r.trade_dms = bool(params["value"])
-    elif action in ("checkpoints", "checkpoint_dms", "concise_missions"):
+    elif action in ("checkpoints", "checkpoint_dms", "concise_missions", "mission_safeties"):
       setattr(r, action, bool(params["value"]))
     elif action == "mission_dms":
       r.mission_dms = bool(params["value"])
@@ -670,6 +671,13 @@ def cancellation_reason(a, b, sides):
   return ""
 
 
+async def queue_trade_notice(db, owner, details):
+  """Commit a single delivery receipt per affected player with the trade decision."""
+  await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
+                      VALUES (%s,'trade_cancel_dm',%s,%s)""",
+                   (owner, json.dumps(details), f"trade_cancel:{details['trade']}"))
+
+
 async def cancel_invalid(db, trade, a, b):
   """Both users and the active trade are locked. Queue the notices in the same transaction."""
   sides = json.loads(trade["terms"])
@@ -679,9 +687,7 @@ async def cancel_invalid(db, trade, a, b):
   await db.execute("UPDATE holo_trades SET status='cancel_notice' WHERE id=%s AND status='active'", (trade["id"],))
   for owner, partner in ((a.owner, b.owner), (b.owner, a.owner)):
     details = dict(trade=trade["id"], partner=partner, gift=not sides[1], reason=reason)
-    await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
-                        VALUES (%s,'trade_cancel_dm',%s,%s)""",
-                     (owner, json.dumps(details), f"trade_cancel:{trade['id']}"))
+    await queue_trade_notice(db, owner, details)
   return reason
 
 
@@ -730,7 +736,7 @@ async def cancellation_notices():
     await db.execute("""SELECT e.id, e.owner_id, e.details FROM holo_trades t
                         JOIN holo_events e ON e.owner_id IN (t.sender,t.recipient)
                           AND e.receipt=CONCAT('trade_cancel:',t.id)
-                        WHERE t.status='cancel_notice' AND e.event_type='trade_cancel_dm'
+                        WHERE t.status IN ('cancel_notice','declined','cancelled') AND e.event_type='trade_cancel_dm'
                           AND COALESCE(CAST(JSON_EXTRACT(e.details,'$.retry_after') AS UNSIGNED),0) <= UNIX_TIMESTAMP()
                         ORDER BY e.id LIMIT 40""")
     return list(await db.fetchall())
@@ -905,6 +911,11 @@ async def decide(owner, trade, action, *, reviewed_last=frozenset()):
         roster.clear_overlapping_followers()
         await roster.save(db)
         await roster.log(db, "trade_complete", dict(trade=trade["id"], teams=roster.teams, gift=not all(sides)))
+    else:
+      target = sender if action == "declined" else recipient
+      details = dict(trade=current["id"], partner=str(owner), action=action,
+                     gift=not json.loads(current["terms"])[1])
+      await queue_trade_notice(db, target, details)
     await db.execute("UPDATE holo_trades SET status=%s WHERE id=%s", (action, trade["id"]))
 
 async def history_owners():
