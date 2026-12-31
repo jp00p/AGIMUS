@@ -22,6 +22,7 @@ from queries.trade_transactions import TradeConflict
 from rendering.holodeck import cards as art
 from services.holodeck.search import character_label, matches, relevance
 from services.holodeck.portraits import default_portrait
+from services.holodeck.catalog import LINEUP_LIMIT, lineup_id, lineup_kind, lineup_title
 from services.holodeck.catalog import (
   CAPTAIN, CARDS, FAMILIES, PROGRAMS, RARITIES, TEAMS, TITLES, family, memberships, name, program_price, rarity_label
 )
@@ -107,6 +108,7 @@ class Screen:
   page: int = 0
   query: str = ""
   mode: str = "prime"
+  concise: bool | None = None
   sort_by: str = "alpha_asc"
   by_character: bool = False
   wish_browse: bool = False
@@ -122,6 +124,8 @@ class Screen:
   key: str = ""
   group: str = ""
   team: str = ""
+  selected_bridge: str = "bridge"
+  selected_club: str = "club"
   preview_layout: bool = False
   slot: str = ""
   draft: "trading.Draft | None" = None
@@ -206,6 +210,8 @@ class Screen:
     return screen
 
   def child(self, kind, **fields):
+    if kind == "wishlist":
+      fields.setdefault("by_character", True)
     if kind in ("grid", "detail"):
       fields.setdefault("owned_only", self.owned_only)
     return Screen(kind, self, **fields)
@@ -354,8 +360,8 @@ class Hub(PrivateView):
     if self.notice and self.s.kind != "detail":
       self.panel.add_notices(self.notice)
     nav = []
-    if self.s.back:
-      nav.append(self.go("Edit Team" if self.s.kind == "mission_review" else "Back", self.s.back))
+    if self.s.back and self.s.kind != "mission_review":
+      nav.append(self.go("Back", self.s.back))
     nav.append(button("Close", self.close))
     if self.s.back and self.s.back.back is not None:
       nav.append(self.go("Back to Main", Screen(), PRIMARY))
@@ -762,7 +768,7 @@ class Hub(PrivateView):
         team = self.s.team
         lineup = current.lineup(team)
         custom = current.titles.get(team, "").strip()
-        if team == "club":
+        if lineup_kind(team) == "club":
           db.require(any(lineup), "Add a Holo to your Dustbuster Club before posting.")
           image = await art.render(art.cast, team, lineup, i.user.display_name, custom)
         else:
@@ -772,7 +778,7 @@ class Hub(PrivateView):
                        "Your Bridge Crew changed. Go back and open View Layout again before posting.")
             image = self.current_art
           else:
-            image = await art.render(art.poster, lineup, i.user.display_name, custom)
+            image = await art.render(art.poster, lineup, i.user.display_name, custom, team)
         return await self.publish(i, "", title, image, [key for key in lineup if key], custom=custom)
       if self.s.kind in ("wishlist", "wish_find"):
         channel = destination(i)
@@ -813,7 +819,7 @@ class Hub(PrivateView):
     else:
       pub.heading(panel, title)
       if self.s.kind == "crew":
-        caption = "Landing Party" if self.s.team == "club" else "Senior Staff"
+        caption = "Landing Party" if lineup_kind(self.s.team) == "club" else "Senior Staff"
         if custom:
           panel.add_text(f"## {discord.utils.escape_markdown(custom)}")
           panel.add_separator()
@@ -1268,7 +1274,7 @@ class Hub(PrivateView):
     if order == "recent" and self.s.mode == "recent":
       return
     grouped = self.s.by_character and self.s.mode not in ("favorites", "recent")
-    label = character_label if grouped or self.s.kind == "wishlist" else name
+    label = character_label if grouped else name
     keys.sort(key=lambda k: label(k).casefold(), reverse=order == "alpha_desc")
     if order == "relevance":
       # The representative portrait may be a Prime outside the filtered results.
@@ -1387,7 +1393,7 @@ class Hub(PrivateView):
     elif s.side:
       await self.section_header(trading.TITLE, trading.side_title(s.draft, s.side), page_title=True)
     elif s.slot:
-      await self.section_header(TITLES[s.team], s.slot)
+      await self.section_header(TITLES[lineup_kind(s.team)], f"{lineup_title(s.team)} • {s.slot}")
     else:
       pub.heading(p, discord.utils.escape_markdown(title))
     if s.group and (s.side or s.slot):
@@ -1415,6 +1421,8 @@ class Hub(PrivateView):
                    "Select a Character to view your Variants and change trade availability." if s.owned_only else
                    "Select a Character to see all Variants. Incomplete sets have at least one owned and one missing Variant.")
       help_text += " The menu shows your progress out of the full set."
+    elif s.wish_browse:
+      help_text = "Select a Variant to view its card and add it to your Wishlist."
     elif s.group:
       members = FAMILIES[s.group]
       owned = sum(bool(r.count(k)) for k in members)
@@ -1450,7 +1458,9 @@ class Hub(PrivateView):
       help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
     if roster:
-      heading = "Add Holos • Characters" if s.wish_browse else "Characters" if characters else "All Variants"
+      heading = "Characters" if characters else "All Variants"
+      if s.wish_browse:
+        heading = "Add Holos • Characters" if characters else "Add Holos • Variants"
       if s.owned_only and not characters:
         heading = "Variants"
       elif s.program_pool or s.mode in ("favorites", "recent"):
@@ -1481,7 +1491,7 @@ class Hub(PrivateView):
         "missing": lambda k: not r.count(k) and k != CAPTAIN,
         "spares": lambda k: r.count(k) > 1,
         "archive": lambda k: k in r.archive,
-        "catalog": lambda k: True,
+        "catalog": lambda k: not s.wish_browse or k != CAPTAIN,
       }[s.mode]
       keys = list(filter(include, source))
     if s.owned_only or s.slot:
@@ -1635,7 +1645,7 @@ class Hub(PrivateView):
       toggle = replace(s, by_character=not characters, mode=mode, availability="all", page=0, picks={},
                        sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
-    if database:
+    if database or s.wish_browse:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
     if s.side and s.draft.from_matches:
@@ -1734,7 +1744,7 @@ class Hub(PrivateView):
       self.shared_copies = sum(r.count(k) for k in eligible)
       self.post_title = title.replace("Favorites", "Owned Variants", 1) if s.mode == "favorites" else title
     self.pages(len(keys), per_page=GRID_SIZE)
-    if s.wish_browse and characters:
+    if s.wish_browse:
       targets = {k: k for k in eligible if not r.wants(k)}
       preview = s.child("wish_add_all", picks=targets)
       p.add_row(self.go("Add All To Wishlist", preview, PRIMARY, disabled=not targets))
@@ -1858,10 +1868,25 @@ class Hub(PrivateView):
                                  PRIMARY if value == flag else discord.ButtonStyle.secondary, value == flag)
                          for value, label in TRADE_FLAGS.items()))
     if owned:
-      seats = [f"{TITLES[t]} • {r.assigned_slot(t, key)}" for t in ("bridge", "club") if r.assigned_slot(t, key)]
+      seats = [f"{lineup_title(t)} • {slot}" for t in sorted(r.teams) if (slot := r.assigned_slot(t, key))]
+      if len(seats) > 4:
+        seats = seats[:3] + [f"and {len(seats) - 3} more"]
       if seats:
         p.add_notices("### Assignments\n" + "\n".join(seats))
       p.add_row(self.go("Manage Assignments", s.child("assignments", key=key)))
+
+  def lineup_selector(self, current, target, key=None):
+    kind = lineup_kind(current)
+    teams = self.r.lineup_ids(kind)
+    if len(teams) < 2:
+      return
+    options = []
+    for team in teams:
+      slot = self.r.assigned_slot(team, key) if key else None
+      count = sum(bool(k) for k in self.r.lineup(team))
+      detail = f"Assigned • {slot}" if slot else f"{count} / {len(TEAMS[kind])} positions filled"
+      options.append(option(team, lineup_title(team, self.r.titles.get(team, "")), detail, team == current))
+    self.choose("Select " + TITLES[kind], options, target, remember=False)
 
   async def assignments(self):
     s, r, p = self.s, self.r, self.panel
@@ -1870,57 +1895,66 @@ class Hub(PrivateView):
     p.add_text(f"## {character_label(s.key)}")
     p.add_separator()
     await self.picture(name(s.key), art.single, s.key, await art.owner_plate(self.i.user))
-    p.add_notices("Select a position to review an assignment. Clear Position removes this Holo from that team.")
-    for team in ("bridge", "club"):
+    p.add_notices("Select a position to review an assignment. Clear Position removes this Holo only from the selected lineup.")
+    for kind in ("bridge", "club"):
+      field_name = "selected_" + kind
+      team = getattr(s, field_name)
+      self.lineup_selector(team, lambda value, field=field_name: replace(s, **{field: value}), s.key)
       current = r.assigned_slot(team, s.key)
       crew = s.child("crew", team=team)
 
       def choose_position(slot, crew=crew):
         return crew.child("assignment", team=crew.team, slot=slot, key=s.key)
 
-      self.choose("Select a Position for " + TITLES[team], [
+      self.choose("Select a Position for " + TITLES[kind], [
         option(slot, slot, name(k) if k else "Open", selected=slot == current)
-        for slot, k in zip(TEAMS[team], r.lineup(team))
-      ], choose_position, label=TITLES[team], remember=False)
+        for slot, k in zip(TEAMS[kind], r.lineup(team))
+      ], choose_position, label=lineup_title(team), remember=False)
       clear = self.update(s, "seat", team=team, slot=current, expected_key=s.key)
       discord.ui.Container.add_item(p, discord.ui.ActionRow(self.go("Clear Position", clear, disabled=not current)))
 
   async def crew(self):
     s, p, r = self.s, self.panel, self.r
     team = s.team
+    kind = lineup_kind(team)
     keys = r.lineup(team)
     custom = r.titles.get(team, "").strip()
-    if team == "bridge" and s.preview_layout:
-      await self.section_header(TITLES[team], "Layout Preview")
+    if kind == "bridge" and s.preview_layout:
+      await self.section_header(TITLES[kind], "Layout Preview")
       if any(keys):
-        await self.picture("Bridge Crew layout", art.poster, keys, self.i.user.display_name, custom, keys=keys)
-        self.post_title = TITLES[team]
+        await self.picture("Bridge Crew layout", art.poster, keys, self.i.user.display_name, custom, team, keys=keys)
+        self.post_title = lineup_title(team)
       else:
         p.add_notices("Assign a crew member to preview your Bridge Crew.")
       return
-    await self.section_header(TITLES[team])
+    await self.section_header(TITLES[kind])
     p.add_text("Different Variants of a Character can serve together. Each Variant can occupy one station. "
-               "Use View Layout to preview your group portrait before posting." if team == "bridge"
+               "Use View Layout to preview your group portrait before posting." if kind == "bridge"
                else "Pin a Variant or follow its Prime. Different Variants of the same Character can join the Club.")
     p.add_separator()
-    await self.picture(TITLES[team], art.cast, team, keys, self.i.user.display_name, custom, keys=keys)
-    self.choose("Select a Position", [option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[team], keys)],
+    await self.picture(TITLES[kind], art.cast, team, keys, self.i.user.display_name, custom, keys=keys)
+    self.choose("Select a Position", [option(slot, slot, name(k) if k else "Open") for slot, k in zip(TEAMS[kind], keys)],
                 lambda slot: s.child("position", team=team, slot=slot))
+    self.lineup_selector(team, lambda value: replace(s, team=value, picks={}))
     rename = self.prompt("Rename", "Leave blank to remove the custom name", r.titles.get(team, ""),
                          lambda t: self.update(s, "title", team=team, title=t), 32)
-    actions = [rename]
-    if team == "bridge":
+    number = len(r.lineup_ids(kind)) + 1
+    full = number > LINEUP_LIMIT
+    new_team = lineup_id(kind, min(number, LINEUP_LIMIT))
+    create = self.update(replace(s, team=new_team, picks={}), "new_lineup", team=new_team)
+    actions = [rename, self.go("New Crew" if kind == "bridge" else "New Club", create, PRIMARY, full)]
+    if kind == "bridge":
       layout = s.child("crew", team=team, preview_layout=True)
       actions.append(self.go("View Layout", layout, disabled=not any(keys)))
     p.add_row(*actions)
-    self.post_title = TITLES[team]
+    self.post_title = lineup_title(team)
 
   async def position(self):
     s, p, r = self.s, self.panel, self.r
-    slots = TEAMS[s.team]
+    slots = TEAMS[lineup_kind(s.team)]
     keys = r.lineup(s.team)
     key = keys[slots.index(s.slot)]
-    await self.section_header(TITLES[s.team], s.slot)
+    await self.section_header(TITLES[lineup_kind(s.team)], f"{lineup_title(s.team)} • {s.slot}")
     if not key:
       p.add_text("This position is open. Select a Holo from your collection to fill it.")
     else:
@@ -1937,11 +1971,11 @@ class Hub(PrivateView):
 
   async def assignment(self):
     s, p = self.s, self.panel
-    await self.section_header(TITLES[s.team], s.slot)
+    await self.section_header(TITLES[lineup_kind(s.team)], f"{lineup_title(s.team)} • {s.slot}")
     p.add_text(name(s.key))
     await self.picture(name(s.key), art.single, s.key, await art.owner_plate(self.i.user))
-    if s.back.kind == "crew" and self.r.lineup(s.team)[TEAMS[s.team].index(s.slot)]:
-      current_key = self.r.lineup(s.team)[TEAMS[s.team].index(s.slot)]
+    if s.back.kind == "crew" and self.r.lineup(s.team)[TEAMS[lineup_kind(s.team)].index(s.slot)]:
+      current_key = self.r.lineup(s.team)[TEAMS[lineup_kind(s.team)].index(s.slot)]
       p.add_notices(f"**{s.slot}** is currently occupied by **{name(current_key)}**.")
     assign = partial(self.update, s.ancestor("crew"), "seat", team=s.team, slot=s.slot, key=s.key)
     choices = [("Pin This Variant", True, s.key)]
@@ -1952,7 +1986,7 @@ class Hub(PrivateView):
       choices.append(("Follow Prime", False, prime))
 
     controls = []
-    current = self.r.lineup(s.team)[TEAMS[s.team].index(s.slot)]
+    current = self.r.lineup(s.team)[TEAMS[lineup_kind(s.team)].index(s.slot)]
     warned = set()
     for label, pin, target in choices:
       expected = (self.r.teams[s.team].copy(), target)

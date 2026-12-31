@@ -11,13 +11,15 @@ import discord
 from emoji import emoji_list
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from services.holodeck.catalog import CARDS, TEAMS, TITLES, RARITIES, EMOJI, name
+from services.holodeck.catalog import CARDS, TEAMS, RARITIES, EMOJI, name, lineup_kind, lineup_title
 from . import foil, portrait as basic, ensemble
 from .banners import draw_banner
 from .ground import ground_shadow
 from .scale import hovering, lineup_scale, portrait_target
 
 GOLD = "#ffcb59"
+SICKBAY_MINT = "#68dfc5"
+SICKBAY_ACCENTS = ("#75baff", "#c4fff1", "#398e92")
 IVORY = "#ffe9b0"
 PINK = "#ff996a"
 MINT = "#74e6cc"
@@ -299,9 +301,9 @@ def canvas(w,h,title,detail, *, theme=GOLD, accents=(PINK, IVORY, "#ac7834")):
     d.rectangle((8,offset,23,offset+length),c)
     d.rectangle((w-24,h-offset-length,w-9,h-offset),c)
   if title:
-    header_text(im,48,55,title,51,w*.56,GOLD,anchor="lm",tracking=1.5)
+    header_text(im,48,55,title,51,w*.56,theme,anchor="lm",tracking=1.5)
   if detail:
-    header_text(im,w-48,54,detail,31,w*.32,IVORY,anchor="rm",tracking=1)
+    header_text(im,w-48,54,detail,31,w*.32,accents[1],anchor="rm",tracking=1)
   d.line((47,89,w-48,89),theme,3)
   return im
 
@@ -375,6 +377,9 @@ def single(key, owner=None, style="basic"):
   rarity(im, row["rarity"], 430, 851, 56, 275)
   text(im, 430, 917, card_traits(row), 25, 710, IVORY, BODY)
   flavor(im, row["flavor"], 1019, 32)
+  if style == "recruited":
+    header_text(im, 430, 1155, "Away Mission Recruitment", 30, 706, GOLD, "mm")
+    return basic.frame(im)
   if owner:
     display, data = owner
     header_text(im, 430, 1155, f"Owned by {display}", 25, 706, "#faf4e7", "mm", avatar=data)
@@ -532,10 +537,14 @@ def favorite_marker():
 
 
 def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wishes=(), variants=None, trade_flags=None, badge_color=VARIANT_BLUE, favorites=(), trait_markers=None, missing_counts=None, *, levels=None, phase=0, summary="", base=None, template=False):
+  sickbay = title == "Sixbay"
   offset = 48 if summary else 0
   h = 141+offset+((len(keys)+4)//5)*218
   if base is None:
-    im = canvas(1140,h,title,page)
+    if sickbay:
+      im = canvas(1140, h, title, page, theme=SICKBAY_MINT, accents=SICKBAY_ACCENTS)
+    else:
+      im = canvas(1140,h,title,page)
     filter_strip(im, summary)
   else:
     im = base.copy()
@@ -548,6 +557,11 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
       header_text(im, x+99, y+182, label, 34, 196, "white", "mm", tracking=.5)
       continue
     portrait(im, k, x+20, y, 159, missing=k in missing, level=(levels or {}).get(k,0), phase=phase)
+    if sickbay and k not in missing:
+      # Tint only the outer keyline on the composite, preserving cached tiles and rarity stripes.
+      inset = 2 if (levels or {}).get(k, 0) >= 2 else 0
+      ImageDraw.Draw(im).rounded_rectangle((x+20+inset, y+inset, x+178-inset, y+158-inset),
+                                           22-inset, outline=SICKBAY_MINT, width=4-inset)
     if trade_flags and trade_flags.get(k):
       flags = trade_flags[k]
       colors = {"locked": "#ff786d", "spares": "#ffcc58", "open": "#71dfa0"}
@@ -601,7 +615,7 @@ def roster(keys, captions, title, page, missing=(), counts=None, primes=(), wish
   return im
 
 def team_title(team, custom):
-  return f"{TITLES[team]} - {custom}" if custom else TITLES[team]
+  return lineup_title(team, custom)
 
 
 def club_lineup(keys, title, detail, *, counts=None):
@@ -636,6 +650,7 @@ def trade_lineup(counts, title, detail):
 
 def cast(team, keys, owner, custom=""):
   title = team_title(team, custom)
+  team = lineup_kind(team)
   if team=="club":
     return club_lineup(keys, title, owner)
   im = canvas(1520, 878, title, owner)
@@ -715,11 +730,11 @@ def bridge_caption(im, cx, stride, role, key, color, divider):
   pill_text(im, cx, 897, role, 32, int(stride)-28, color)
 
 
-def poster(keys, owner, custom=""):
+def poster(keys, owner, custom="", team="bridge"):
   colors = (GOLD, GOLD, PINK, MINT, PINK, MINT, GOLD, PINK, GOLD)
   cast = [(role, k, sprite(k), color)
           for role, k, color in zip(TEAMS["bridge"], keys, colors) if k]
-  return ensemble.render(cast, team_title("bridge", custom), owner, canvas, bridge_caption)
+  return ensemble.render(cast, team_title(team, custom), owner, canvas, bridge_caption)
 
 
 def banner(title, style=None):
@@ -759,7 +774,7 @@ async def enhanced(draw, args, levels, *, summary=""):
 
 def away_team(keys, roles, progress=None):
   """Use the Bridge Crew stage and station plates for three field positions."""
-  im = canvas(1320, 784, "Away Team", "In the field")
+  im = canvas(1320, 828 if progress is not None else 784, "Away Team", "In the field")
   pen = ImageDraw.Draw(im)
   targets = stage(keys, 380, 473)
   backdrop = basic.backdrop().crop((180, 130, 680, 730)).resize((392, 484), Image.Resampling.LANCZOS)
@@ -775,10 +790,13 @@ def away_team(keys, roles, progress=None):
     text(im, cx, 632, roles[i], 37, 184, GOLD)
     text(im, cx, 688, name(key), 46, 358, "white")
   if progress is not None:
+    amber = "#ffab00"
+    minutes = int(180 * min(1, max(0, progress)))
     for i in range(36):
-      x = 48 + 34*i
-      color = GOLD if i < int(36*progress) else "#443a39"
-      pen.rounded_rectangle((x, 750, x+28, 765), 4, fill=color)
+      x = 48 + 30*i
+      color = amber if i < minutes // 5 else "#443a39"
+      pen.rounded_rectangle((x, 758, x+24, 784), 5, fill=color)
+    header_text(im, 1272, 771, f"{minutes} / 180 MIN", 36, 136, amber, anchor="rm", tracking=1)
   return im
 
 
@@ -806,10 +824,25 @@ RETURNED = "#72dbac"
 KIA = "#ff7378"
 
 
+RECOVERY_COLORS = {"injured": ("#703511", "#ffb347"), "resting": ("#352967", "#bbabff")}
+
+
+def recovery_tint(tile, status):
+  dark, light = RECOVERY_COLORS[status]
+  tint = ImageOps.colorize(ImageOps.grayscale(tile), dark, light).convert(tile.mode)
+  mask = Image.new("L", tile.size)
+  ImageDraw.Draw(mask).rounded_rectangle((0, 0, 158, 158), 22, fill=98)
+  result = Image.composite(tint, tile, mask)
+  ImageDraw.Draw(result).rounded_rectangle((0, 0, 158, 158), 22, outline=light, width=4)
+  return result
+
+
 @lru_cache(maxsize=3)
 def mission_badge(status):
   """Composite the entire badge before reducing it to its final size."""
   fill, edge, code = {
+    "injured": (*RECOVERY_COLORS["injured"], "1fa7c"),
+    "resting": (*RECOVERY_COLORS["resting"], None),
     "lost": ("#411321", KIA, "1f480"),
     "new": ("#244e89", VARIANT_BLUE, "1f680"),
     "returned": ("#207049", RETURNED, None),
@@ -819,34 +852,43 @@ def mission_badge(status):
   pen.ellipse((2, 2, 261, 261), fill=BLACK)
   pen.ellipse((12, 12, 251, 251), fill=fill, outline=edge, width=12)
   if code:
-    badge.alpha_composite(mission_icon(code, 148), (58, 58))
+    size = 126 if status == "injured" else 148
+    offset = (264-size)//2
+    badge.alpha_composite(mission_icon(code, size), (offset, offset))
   else:
     pen.line([(72, 131), (115, 174), (193, 88)], "white", width=26, joint="curve")
   return badge.resize((66, 66), Image.Resampling.LANCZOS)
 
 
-def mission_portraits(keys, lost, outcome, title=None, *, levels=None, phase=0):
-  """The fourth portrait is a recovered Holo, never a deployed slot."""
+def mission_portraits(keys, lost, outcome, title=None, injured=(), *, levels=None, phase=0):
+  """Display the three deployed Holos and their outcomes."""
   width = 100 + len(keys)*222
   label, theme, light, dark = MISSION_THEMES[outcome]
   label = title or label
   im = canvas(width, 362, "", "", theme=theme, accents=(theme, light, dark))
   pen = ImageDraw.Draw(im)
-  summary = f"{3-len(lost)} Returned  /  {len(lost)} KIA" if lost else "All 3 Returned"
-  if len(keys) == 4:
-    summary += "  /  1 New Holo"
+  counts = []
+  if injured:
+    counts.append(f"{len(injured)} Injured")
+  if lost:
+    counts.append(f"{len(lost)} KIA")
+  summary = "  /  ".join(counts) or "3 Returned"
   span = (width-292)//2
   for center, value, color in ((48+span//2, label, theme),
-                                (width-48-span//2, summary, KIA if lost else RETURNED)):
+                                (width-48-span//2, summary, KIA if lost else RECOVERY_COLORS["injured"][1] if injured else RETURNED)):
     pen.rounded_rectangle((center-span//2, 32, center+span//2, 78), 23, fill=color)
     header_text(im, center, 52, value, 34, span-32, BLACK, "mm", tracking=1)
   header_text(im, width//2, 52, "Away Team", 38, 164, theme, "mm", tracking=1.5)
   for slot, key in enumerate(keys):
     cx = 161 + 222*slot
-    status = "lost" if slot in lost else "new" if slot == 3 else "returned"
-    edge = KIA if slot in lost else VARIANT_BLUE if slot == 3 else RETURNED
+    status = "lost" if slot in lost else "returned"
+    edge = KIA if slot in lost else RETURNED
     level = (levels or {}).get(key, 0)
     tile, mask = portrait_tile(key, 159, False, level, phase)
+    if slot in injured and slot < 3 and slot not in lost:
+      status = "injured"
+      edge = RECOVERY_COLORS[status][1]
+      tile = recovery_tint(tile, status)
     if slot in lost:
       tint = ImageOps.colorize(ImageOps.grayscale(tile), "#32121b", "#ffafa1")
       tile.paste(Image.blend(tile, tint, 0.5).crop((0, 0, 159, 144)), (0, 0))

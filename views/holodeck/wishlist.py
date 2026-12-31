@@ -36,12 +36,13 @@ def shared_gallery(view):
   from .gallery import Gallery, GRID_SIZE
   keys, r = view.shared_keys, view.r
   overview = view.s.kind == "wishlist"
+  characters = overview and view.s.by_character
   owner = view.i.user.display_name
   title = view.post_title
   groups = tracked(r) if overview else {}
   if overview:
     count = sum(map(len, groups.values()))
-    scope = f"{len(keys):,} Character{'s' if len(keys) != 1 else ''}"
+    scope = f"{len(groups):,} Character{'s' if len(groups) != 1 else ''}"
   else:
     count = sum(r.wants(k) for k in keys)
     size = len(FAMILIES[view.s.group])
@@ -51,13 +52,13 @@ def shared_gallery(view):
   pages = (len(keys) + GRID_SIZE - 1) // GRID_SIZE
   for start in range(0, len(keys), GRID_SIZE):
     here = keys[start:start + GRID_SIZE]
-    labels = list(map(character_label if overview else name, here))
-    counts = {k: len(groups[family(k)]) for k in here} if overview else None
+    labels = list(map(character_label if characters else name, here))
+    counts = {k: len(groups[family(k)]) for k in here} if characters else None
     wishes = set(here) if overview else {k for k in here if r.wants(k)}
     detail = f"Grid {len(grids)+1} of {pages}"
-    grids.append((here, labels, title, detail, set(here) if overview else {k for k in here if not r.count(k)}, {}, set(), wishes, counts))
+    grids.append((here, labels, title, detail, set(here) if characters else {k for k in here if not r.count(k)}, {}, set(), wishes, counts))
   return Gallery(title, view.i.user.mention, grids, {}, summary=strip, owner_name=owner, wishlist=True,
-                 missing_variants=missing_counts(r, keys) if overview else None)
+                 missing_variants=missing_counts(r, keys) if characters else None)
 
 
 async def home(view):
@@ -66,12 +67,26 @@ async def home(view):
   await view.section_header("Wishlist")
   p.add_text("# Manage Wishlist")
   groups = tracked(r)
-  add = view.go("Add Holos", s.child("grid", mode="catalog", by_character=True, wish_browse=True), PRIMARY)
+  add = view.go("Add Holos", s.child("grid", mode="catalog", by_character=s.by_character, wish_browse=True), PRIMARY)
   settings_button = view.go("Wishlist Settings", s.child("wish_settings"))
   assess = view.go("Assess Programs", s.child("wish_programs"), disabled=not groups)
   if not groups:
     p.add_text("## Your Wishlist is Empty\nAdd a Character or Variant to find trading partners and Programs that can generate it.")
-    p.add_row(settings_button, assess, add)
+    p.add_row(add)
+    p.add_row(settings_button, assess)
+    return
+  toggle = replace(s, by_character=not s.by_character, page=0, picks={}, sort_by="alpha_asc", search_sort="")
+  browse = view.go("🔘 By Character" if s.by_character else "🔘 By Variant", toggle, PRIMARY)
+  total = sum(map(len, groups.values()))
+  summary = f"**{len(groups)} Character{'s' if len(groups) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**"
+  if not s.by_character:
+    p.add_text(f"{summary}\nSelect a Variant to view its card and manage your Wishlist.")
+    keys = [k for items in groups.values() for k in items]
+    await variants(view, keys, "My Wishlist • Variants", actions=(browse,))
+    view.shared_keys = tuple(keys)
+    view.post_title = "My Wishlist • Variants"
+    p.add_row(add)
+    p.add_row(settings_button, assess)
     return
   keys = [items[0] if len(items) == 1 and items[0] in r.wishes else default_portrait(group)
           for group, items in groups.items()]
@@ -79,9 +94,7 @@ async def home(view):
   view.shared_keys = tuple(keys)
   view.post_title = "My Wishlist"
   counts = {k: len(groups[family(k)]) for k in here}
-  total = sum(map(len, groups.values()))
-  p.add_text(f"**{len(keys)} Character{'s' if len(keys) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**\n"
-             "Select a Character to manage your Wishlist.")
+  p.add_text(f"{summary}\nSelect a Character to manage your Wishlist.")
   gaps = missing_counts(r, here)
   if here:
     legend = ["✨ marks Wishlisted Characters.", "🟣 counts indicate the number of Wishlisted Variants."]
@@ -101,12 +114,14 @@ async def home(view):
       return f"{counts[k]} Wishlisted • Includes additional copies"
     return name(k) if counts[k] == 1 else f"{counts[k]} specific variants"
 
+  p.add_row(browse)
   view.sort_menu()
   view.choose("Select a Character", [option(k, character_label(k), detail(k)) for k in here],
               lambda k: character_screen(s, k), label="Character", remember=False)
   if len(keys) > 20:
     view.pages(len(keys))
-  p.add_row(settings_button, assess, add)
+  p.add_row(add)
+  p.add_row(settings_button, assess)
 
 
 def wishlist_home(screen, *, fallback=None):

@@ -1,0 +1,1887 @@
+[
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Veteran",
+      "Rookie"
+    ],
+    "title": "Ginger Tea",
+    "scenes": [
+      "\"First away mission?\" asked @A.\n\n\"Is it that obvious?\" @B glanced at the untouched breakfast. \"How many have you been on?\"\n\n\"Lost count after fifty.\"\n\n\"When does your stomach settle down?\"\n\n@A ordered two cups of ginger tea from the replicator.\n\n\"I'll let you know.\""
+    ]
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Educator",
+      "Prodigy"
+    ],
+    "title": "Off The Map",
+    "scenes": [
+      "\"You marked my course through the minefield wrong,\" said @B.\n\n\"You flew off the edge of the map,\" @A replied.\n\n\"Was there a mine there?\"\n\nAfter a moment, @A enlarged the star chart.\n\n\"Computer, show the other students' courses. Let's see who else got through.\""
+    ],
+    "cast": {
+      "Educator": {
+        "exclude": [
+          "keiko_pahwraith_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Nurse",
+      "Rookie"
+    ],
+    "title": "Bedside Manner",
+    "scenes": [
+      "While @A checked the hyposprays, @B tucked a packet of lollipops into the field kit.\n\n\"Expecting children?\" asked @A.\n\n\"You gave me one after my inoculations last week.\"\n\n\"Yes?\"\n\n\"Best part of a lousy day.\"\n\n@A made room for another packet."
+    ],
+    "cast": {
+      "Nurse": {
+        "exclude": [
+          "archer_porthos_sickbay_crew",
+          "gem_crew",
+          "odo_caregiver_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Veteran",
+      "Prodigy"
+    ],
+    "title": "Everybody Out",
+    "scenes": [
+      "@B broke the Academy record for evacuating a burning building on the holodeck.\n\n\"Computer,\" said @A, \"give one of the residents a dog. Run it again.\"\n\nSix minutes later, @B was still looking under beds.\n\n\"How did you know?\"\n\n\"I once spent an hour coaxing a cat out of a ventilation duct.\""
+    ],
+    "cast": {
+      "Veteran": {
+        "exclude": [
+          "kirk_butler_crew",
+          "rozhenkos_parents_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Athlete",
+      "Caregiver"
+    ],
+    "title": "One More Lap",
+    "scenes": [
+      "@A had just finished a five-kilometer run when @B asked for one more lap.\n\n\"How fast?\"\n\n\"About twenty minutes.\"\n\nA patient in Sickbay was learning to walk again and wanted a training partner.\n\nTogether, @A and the patient made it all the way around the room."
+    ]
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Pilot",
+      "Displaced"
+    ],
+    "title": "One More Pass",
+    "scenes": [
+      "\"Anywhere you like,\" @A offered as the shuttle simulator came online.\n\n\"Home,\" said @B. \"I miss it.\"\n\nAs the planet came into view, @A requested landing clearance.\n\n\"Could we stay in orbit a little longer?\" asked @B.\n\n@A canceled the landing and switched off the lesson timer."
+    ],
+    "cast": {
+      "Pilot": {
+        "exclude": [
+          "paris_mutated_crew"
+        ]
+      },
+      "Displaced": {
+        "exclude": [
+          "kirk_butler_crew",
+          "obrien_molly_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Musician",
+      "Artist"
+    ],
+    "title": "In Bloom",
+    "scenes": [
+      "For the concert, @B designed a holographic garden. Every note @A played brought another flower into bloom.\n\nAt the end of the piece, a single white blossom opened at the edge of the stage.\n\nThen the audience applauded.\n\nFor a moment, nobody could see the stage."
+    ],
+    "cast": {
+      "Musician": {
+        "exclude": [
+          "homn_grateful_crew",
+          "pahvan_crew",
+          "spock_brainless_crew",
+          "yelgrun_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Chef",
+      "Botanist"
+    ],
+    "title": "The First Tomato",
+    "scenes": [
+      "Where the arboretum's first ripe tomato had been, @A found a tag.\n\n*Reserved for seed.*\n\n\"Enough for forty plants,\" said @B.\n\n\"Wonderful.\" A pause. \"What happens to the rest of the tomato?\"\n\n@B produced two slices of toast and the answer."
+    ],
+    "cast": {
+      "Botanist": {
+        "exclude": [
+          "dahj_activated_crew",
+          "dahj_on_the_run_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Bartender",
+      "Gambler"
+    ],
+    "title": "Coffee Service",
+    "scenes": [
+      "\"Could you move the coffee?\" @B asked at the bar.\n\n\"Keeping you awake?\" asked @A.\n\n\"The ensign across from me hasn't lost a hand since you brought it out.\"\n\nFrom beside the ensign, @A could see five cards reflected in the silver coffeepot behind @B.\n\n@A moved the pot. The ensign folded."
+    ],
+    "cast": {
+      "Gambler": {
+        "exclude": [
+          "drake_assimilated_crew",
+          "morn_crew",
+          "riker_caveman_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Playful",
+      "Athlete"
+    ],
+    "title": "The Cheering Section",
+    "scenes": [
+      "For the last kilometer of the holographic marathon, @B had the crowd on its feet.\n\n\"Did you enjoy the cheering section?\" asked @A afterward.\n\n\"Very much. How long did it take you to program all those people?\"\n\n\"About a minute. Why?\"\n\n\"Everyone in that stadium was me.\""
+    ],
+    "cast": {
+      "Playful": {
+        "exclude": [
+          "kimolu_crew",
+          "moopsy_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Musician",
+      "Writer"
+    ],
+    "title": "The Last Verse",
+    "scenes": [
+      "\"You played the last verse of my song six times,\" @B complained after the concert in Ten Forward.\n\n\"Seven,\" said @A.\n\n\"I only wrote it once.\"\n\nThe doors opened. Half the night shift went by singing it.\n\n\"Congratulations,\" said @A. \"You wrote a chorus.\""
+    ],
+    "cast": {
+      "Musician": {
+        "exclude": [
+          "homn_grateful_crew",
+          "laan_princess_thalia_crew",
+          "pahvan_crew",
+          "spock_brainless_crew",
+          "yelgrun_crew"
+        ]
+      },
+      "Writer": {
+        "exclude": [
+          "data_spot_crew",
+          "mress_crew",
+          "scott_movievest_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Costumed",
+      "Artist"
+    ],
+    "title": "Still Life",
+    "scenes": [
+      "\"Still need a model for your drawing class?\" asked @A.\n\n\"Can you hold a pose for ten minutes?\" @B asked.\n\n\"Of course.\"\n\nWhen @A arrived in full costume, the children burst into applause.\n\n@B quietly erased *Bowl of Fruit* from the lesson plan."
+    ],
+    "cast": {
+      "Costumed": {
+        "exclude": [
+          "laan_princess_thalia_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Gambler",
+      "Gambler"
+    ],
+    "title": "Twenty Minutes",
+    "scenes": [
+      "@A bet breakfast that the admiral's farewell speech would run over twenty minutes. @B took the under.\n\nAt nineteen minutes and forty seconds, the admiral asked for questions.\n\n\"Oh, don't you dare,\" whispered @B.\n\n@A opened a channel. \"Could you tell us a little about your first command?\""
+    ],
+    "cast": {
+      "Gambler": {
+        "exclude": [
+          "drake_assimilated_crew",
+          "morn_crew",
+          "riker_caveman_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Duelist",
+      "Duelist"
+    ],
+    "title": "First Touch",
+    "scenes": [
+      "\"First touch wins,\" @A proposed.\n\n@B agreed. The duel lasted four seconds.\n\n\"Best of three?\" asked @B.\n\nAn hour later, the holodeck lights came up for the next reservation.\n\n\"Computer,\" said @A, \"save program.\"\n\n\"Under what name?\"\n\n\"Best of a hundred and eleven.\""
+    ],
+    "cast": {
+      "Duelist": {
+        "exclude": [
+          "buckley_crew",
+          "koloth_korax_tribbled_crew",
+          "satans_robot_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Constable",
+      "Thief"
+    ],
+    "title": "Lost Property",
+    "scenes": [
+      "Halfway to the door of Lost Property, @B heard the stolen gold watch chime.\n\n\"It's oh eight hundred. This watch belongs to Lieutenant Ruiz.\"\n\n@A blocked the exit.\n\n\"Does it do that every hour?\" asked @B.\n\n\"Until I reset it,\" said @A. \"Hand it over.\"\n\n\"It's oh eight hundred...\""
+    ],
+    "cast": {
+      "Constable": {
+        "exclude": [
+          "boimler_cowpoke_crew",
+          "lawrence_captain_crew",
+          "shaw_captain_crew"
+        ]
+      },
+      "Thief": {
+        "allow": [
+          "ajur_crew",
+          "ardra_crew",
+          "arridor_crew",
+          "devor_crew",
+          "dsc_mudd_bounty_crew",
+          "fajo_kivas_crew",
+          "hain_crew",
+          "krem_crew",
+          "odo_bagman_crew",
+          "orion_captain_crew",
+          "rasmussen_crew",
+          "shaxs_bankrobber_crew",
+          "siggi_chairman_crew",
+          "sisko_tuxedo_crew",
+          "tana_bankrobber_crew",
+          "tendi_haliian_crew",
+          "ulis_crew",
+          "vash_runaway_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Scoundrel",
+      "Investigator"
+    ],
+    "title": "The Guided Tour",
+    "scenes": [
+      "\"Someone's been selling tours of the captain's quarters,\" said @B.\n\n\"Appalling,\" said @A.\n\n\"Twelve witnesses. Five strips of latinum apiece.\"\n\n\"Five? I only charged three!\"\n\n@B stopped taking notes.\n\n\"Let me see those names,\" @A insisted. \"Someone's reselling my tickets.\""
+    ],
+    "cast": {
+      "Scoundrel": {
+        "exclude": [
+          "crusher_riker_brain_drain_crew",
+          "seska_culluh_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Marksman",
+      "Duelist"
+    ],
+    "title": "Twenty Paces",
+    "scenes": [
+      "On the holodeck, @B challenged @A to a duel at twenty paces.\n\nThe clock above the saloon struck noon. @A fired once.\n\n\"You missed,\" said @B.\n\n\"Try shooting back.\"\n\nThe trigger of the holographic pistol lay in the dust between them."
+    ],
+    "cast": {
+      "Marksman": {
+        "exclude": [
+          "moll_lak_crew"
+        ]
+      },
+      "Duelist": {
+        "exclude": [
+          "buckley_crew",
+          "koloth_korax_tribbled_crew",
+          "morn_crew",
+          "satans_robot_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Scoundrel",
+      "Ambitious"
+    ],
+    "title": "Career Advice",
+    "scenes": [
+      "\"Want the captain to remember your name?\" asked @A. \"Volunteer for a job nobody else will touch.\"\n\nAt the morning briefing, @B volunteered to investigate a string of suspicious charges to the captain's replicator account.\n\nFrom the back of the room, @A quietly canceled an order for twelve steaks."
+    ],
+    "cast": {
+      "Scoundrel": {
+        "exclude": [
+          "crusher_riker_brain_drain_crew",
+          "seska_culluh_crew",
+          "subspace_abductor_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Bartender",
+      "Desperate"
+    ],
+    "title": "The Introduction",
+    "scenes": [
+      "\"Help,\" @B whispered across the bar. \"I'm supposed to introduce the ambassador in thirty seconds and I've forgotten her name.\"\n\n\"Which ambassador?\" asked @A.\n\n\"The one coming over here.\"\n\n@A slid the guest book across the counter. \"Ambassador, would you do us the honor of signing first?\""
+    ],
+    "cast": {
+      "Desperate": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "barclay_genesis_crew",
+          "barclay_neelix_crew",
+          "buckley_crew",
+          "crusher_riker_brain_drain_crew",
+          "dsc_tardigrade_crew",
+          "horta_crew",
+          "janeway_evolved_crew",
+          "koloth_korax_tribbled_crew",
+          "laan_princess_thalia_crew",
+          "obrien_molly_crew",
+          "paris_mutated_crew",
+          "riker_caveman_crew",
+          "salt_vampire_crew",
+          "sato_loqueeque_crew",
+          "seska_culluh_crew",
+          "worf_genesis_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Spiritual",
+      "Scoundrel"
+    ],
+    "title": "A Good Word",
+    "scenes": [
+      "Before the briefing, @A found a quiet corner of the arboretum to pray.\n\n\"Could you put in a good word for me?\" @B asked on the way past.\n\n\"Anything in particular?\"\n\n\"Last Thursday.\"\n\n\"The whole day?\"\n\n@B thought it over.\n\n\"Start around lunch.\""
+    ],
+    "cast": {
+      "Scoundrel": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "crusher_riker_brain_drain_crew",
+          "seska_culluh_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Costumed",
+      "Undercover Operative"
+    ],
+    "title": "In Character",
+    "scenes": [
+      "It took @A less than a minute to pick the undercover operative out of a crowded costume party.\n\n\"What gave me away?\" asked @B. \"The accent? The costume?\"\n\n\"Everybody else has asked me to guess who they're supposed to be. Some of them twice.\""
+    ]
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Tribbled",
+      "Caregiver"
+    ],
+    "title": "Night Shift",
+    "scenes": [
+      "@A waited beside the open vent. A dusty little tribble ventured out, nestled against @A, then darted back inside.\n\nA technician reached for the grille. @B signaled to wait.\n\nA minute passed.\n\nOut tumbled the tribble again.\n\nThen six much smaller ones."
+    ]
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Prisoner",
+      "Advocate"
+    ],
+    "title": "In Private",
+    "scenes": [
+      "@B read the proposed regulation aloud. \"Every prisoner shall have the right to consult legal counsel.\"\n\n\"Add two words,\" said @A. \"In private.\"\n\n\"Did the guards listen in on your consultations?\"\n\n\"One of them suggested a better defense.\"\n\n@B added the two words."
+    ],
+    "cast": {
+      "Prisoner": {
+        "exclude": [
+          "agimus_crew",
+          "whales_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Royalty",
+      "Civilian"
+    ],
+    "title": "Places Of Honor",
+    "scenes": [
+      "As @A explained royal protocol, @B studied the banquet seating chart.\n\n\"Where's the shuttle crew?\" asked @B.\n\n\"The shuttle crew?\"\n\n\"The ones who beamed the ambassador out before the reactor exploded.\"\n\n@A moved three admirals down a place.\n\n\"On the ambassador's right.\""
+    ],
+    "cast": {
+      "Civilian": {
+        "exclude": [
+          "icheb_lt_commander_crew",
+          "obrien_molly_crew",
+          "remmick_crew",
+          "tribble_captain_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Nurse",
+      "Botanist"
+    ],
+    "title": "Discharge Orders",
+    "scenes": [
+      "\"That orchid was on loan to Sickbay,\" @B protested. \"Your patient had no right to take it.\"\n\n\"He didn't,\" said @A.\n\nOn the security recording, the patient left Sickbay empty-handed.\n\nEight seconds later, the orchid pulled itself out of its pot and hurried after him."
+    ],
+    "cast": {
+      "Nurse": {
+        "exclude": [
+          "archer_porthos_sickbay_crew",
+          "gem_crew",
+          "odo_caregiver_crew"
+        ]
+      },
+      "Botanist": {
+        "exclude": [
+          "dahj_activated_crew",
+          "dahj_on_the_run_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Smuggler",
+      "Security"
+    ],
+    "title": "Nothing To Declare",
+    "scenes": [
+      "@B paused the customs simulation. \"All right. Where did you hide twenty bars of gold-pressed latinum?\"\n\n\"Did you check the cargo?\" asked @A.\n\n\"Every last crate. Even the hinges.\"\n\n@A brought back the empty pallet that @B had waved through customs.\n\n\"Computer, remove the paint.\"\n\nTwenty gleaming gold bars appeared, bolted together."
+    ],
+    "cast": {
+      "Smuggler": {
+        "exclude": [
+          "morn_crew",
+          "morn_mourned_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Jury Rigger",
+      "Thief"
+    ],
+    "title": "Spare Parts",
+    "scenes": [
+      "\"I can fix this replicator,\" said @A. \"All I need is a power cell and a phase inverter.\"\n\n@B returned with both in under a minute.\n\n\"Where did you get these?\"\n\n\"Replicator next door.\"\n\n\"That one can make phase inverters?\"\n\n\"It used to.\""
+    ],
+    "cast": {
+      "Thief": {
+        "allow": [
+          "ajur_crew",
+          "cochrane_mirror_crew",
+          "devor_crew",
+          "dsc_mudd_bounty_crew",
+          "dsc_ruon_tarka_crew",
+          "hain_crew",
+          "kirk_laborer_crew",
+          "krem_crew",
+          "odo_bagman_crew",
+          "orion_captain_crew",
+          "rasmussen_crew",
+          "shaxs_bankrobber_crew",
+          "sneed_crew",
+          "spock_evsuit_crew",
+          "spock_janitor_crew",
+          "tana_bankrobber_crew",
+          "tendi_haliian_crew",
+          "ulis_crew",
+          "vash_runaway_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Hunter",
+      "Survivalist"
+    ],
+    "title": "Tracks",
+    "scenes": [
+      "Three hours into a desert survival exercise, @A picked up a trail of hoofprints and followed it to a spring.\n\nBefore either could drink, @B pointed to the sand.\n\nDozens of trails led down to the water. Not a single set of tracks led away."
+    ],
+    "cast": {
+      "Hunter": {
+        "exclude": [
+          "moopsy_crew",
+          "mugato_crew",
+          "obrien_molly_crew",
+          "shroomies_crew",
+          "worf_genesis_crew"
+        ]
+      },
+      "Survivalist": {
+        "exclude": [
+          "buckley_crew",
+          "dsc_tardigrade_crew",
+          "obrien_molly_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Courier",
+      "Smuggler"
+    ],
+    "title": "Special Delivery",
+    "scenes": [
+      "\"The case is empty,\" @A reported. \"Even the false bottom.\"\n\n\"Did you get it to the minister?\" asked @B.\n\n\"Yes. I gave him the combination. Where's the message I was supposed to deliver?\"\n\n\"What was the combination?\"\n\n\"Four, nine, six, two.\"\n\n\"That was the message.\""
+    ],
+    "cast": {
+      "Courier": {
+        "exclude": [
+          "morn_crew",
+          "morn_mourned_crew"
+        ]
+      },
+      "Smuggler": {
+        "exclude": [
+          "morn_crew",
+          "morn_mourned_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Prisoner",
+      "Engineer"
+    ],
+    "title": "The Other Side",
+    "scenes": [
+      "In the refitted brig, @B demonstrated the automatic fire alarm.\n\n\"What if the sensors fail?\" asked @A.\n\n\"You call the guard on the emergency intercom.\"\n\n@A stepped into the nearest cell.\n\n\"Come in here and show me how to reach it.\""
+    ],
+    "cast": {
+      "Prisoner": {
+        "exclude": [
+          "agimus_crew",
+          "whales_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Temporal Agent",
+      "Historian"
+    ],
+    "title": "Oral History",
+    "scenes": [
+      "\"When did you first suspect a time loop?\" asked @B.\n\n@A pointed to the archive recorder. \"How long has that been running?\"\n\n\"Ten seconds.\"\n\n\"Play back the last minute.\"\n\nFifty seconds before the interview began, the recorder had picked up a familiar voice.\n\n\"When did you first suspect a time loop?\""
+    ],
+    "cast": {
+      "Temporal Agent": {
+        "exclude": [
+          "bashir_hologram_crew",
+          "borg_queen_crew",
+          "borg_queen_la_sirena_crew",
+          "garak_cmo_crew",
+          "lily_sloane_quantum_crew",
+          "tpol_fissure_quest_crew",
+          "william_boimler_captain_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Hologram",
+      "Artist"
+    ],
+    "title": "A Sitting",
+    "scenes": [
+      "\"The computer could make a perfect copy of me in half a second,\" @A reminded @B.\n\n\"Yes, but I wanted that look.\"\n\n\"What look?\"\n\n\"The one you get just before you tell me how much faster the computer could do this.\"\n\n@B went back to sketching."
+    ],
+    "cast": {
+      "Hologram": {
+        "exclude": [
+          "satans_robot_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Clone",
+      "Counselor"
+    ],
+    "title": "Two Invitations",
+    "scenes": [
+      "\"Which birthday do you celebrate?\" @B asked. \"The original's, or the day you were cloned?\"\n\n\"Neither,\" said @A. \"Everyone argues about which one counts.\"\n\n\"Do you like cake?\"\n\nTwo invitations went out that afternoon. Chocolate in April. Lemon in September."
+    ],
+    "cast": {
+      "Clone": {
+        "exclude": [
+          "abe_lincoln_crew",
+          "doopler_crew",
+          "kim_acting_captain_crew",
+          "obrien_paranoid_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Shapeshifter",
+      "Investigator"
+    ],
+    "title": "The Official Portrait",
+    "scenes": [
+      "\"Forty seconds,\" said @A, shedding the admiral's shape. \"How did you spot me so quickly? I had the admiral's face exactly right.\"\n\n\"You did,\" agreed @B. \"Right down to the little scar. Did you use the official portrait?\"\n\n\"Yes.\"\n\n\"That was taken twenty years ago.\""
+    ],
+    "cast": {
+      "Shapeshifter": {
+        "exclude": [
+          "dsc_talosian_keeper_crew",
+          "femalechangeling_diseased_crew",
+          "photonic_alien_crew",
+          "ransom_power_crew",
+          "salt_vampire_crew",
+          "subspace_abductor_crew",
+          "talosian_keeper_crew",
+          "tendi_dog_crew",
+          "thrax_crew"
+        ]
+      },
+      "Investigator": {
+        "exclude": [
+          "thrax_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Automated Unit",
+      "Playful"
+    ],
+    "title": "Perfect Pitch",
+    "scenes": [
+      "@B tapped out a rhythm on the turbolift wall. @A repeated it perfectly.\n\nAgain, a little faster.\n\nJust as the doors opened, @B slipped the arrival chime into the rhythm.\n\n@A repeated every beat, paused, then sent the lift up one deck.\n\n*Ding.*"
+    ],
+    "cast": {
+      "Playful": {
+        "exclude": [
+          "kimolu_crew",
+          "moopsy_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Tribbled",
+      "Exobiology"
+    ],
+    "title": "The Dinner Bell",
+    "scenes": [
+      "Whenever @A approached the food replicator, a dozen tribbles came tumbling out of their nests.\n\nCurious whether the chime alone would attract them, @B played a recording at the opposite end of the lab.\n\nAll twelve turned toward the sound.\n\nThen they raced straight to the replicator."
+    ],
+    "cast": {
+      "Exobiology": {
+        "exclude": [
+          "salt_vampire_crew",
+          "spock_brainless_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Desperate",
+      "Counselor"
+    ],
+    "title": "Forty Seconds",
+    "scenes": [
+      "Forty seconds before the subspace relay went out of range, @A erased a sixth attempt at an apology.\n\n\"How do I explain ten years in forty seconds?\"\n\n\"Leave a little time for an answer,\" suggested @B.\n\n@A opened a live channel.\n\n\"I'm sorry.\"\n\n\"Hello, stranger.\""
+    ],
+    "cast": {
+      "Desperate": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "archer_porthos_sickbay_crew",
+          "armus_crew",
+          "automatedunit3947_crew",
+          "barclay_genesis_crew",
+          "barclay_neelix_crew",
+          "boimler_baby_borg_crew",
+          "borg_queen_la_sirena_crew",
+          "borg_queen_ubiquitous_crew",
+          "borg_queen_unimatrix_crew",
+          "buckley_crew",
+          "caretaker_crew",
+          "clown_crew",
+          "crusher_riker_brain_drain_crew",
+          "dsc_burnham_red_angel_crew",
+          "dsc_sarek_mirror_crew",
+          "dsc_tardigrade_crew",
+          "goodgey_crew",
+          "horta_crew",
+          "janeway_evolved_crew",
+          "koloth_korax_tribbled_crew",
+          "laan_princess_thalia_crew",
+          "moll_lak_crew",
+          "obrien_molly_crew",
+          "oconnor_ascended_crew",
+          "paris_mutated_crew",
+          "photonic_alien_crew",
+          "ransom_power_crew",
+          "riker_caveman_crew",
+          "salt_vampire_crew",
+          "sato_loqueeque_crew",
+          "seska_culluh_crew",
+          "thrax_crew",
+          "worf_genesis_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Civilian",
+      "Undercover Operative"
+    ],
+    "title": "Old Friends",
+    "scenes": [
+      "@B slid into the seat opposite @A. \"I'm following that Ferengi. Could you pretend we're old friends?\"\n\n\"Where have you *been*?\" demanded @A, loud enough to turn every head in the cafe.\n\n\"Perhaps a little less enthusiasm?\"\n\n\"Relax. Your Ferengi just moved closer to hear the rest.\""
+    ],
+    "cast": {
+      "Civilian": {
+        "exclude": [
+          "bashirs_parents_crew",
+          "buckley_crew",
+          "icheb_lt_commander_crew",
+          "morn_crew",
+          "morn_mourned_crew",
+          "obrien_molly_crew",
+          "pahvan_crew",
+          "remmick_crew",
+          "rozhenkos_parents_crew",
+          "spock_giant_crew",
+          "tribble_captain_crew"
+        ]
+      },
+      "Undercover Operative": {
+        "exclude": [
+          "boimler_baby_borg_crew",
+          "dsc_burnham_red_angel_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Duelist",
+      "Playful"
+    ],
+    "title": "Choice Of Weapons",
+    "scenes": [
+      "On the holodeck, @A issued a formal challenge. @B accepted on the condition that each combatant be allowed one shot.\n\n\"Agreed. You may fire first,\" said @A.\n\nA snowball caught @A squarely in the chest.\n\n\"Computer, what's the largest snowball you can generate?\"\n\n@B started running."
+    ],
+    "cast": {
+      "Duelist": {
+        "exclude": [
+          "badgey_corrupted_crew",
+          "buckley_crew",
+          "gorn_captain_crew",
+          "gorn_evsuit_crew",
+          "gorn_marooned_crew",
+          "koloth_korax_tribbled_crew",
+          "morn_crew",
+          "satans_robot_crew",
+          "vezda_crew"
+        ]
+      },
+      "Playful": {
+        "exclude": [
+          "badgey_corrupted_crew",
+          "badgey_crew",
+          "data_geordi_catastrophe_crew",
+          "goodgey_crew",
+          "kimolu_crew",
+          "kirk_butler_crew",
+          "moopsy_crew",
+          "peanut_hamper_ensign_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Veteran",
+      "Scoundrel"
+    ],
+    "title": "The Hiding Place",
+    "scenes": [
+      "\"For two strips of latinum,\" @B offered, \"I'll show you where to hide a bottle of Romulan ale so it'll pass inspection.\"\n\n\"Behind the third panel in the turbolift?\" asked @A. \"We used that trick on my first assignment.\"\n\n@B looked up sharply.\n\n\"Did you ever go back for it?\""
+    ],
+    "cast": {
+      "Veteran": {
+        "exclude": [
+          "gorn_captain_crew",
+          "kirk_butler_crew",
+          "picard_numberone_crew",
+          "rozhenkos_parents_crew",
+          "thrax_crew"
+        ]
+      },
+      "Scoundrel": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "crusher_riker_brain_drain_crew",
+          "duras_sisters_crew",
+          "ransom_power_crew",
+          "seska_culluh_crew",
+          "subspace_abductor_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Costumed",
+      "Gambler"
+    ],
+    "title": "Under The Mask",
+    "scenes": [
+      "At the masquerade, @B took bets on the identity of the seven-foot Gorn.\n\n\"Put me down for fifty strips,\" said @A from inside the enormous green head.\n\n\"On yourself? Absolutely not.\"\n\nA second voice came from somewhere around the knees.\n\n\"How about me?\""
+    ],
+    "cast": {
+      "Costumed": {
+        "exclude": [
+          "clown_crew",
+          "dsc_zora_crew",
+          "laan_princess_thalia_crew",
+          "photonic_alien_crew"
+        ]
+      },
+      "Gambler": {
+        "exclude": [
+          "drake_assimilated_crew",
+          "gorn_marooned_crew",
+          "morn_crew",
+          "riker_caveman_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Survivalist",
+      "Pilot"
+    ],
+    "title": "The Search Party",
+    "scenes": [
+      "@B flew the rescue shuttle over the simulated crash site for the third time.\n\n\"Still no sign of them.\"\n\n\"Where would you sleep in a blizzard?\" asked @A.\n\n\"Somewhere out of the wind.\"\n\n@B circled behind the ridge. Six people waved from the mouth of a cave."
+    ],
+    "cast": {
+      "Survivalist": {
+        "exclude": [
+          "buckley_crew",
+          "dathon_captain_crew",
+          "dsc_tardigrade_crew",
+          "obrien_molly_crew",
+          "photonic_alien_crew",
+          "sato_loqueeque_crew"
+        ]
+      },
+      "Pilot": {
+        "exclude": [
+          "paris_mutated_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Romantic",
+      "Telepath"
+    ],
+    "title": "In Confidence",
+    "scenes": [
+      "\"If I told you who I'm in love with,\" ventured @A, \"could you read their thoughts and tell me if they feel the same way?\"\n\n\"Absolutely not,\" said @B. \"And I'll thank you both to stop asking.\"\n\n\"Both?\"\n\n\"Oh, dear.\""
+    ],
+    "cast": {
+      "Romantic": {
+        "exclude": [
+          "dsc_zora_crew",
+          "janeway_evolved_crew",
+          "kirk_butler_crew",
+          "moll_lak_crew",
+          "seska_culluh_crew"
+        ]
+      },
+      "Telepath": {
+        "exclude": [
+          "borg_queen_la_sirena_crew",
+          "borg_queen_ubiquitous_crew",
+          "dsc_sarek_mirror_crew",
+          "nomad_crew",
+          "salt_vampire_crew",
+          "species_8472_crew",
+          "spock_brainless_crew",
+          "spock_giant_crew",
+          "spock_ichaya_crew",
+          "spock_kirk_reunion_crew",
+          "talosian_keeper_crew",
+          "whales_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Resourceful",
+      "Prisoner"
+    ],
+    "title": "Daybreak",
+    "scenes": [
+      "\"What did you miss most in prison?\" asked @A.\n\n\"Mornings,\" said @B. \"The lights were always on.\"\n\nBy lunch, @A had rigged a spare viewscreen in the brig. Twin suns rose over a desert.\n\n@B stepped into the cell. \"Can you put the controls on this side of the force field?\""
+    ],
+    "cast": {
+      "Resourceful": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "badgey_ascended_crew",
+          "badgey_crew",
+          "boimler_baby_borg_crew",
+          "ephraim_dot_crew",
+          "goodgey_crew",
+          "hansens_crew",
+          "jurati_borg_crew",
+          "nomad_crew",
+          "pahvan_crew",
+          "shroomies_crew",
+          "species_8472_crew",
+          "subspace_abductor_crew"
+        ]
+      },
+      "Prisoner": {
+        "exclude": [
+          "agimus_crew",
+          "borg_queen_la_sirena_crew",
+          "vezda_crew",
+          "whales_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Tactician",
+      "Maverick"
+    ],
+    "title": "Two At A Time",
+    "scenes": [
+      "@A paused the tactical simulation. \"You've got two guards holding six hostages in a refinery. The transporters can only lock onto two people at a time. Who do you beam out first?\"\n\n\"Both guards. Straight to the brig,\" said @B.\n\nFor the first time that morning, @A had to consult the instructor's manual."
+    ],
+    "cast": {
+      "Tactician": {
+        "exclude": [
+          "buckley_crew",
+          "data_geordi_catastrophe_crew",
+          "koloth_korax_tribbled_crew",
+          "paris_mutated_crew",
+          "seska_culluh_crew",
+          "shroomies_crew",
+          "spock_giant_crew",
+          "subspace_abductor_crew",
+          "vezda_crew"
+        ]
+      },
+      "Maverick": {
+        "exclude": [
+          "crusher_riker_brain_drain_crew",
+          "dathon_captain_crew",
+          "moll_lak_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Communicator",
+      "Hologram"
+    ],
+    "title": "The Back Row",
+    "scenes": [
+      "On the holodeck, just before the school concert, @A taught @B to sign the opening number.\n\nA little girl in the last row signed something to @B.\n\n\"What did she say?\" asked @B.\n\n\"She can't see over the adults.\"\n\n@B adjusted the holographic projection. Two enormous hands appeared above the stage."
+    ],
+    "cast": {
+      "Communicator": {
+        "exclude": [
+          "agimus_victorious_crew",
+          "badgey_ascended_crew",
+          "badgey_corrupted_crew",
+          "badgey_crew",
+          "crusher_riker_brain_drain_crew",
+          "cytherian_envoy_crew",
+          "dathon_captain_crew",
+          "dsc_zora_crew",
+          "goodgey_crew",
+          "gorn_marooned_crew",
+          "pahvan_crew",
+          "whales_crew"
+        ]
+      },
+      "Hologram": {
+        "exclude": [
+          "badgey_ascended_crew",
+          "badgey_corrupted_crew",
+          "badgey_crew",
+          "dsc_zora_crew",
+          "goodgey_crew",
+          "satans_robot_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Brutal",
+      "Caregiver"
+    ],
+    "title": "The Monster",
+    "scenes": [
+      "\"And then,\" roared @A, \"the beast bit the hunter clean in half!\"\n\nThree small patients in Sickbay shrieked with delight.\n\n@B leaned in. \"Remember what we agreed about bedtime stories?\"\n\nA long pause.\n\n\"The beast put the hunter back together.\"\n\n\"And?\"\n\n\"Apologized.\""
+    ],
+    "cast": {
+      "Brutal": {
+        "exclude": [
+          "armus_crew",
+          "clown_crew",
+          "dsc_tardigrade_crew",
+          "gorn_captain_crew",
+          "gorn_evsuit_crew",
+          "koloth_korax_tribbled_crew",
+          "mugato_crew",
+          "nomad_crew",
+          "ransom_power_crew",
+          "riker_caveman_crew",
+          "satans_robot_crew",
+          "shroomies_crew",
+          "species_8472_crew",
+          "subspace_abductor_crew",
+          "vezda_crew",
+          "worf_genesis_crew"
+        ]
+      },
+      "Caregiver": {
+        "exclude": [
+          "bashirs_parents_crew",
+          "data_geordi_catastrophe_crew",
+          "ephraim_dot_crew",
+          "gorn_marooned_crew",
+          "horta_crew",
+          "kirk_butler_crew",
+          "laan_princess_thalia_crew",
+          "pahvan_crew",
+          "rozhenkos_parents_crew",
+          "spock_giant_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Mentorship",
+    "traits": [
+      "Inspiring",
+      "Displaced"
+    ],
+    "title": "Breakfast For Two",
+    "scenes": [
+      "@B had recreated the old neighborhood on the holodeck, right down to the cracked window of the cafe.\n\n\"Why stop here?\" asked @A.\n\n\"I never went in alone.\"\n\n\"Well, it's my first time here. Show me what to order.\"\n\n@B opened the door. \"How hungry are you?\""
+    ],
+    "cast": {
+      "Inspiring": {
+        "exclude": [
+          "dsc_burnham_red_angel_crew",
+          "morn_mourned_crew",
+          "pahvan_crew",
+          "spock_kirk_reunion_crew"
+        ]
+      },
+      "Displaced": {
+        "exclude": [
+          "kirk_butler_crew",
+          "nog_newsie_crew",
+          "obrien_molly_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Civilian",
+      "Hero"
+    ],
+    "title": "The Dedication",
+    "scenes": [
+      "Halfway through the dedication of the colony's new school, @B spotted a little girl dangling from a second-story window.\n\n\"I've got you!\" @B called, rushing underneath.\n\n\"She's fine,\" said @A. \"That's the gymnasium.\"\n\nThe little girl switched off her antigrav boots and dropped anyway."
+    ],
+    "cast": {
+      "Civilian": {
+        "exclude": [
+          "bashirs_parents_crew",
+          "buckley_crew",
+          "icheb_lt_commander_crew",
+          "morn_crew",
+          "morn_mourned_crew",
+          "obrien_molly_crew",
+          "pahvan_crew",
+          "remmick_crew",
+          "rozhenkos_parents_crew",
+          "spock_giant_crew",
+          "tribble_captain_crew"
+        ]
+      },
+      "Hero": {
+        "exclude": [
+          "boimler_baby_borg_crew",
+          "whales_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Crafty",
+      "Scoundrel"
+    ],
+    "title": "Limited Edition",
+    "scenes": [
+      "\"Only three of these coins survived the fall of the empire,\" @B assured a prospective buyer.\n\nFrom the next table, @A offered to sell a fourth.\n\nThe buyer left.\n\n\"How much to keep quiet?\" asked @B.\n\n\"Half.\"\n\n\"Where did you get a fourth coin?\"\n\n\"I didn't.\""
+    ],
+    "cast": {
+      "Crafty": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "badgey_ascended_crew",
+          "barclay_neelix_crew",
+          "gorn_evsuit_crew",
+          "moll_lak_crew",
+          "morn_mourned_crew",
+          "salt_vampire_crew",
+          "seska_culluh_crew",
+          "shroomies_crew",
+          "vezda_crew"
+        ]
+      },
+      "Scoundrel": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "clown_crew",
+          "crusher_riker_brain_drain_crew",
+          "duras_sisters_crew",
+          "ransom_power_crew",
+          "seska_culluh_crew",
+          "subspace_abductor_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Strange encounters",
+    "traits": [
+      "Musician",
+      "Explorer"
+    ],
+    "title": "A Fourth Note",
+    "scenes": [
+      "@B brought back a recording of a sunrise on a newly discovered moon.\n\n\"Listen,\" said @A. \"The probe plays three notes before every scan.\"\n\n\"So?\"\n\n\"Count.\"\n\nThis time @B heard the fourth note.\n\nBack on the moon, the probe tried all four.\n\nThe forest supplied a fifth."
+    ],
+    "cast": {
+      "Musician": {
+        "exclude": [
+          "homn_grateful_crew",
+          "laan_princess_thalia_crew",
+          "pahvan_crew",
+          "spock_brainless_crew",
+          "yelgrun_crew"
+        ]
+      },
+      "Explorer": {
+        "exclude": [
+          "dsc_tardigrade_crew",
+          "hansens_crew",
+          "photonic_alien_crew",
+          "spock_giant_crew",
+          "subspace_abductor_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Desperate",
+      "Thief"
+    ],
+    "title": "The Bargain",
+    "scenes": [
+      "\"Keep the latinum,\" @A pleaded. \"Just give me back the silver case. It belonged to someone very dear to me.\"\n\n\"What makes you think I stole it?\" asked @B.\n\n\"Please.\"\n\n@B produced three identical cases.\n\n\"Which one?\"\n\n\"The one with the dent.\"\n\n\"Ah. That was already there.\""
+    ],
+    "cast": {
+      "Desperate": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "archer_porthos_sickbay_crew",
+          "armus_crew",
+          "automatedunit3947_crew",
+          "barclay_genesis_crew",
+          "barclay_neelix_crew",
+          "boimler_baby_borg_crew",
+          "borg_queen_la_sirena_crew",
+          "borg_queen_ubiquitous_crew",
+          "borg_queen_unimatrix_crew",
+          "buckley_crew",
+          "caretaker_crew",
+          "clown_crew",
+          "crusher_riker_brain_drain_crew",
+          "dsc_burnham_red_angel_crew",
+          "dsc_sarek_mirror_crew",
+          "dsc_tardigrade_crew",
+          "goodgey_crew",
+          "gorn_captain_crew",
+          "horta_crew",
+          "janeway_evolved_crew",
+          "koloth_korax_tribbled_crew",
+          "laan_princess_thalia_crew",
+          "moll_lak_crew",
+          "obrien_molly_crew",
+          "paris_mutated_crew",
+          "photonic_alien_crew",
+          "ransom_power_crew",
+          "riker_caveman_crew",
+          "salt_vampire_crew",
+          "sato_loqueeque_crew",
+          "seska_culluh_crew",
+          "thrax_crew",
+          "worf_genesis_crew"
+        ]
+      },
+      "Thief": {
+        "allow": [
+          "ajur_crew",
+          "ardra_crew",
+          "arridor_crew",
+          "devor_crew",
+          "dsc_mudd_bounty_crew",
+          "fajo_kivas_crew",
+          "hain_crew",
+          "krem_crew",
+          "odo_bagman_crew",
+          "orion_captain_crew",
+          "rasmussen_crew",
+          "shaxs_bankrobber_crew",
+          "siggi_chairman_crew",
+          "sisko_tuxedo_crew",
+          "tana_bankrobber_crew",
+          "tendi_haliian_crew",
+          "ulis_crew",
+          "vash_runaway_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Communicator",
+      "Interrogator"
+    ],
+    "title": "A Question Of Counsel",
+    "scenes": [
+      "\"For the last time,\" said @B, \"ask the suspect if he wants a lawyer.\"\n\n@A switched off the universal translator and tried again in the man's own language.\n\n\"He wants his mother.\"\n\n\"Still?\"\n\n@A checked the colony directory. \"As it happens, she's the public defender.\""
+    ],
+    "cast": {
+      "Communicator": {
+        "exclude": [
+          "crusher_riker_brain_drain_crew",
+          "dathon_captain_crew",
+          "pahvan_crew",
+          "whales_crew"
+        ]
+      },
+      "Interrogator": {
+        "exclude": [
+          "dsc_sarek_mirror_crew",
+          "thrax_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Resourceful",
+      "Saboteur"
+    ],
+    "title": "Out Of Order",
+    "scenes": [
+      "For the security drill, @B disabled every transporter on the ship.\n\nFour minutes later, @A materialized inside the supposedly secure laboratory.\n\n\"Which one did I miss?\"\n\n\"None of ours.\"\n\nThrough the lab window, @B could just make out the little passenger shuttle parked alongside."
+    ],
+    "cast": {
+      "Resourceful": {
+        "exclude": [
+          "badgey_ascended_crew",
+          "badgey_crew",
+          "boimler_baby_borg_crew",
+          "ephraim_dot_crew",
+          "goodgey_crew",
+          "gorn_marooned_crew",
+          "hansens_crew",
+          "pahvan_crew",
+          "shroomies_crew",
+          "species_8472_crew",
+          "subspace_abductor_crew"
+        ]
+      },
+      "Saboteur": {
+        "exclude": [
+          "badgey_corrupted_crew",
+          "horta_crew",
+          "shroomies_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Odd couples",
+    "traits": [
+      "Brutal",
+      "Diplomat"
+    ],
+    "title": "A Shorter Message",
+    "scenes": [
+      "\"Release the prisoners or we'll reduce your headquarters to a smoking crater,\" dictated @A during a diplomatic simulation.\n\n@B sent a somewhat shorter message.\n\n\"They've agreed to an exchange.\"\n\n\"Already? What did you say?\"\n\n\"That I'd like to settle the matter of the prisoners before turning the negotiations over to you.\""
+    ],
+    "cast": {
+      "Brutal": {
+        "exclude": [
+          "dsc_tardigrade_crew",
+          "koloth_korax_tribbled_crew",
+          "mugato_crew",
+          "ransom_power_crew",
+          "riker_caveman_crew",
+          "satans_robot_crew",
+          "shroomies_crew",
+          "species_8472_crew",
+          "subspace_abductor_crew",
+          "vezda_crew",
+          "worf_genesis_crew"
+        ]
+      },
+      "Diplomat": {
+        "exclude": [
+          "dathon_captain_crew",
+          "koloth_korax_tribbled_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Tactician",
+      "Gambler"
+    ],
+    "title": "Even Money",
+    "scenes": [
+      "@B offered ten to one against the little scout ship getting past the blockade in the simulation.\n\n\"I'll take that,\" said @A. \"Computer, display the freighters' departure schedules.\"\n\n\"Even money,\" @B amended.\n\n\"Why?\"\n\n\"Until you said that, I hadn't thought about hiding under a freighter.\""
+    ],
+    "cast": {
+      "Tactician": {
+        "exclude": [
+          "buckley_crew",
+          "data_geordi_catastrophe_crew",
+          "koloth_korax_tribbled_crew",
+          "paris_mutated_crew",
+          "seska_culluh_crew",
+          "shroomies_crew",
+          "spock_giant_crew",
+          "subspace_abductor_crew",
+          "vezda_crew"
+        ]
+      },
+      "Gambler": {
+        "exclude": [
+          "drake_assimilated_crew",
+          "morn_crew",
+          "riker_caveman_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Romantic",
+      "Musician"
+    ],
+    "title": "Our Song",
+    "scenes": [
+      "\"I want to surprise my sweetheart at dinner. Can you play this?\" asked @A.\n\n@B listened to a few bars of humming.\n\n\"That's the warning signal for a coolant leak.\"\n\n\"I know. That's how we met. Two hours stuck in a turbolift.\"\n\nThat evening, @B played it as a waltz."
+    ],
+    "cast": {
+      "Romantic": {
+        "exclude": [
+          "dsc_zora_crew",
+          "janeway_evolved_crew",
+          "kirk_butler_crew",
+          "moll_lak_crew",
+          "seska_culluh_crew"
+        ]
+      },
+      "Musician": {
+        "exclude": [
+          "caretaker_crew",
+          "homn_grateful_crew",
+          "laan_princess_thalia_crew",
+          "pahvan_crew",
+          "spock_brainless_crew",
+          "yelgrun_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Fieldcraft",
+    "traits": [
+      "Crafty",
+      "Survivalist"
+    ],
+    "title": "The Pantry",
+    "scenes": [
+      "Another ration pack vanished from the survival camp. @A grinned. \"I tied a thread to it.\"\n\nThe thread led @B to a burrow full of hungry little animals.\n\n\"Well?\" asked @A. \"Did you get our breakfast back?\"\n\n@B held out a handful of berries. \"I found out where they get theirs.\""
+    ],
+    "cast": {
+      "Crafty": {
+        "exclude": [
+          "agimus_crew",
+          "agimus_victorious_crew",
+          "badgey_ascended_crew",
+          "barclay_neelix_crew",
+          "gorn_evsuit_crew",
+          "moll_lak_crew",
+          "morn_mourned_crew",
+          "salt_vampire_crew",
+          "seska_culluh_crew",
+          "shroomies_crew",
+          "vezda_crew"
+        ]
+      },
+      "Survivalist": {
+        "exclude": [
+          "armus_crew",
+          "borg_queen_crew",
+          "buckley_crew",
+          "dathon_captain_crew",
+          "dsc_tardigrade_crew",
+          "gorn_evsuit_crew",
+          "gorn_marooned_crew",
+          "obrien_molly_crew",
+          "peanut_hamper_primal_crew",
+          "photonic_alien_crew",
+          "sato_loqueeque_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Rivals",
+    "traits": [
+      "Inspiring",
+      "Villain"
+    ],
+    "title": "The Last Paragraph",
+    "scenes": [
+      "\"Give them a reason to follow you,\" urged @A. \"That bit about building a new world was wonderful.\"\n\n\"And the last paragraph?\" asked @B.\n\n\"The public executions. Have you considered leaving them out?\"\n\n@B looked down at the speech.\n\n\"Out of the speech, you mean?\""
+    ],
+    "cast": {
+      "Inspiring": {
+        "exclude": [
+          "dsc_burnham_red_angel_crew",
+          "morn_mourned_crew",
+          "pahvan_crew",
+          "spock_kirk_reunion_crew"
+        ]
+      },
+      "Villain": {
+        "exclude": [
+          "duras_sisters_crew",
+          "moll_lak_crew",
+          "satans_robot_crew",
+          "seska_culluh_crew",
+          "shroomies_crew",
+          "vezda_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Pastimes",
+    "traits": [
+      "Physician",
+      "Duelist"
+    ],
+    "title": "A Draw",
+    "scenes": [
+      "@B woke up in Sickbay. \"Did I win the duel?\"\n\n\"You both lost consciousness at precisely the same instant,\" said @A.\n\n\"Then I demand a rematch.\"\n\n@A switched on a force field between the two biobeds.\n\n\"That's what I thought.\""
+    ],
+    "cast": {
+      "Physician": {
+        "exclude": [
+          "crusher_riker_brain_drain_crew",
+          "subspace_abductor_crew"
+        ]
+      },
+      "Duelist": {
+        "exclude": [
+          "badgey_corrupted_crew",
+          "buckley_crew",
+          "gorn_captain_crew",
+          "gorn_evsuit_crew",
+          "gorn_marooned_crew",
+          "koloth_korax_tribbled_crew",
+          "moriarty_professor_crew",
+          "morn_crew",
+          "satans_robot_crew",
+          "vezda_crew"
+        ]
+      }
+    }
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Veteran",
+      "Explorer"
+    ],
+    "title": "The First Footprint",
+    "scenes": [
+      "@B put in a request to be first off the shuttle.\n\n\"Granted,\" said @A. \"Take this.\"\n\n\"A soil sampler?\"\n\n\"I was first once. Went in up to here.\"\n\n@A indicated a spot just under the chin."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Jury Rigger",
+      "Athlete"
+    ],
+    "title": "Personal Best",
+    "scenes": [
+      "\"How fast can you run a hundred meters?\" asked @A.\n\n\"Why?\"\n\n\"That's how far it is to Engineering. I need a power cell for this tricorder.\"\n\n@B eyed the working display. \"Seems fine to me.\"\n\nFrom the next room came the unmistakable sound of the captain trying to get out of a locked bathroom.\n\n\"Quickly, please.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Displaced",
+      "Survivalist"
+    ],
+    "title": "Travel Light",
+    "scenes": [
+      "@A had packed enough for six months.\n\n\"We'll be back for dinner,\" said @B.\n\n\"That's what they told me last time.\"\n\n@B considered the bag, took out the emergency shelter and showed @A how to fold it small enough to fit a second one."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Communicator",
+      "Desperate"
+    ],
+    "title": "Priority One",
+    "scenes": [
+      "\"Computer, cancel transmission!\"\n\n\"Transmission sent.\"\n\n@B turned to @A in horror. \"Please tell me you can get that message back.\"\n\n\"Depends. Did you mean to send it to the admiral?\"\n\n\"Yes.\"\n\n\"Then I've got some good news. You sent it to me.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Crafty",
+      "Tactician"
+    ],
+    "title": "The Red Door",
+    "scenes": [
+      "\"How did you get six guards to abandon their posts?\" @B asked as the simulation ended.\n\n\"I painted that door red,\" said @A.\n\n@B frowned. \"And?\"\n\n\"Then I told each guard, in strictest confidence, that the others were planning a surprise party in there.\"\n\n@B restarted the simulation. \"This time you're defending the door.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Civilian",
+      "Physician"
+    ],
+    "title": "A Second Opinion",
+    "scenes": [
+      "@B closed the medical tricorder. \"You're perfectly fit for duty.\"\n\n\"Would you mind telling my mother?\"\n\n\"Of course. Put her through.\"\n\n@A turned the display around. Six faces leaned toward the screen.\n\n\"She's the one in the middle.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Romantic",
+      "Resourceful"
+    ],
+    "title": "Dinner For Two",
+    "scenes": [
+      "@A had a reservation for two on the station. Then the orders came in.\n\n\"How far away is your date?\" asked @B.\n\n\"Three decks.\"\n\nFive minutes later the turbolift doors opened. Inside, waiting beside a little table set for two, was a very surprised dinner guest.\n\n\"You've got until they finish loading the shuttle,\" said @B. \"I'll take the stairs.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Undercover Operative",
+      "Telepath"
+    ],
+    "title": "The Password",
+    "scenes": [
+      "\"For the duration of this assignment, my name is Daro,\" said @A.\n\n\"You're going to have a little trouble with the Betazoid delegation,\" @B said.\n\n\"Why?\"\n\n\"Every time you say Daro, I hear you spelling it.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Hologram",
+      "Diplomat"
+    ],
+    "title": "Equal Standing",
+    "scenes": [
+      "\"The delegation has requested a private audience with you,\" said @B.\n\n@A looked toward the doors. \"My program can't run outside this room.\"\n\n\"I know.\"\n\nThe doors opened. A dozen dignitaries filed in, each carrying a chair.\n\n\"Officially,\" @B whispered, \"this is now the embassy.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Pilot",
+      "Gambler"
+    ],
+    "title": "An Honest Bet",
+    "scenes": [
+      "\"Five strips of latinum says you can't land this shuttle blindfolded.\"\n\n@A held out a hand. @B supplied the blindfold.\n\n\"Computer, engage automatic landing sequence.\"\n\nAs the simulator settled gently onto the pad, @B counted out five strips. \"I respect that.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Exobiology",
+      "Caregiver"
+    ],
+    "title": "Feeding Time",
+    "scenes": [
+      "\"Don't feed it,\" @A warned. \"Every time it eats, it divides.\"\n\n@B slowly withdrew a spoon from the specimen tank.\n\n\"How many were there when you came in?\"\n\n\"One.\"\n\nBehind the glass, twelve little mouths followed the spoon."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Casual",
+      "Ambitious"
+    ],
+    "title": "Dress For The Job",
+    "scenes": [
+      "@B arrived for the preflight inspection in full dress uniform.\n\n@A looked down at a decidedly informal outfit. \"One of us missed a memo.\"\n\n\"The admiral's going to be here. I intend to make an impression.\"\n\n\"Then take this end,\" said @A, lifting the dripping waste filter."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Engineer",
+      "Maverick"
+    ],
+    "title": "Early Warning",
+    "scenes": [
+      "\"I've installed a warning light,\" said @A. \"It comes on when you exceed the shuttle's rated speed.\"\n\n@B inspected the new controls. \"I don't see it.\"\n\n\"It's on my desk in Engineering. Last time I could've used a little notice to get the repair crew together.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Musician",
+      "Saboteur"
+    ],
+    "title": "The Audition",
+    "scenes": [
+      "@A stopped halfway through a scale. \"That ventilator's a little flat.\"\n\n\"It's a ventilator.\"\n\n\"It was in tune yesterday.\"\n\n@B climbed onto a chair and retrieved a tiny surveillance device from the grille. \"How would you feel about a little work in counterintelligence?\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Merchant",
+      "Ferengi"
+    ],
+    "title": "Free Sample",
+    "scenes": [
+      "\"Try one,\" said @A. \"No charge.\"\n\n@B inspected the little packet. \"What does the second one cost?\"\n\n\"Two strips.\"\n\n\"And what is it?\"\n\n\"The antidote.\"\n\n@B put the packet down. \"I'd like to discuss distribution rights.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Engineer",
+      "Botanist"
+    ],
+    "title": "Root Access",
+    "scenes": [
+      "\"I found the fault in the irrigation system,\" said @A. \"Your vine's grown right through the control panel.\"\n\n\"Is it all right?\"\n\n\"The panel?\"\n\n@B was already easing a tendril out from under a relay.\n\n\"I'll get a bigger panel,\" @A said."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Playful",
+      "Android"
+    ],
+    "title": "The Long Game",
+    "scenes": [
+      "\"First one to laugh loses,\" said @A.\n\n\"I can maintain this expression indefinitely,\" @B pointed out.\n\n\"So can I.\"\n\n@B reproduced the sound of a photon torpedo launch, followed by the squeak of a small rubber toy.\n\n@A didn't make it to the second torpedo."
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Empath",
+      "Brutal"
+    ],
+    "title": "A Soft Spot",
+    "scenes": [
+      "\"You threatened to break that trader's arm,\" said @A.\n\n\"I got our equipment back.\"\n\n\"And now you're worried sick.\"\n\n@B glanced toward the station. \"Did you see how thin that little animal in the window was?\"\n\n\"I did,\" said @A. \"It's in my quarters.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Inspiring",
+      "Prisoner"
+    ],
+    "title": "Visiting Hours",
+    "scenes": [
+      "@A pulled up a chair beside @B in the detention area. \"I'd like you to lead the search.\"\n\n\"Is that an order?\"\n\n\"No. I've got your release orders. You're free to go.\"\n\n@B looked at the exit. \"Then why are you still here?\"\n\n\"Because the last time those people saw you, you promised you'd come back for them.\""
+    ]
+  },
+  {
+    "category": "Preflight",
+    "traits": [
+      "Explorer",
+      "Artist"
+    ],
+    "title": "Uncharted",
+    "scenes": [
+      "@B was filling the blank corner of a star chart with an enormous, many-eyed creature.\n\n\"That's where we're going,\" said @A.\n\n\"I know. Bring me back a picture.\"\n\n\"Of what?\"\n\n\"Whatever lives there. I'd like to get the eyes right.\""
+    ]
+  }
+]

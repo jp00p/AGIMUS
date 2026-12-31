@@ -119,9 +119,9 @@ def story_report(a, result, remaining, reward=None):
         hurt = path["hurt"].replace("@I was ", "@I were ") if len(injured) > 1 else path["hurt"]
         incident += " " + hurt.replace("@I", _join([crew[i] for i in injured]))
       if rescue is not None:
-        incident += (f" Transporter Lock beamed {crew[rescue]} straight to Sickbay." if rescue in injured
+        incident += (f" Transporter Lock beamed {crew[rescue]} straight to Sixbay." if rescue in injured
                      else f" Transporter Lock pulled {crew[rescue]} clear.")
-      parts.append(incident)
+      parts.insert(0 if m.get("incident_before_result") else 1, incident)
     if reward:
       parts.append(m["recruit"].replace("@R", _bold(reward)))
     if close:
@@ -134,8 +134,13 @@ def story_report(a, result, remaining, reward=None):
       rows.append(f"💀 {who} • Killed in Action • {detail}")
     else:
       status = "Saved by Transporter Lock" if i == rescue else "Returned"
-      rows.append(f"✅ {who} • {status}" + (" • Injured" if i in injured else ""))
+      detail = " • Injured" if i in injured else ""
+      expires = result.get("recovery", {}).get(a["crew"][i])
+      if expires:
+        detail = (detail or " • Resting") + f" until <t:{expires}:f>"
+      symbol = "🩼" if i in injured else "✅"
+      rows.append(f"{symbol} {who} • {status}{detail}")
   if result["last_copies"]:
-    rows.append("-# Enhancement progress and Lifetime Archive records are preserved.")
+    rows.append("\n-# Enhancement progress and Lifetime Archive records are preserved.")
   return MissionReport(story_text("\n\n".join(parts), a["names"]), "\n".join(rows),
                        tuple(i for i in range(3) if i not in lost))

@@ -53,7 +53,10 @@ def warning(entry, owner, pending_offer=False):
   key = entry["key"]
   if owner.uncommitted(key) > (0 if pending_offer else len(entry["ids"])):
     return ""
-  impacts = ", ".join(entry["impacts"])
+  affected = entry["impacts"]
+  impacts = ", ".join(affected)
+  if len(affected) > 3:
+    impacts = ("Prime • " if "Prime" in affected else "") + f"{len(affected) - int('Prime' in affected)} lineup positions"
   combined = len(entry["ids"]) < owner.count(key)
   text = "⚠️ Last copy if all offers go through" if combined else "⚠️ Last copy"
   return text + (f" • Affects: {impacts}" if impacts else "")
@@ -436,6 +439,10 @@ async def review(v):
     help_text = f"## ⚠️ {noun} Temporarily Unavailable\n{problem}"
   elif d or not sent:
     help_text += f"\n\n-# Trade announcements post in {target.mention}."
+  timers = [owner.recovery_until(line["key"]) for owner, side in zip((v.r, other) if sent else (other, v.r), sides)
+            for line in side if owner.recovery_until(line["key"])]
+  if timers:
+    help_text += f"\n-# Away Mission cooldowns carry over • {len(timers)} affected • Latest expiry <t:{max(timers)}:R>"
   p.add_text(help_text)
   give, get = sides if sent else reversed(sides)
   reviewed_last = set()

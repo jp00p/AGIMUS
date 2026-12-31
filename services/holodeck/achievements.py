@@ -2,7 +2,7 @@
 import hashlib
 import json
 from collections import Counter
-from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, ROOT, family
+from services.holodeck.catalog import CAPTAIN, CARDS, FAMILIES, ROOT, family, lineup_kind
 
 DEFINITIONS = json.loads((ROOT / "achievements.json").read_text(encoding="utf-8"))
 for tier, title in enumerate(("Illuminated", "Aurum", "Celestial", "Radiance", "Resonance", "Transcendent"), 1):
@@ -42,23 +42,41 @@ def collection(roster):
   }
 
 
-def snapshot(roster):
-  bridge = [k for k in roster.lineup("bridge") if k in CARDS]
-  club = [k for k in roster.lineup("club") if k in CARDS]
-  series = {CARDS[k]["series"] for k in bridge}
-  facts = dict(owned=sum(k in CARDS and k != CAPTAIN and bool(v) for k,v in roster.copies.items()),
-               chair=roster.lineup("bridge")[0] == CAPTAIN, teams=len(bridge)==9 and len(club)==6,
-               mixed=len(series)==9, same=len(bridge)==9 and len(series)==1,
-               clones=len(club)==6 and len(set(map(family,club)))==1,
-               uniform=len(club)==6 and len({CARDS[k]["rarity"] for k in club})==1)
-  for key, pair in BRIDGE_PAIRS.items():
-    if pair.issubset(bridge):
-      facts["bridge_pair", key] = True
-  for team, lineup, size in (("bridge",bridge,9),("club",club,6)):
-    facts["seat",team] = bool(lineup)
-    facts["full",team] = len(lineup)==size
-    facts["title",team] = bool(roster.titles.get(team,"").strip())
+def lineup_facts(roster, team):
+  kind = lineup_kind(team)
+  lineup = roster.lineup(team)
+  keys = [k for k in lineup if k in CARDS]
+  full = len(keys) == len(lineup)
+  facts = {("seat", kind): bool(keys), ("full", kind): full,
+           ("title", kind): bool(roster.titles.get(team, "").strip())}
+  if kind == "bridge":
+    series = {CARDS[k]["series"] for k in keys}
+    facts.update(chair=lineup[0] == CAPTAIN, mixed=len(series) == 9, same=full and len(series) == 1)
+    for key, pair in BRIDGE_PAIRS.items():
+      if pair.issubset(keys):
+        facts["bridge_pair", key] = True
+  else:
+    facts.update(clones=full and len(set(map(family, keys))) == 1,
+                 uniform=full and len({CARDS[k]["rarity"] for k in keys}) == 1)
   return facts
+
+
+def snapshot(roster):
+  facts = dict(owned=sum(k in CARDS and k != CAPTAIN and bool(v) for k,v in roster.copies.items()))
+  for team in roster.teams:
+    for metric, hit in lineup_facts(roster, team).items():
+      facts[metric] = hit or facts.get(metric, False)
+  facts["teams"] = facts["full", "bridge"] and facts["full", "club"]
+  return facts
+
+
+def lineup_art(roster, kind, metric):
+  if metric == "teams":
+    metric = ("full", "bridge")
+  for team in roster.lineup_ids(kind):
+    if lineup_facts(roster, team).get(metric):
+      return [k for k in roster.lineup(team) if k in CARDS]
+  return []
 
 
 def event(kind, d):
@@ -89,12 +107,12 @@ def event(kind, d):
   elif kind in ("welcome","prime"):
     facts[kind] = True
   elif kind == "title":
-    facts["title",d["team"]] = bool(d["title"].strip())
+    facts["title",lineup_kind(d["team"])] = bool(d["title"].strip())
   if "teams" in d:
     for team, size in (("bridge",9),("club",6)):
-      slots = d["teams"].get(team,{})
-      facts["seat",team] = bool(slots)
-      facts["full",team] = len(slots)==size
+      sizes = [len(slots) for t, slots in d["teams"].items() if lineup_kind(t) == team]
+      facts["seat",team] = any(sizes)
+      facts["full",team] = size in sizes
   return facts
 
 
@@ -166,6 +184,8 @@ def replay(roster, events, facts):
       past.prime[family(key)] = key
     if kind in ("seat","swap","title","prime","trade_complete"):
       past.teams = d.get("teams",past.teams)
+      if kind == "title":
+        past.titles[d["team"]] = d["title"]
       state = snapshot(past)
       facts["owned"] = max(facts["owned"], state.pop("owned"))
       for metric,hit in state.items():
@@ -174,7 +194,7 @@ def replay(roster, events, facts):
             facts[metric] = True
             continue
           team = metric[1] if isinstance(metric,tuple) else "club" if metric in ("clones","uniform") else "bridge"
-          pictures[metric] = [k for k in past.lineup(team) if k in CARDS]
+          pictures[metric] = lineup_art(past, team, metric)
         if hit:
           hits[metric] = True
     for metric,hit in hits.items():
@@ -250,7 +270,7 @@ def artwork(row, roster, kind=None, details=None):
     return [CAPTAIN]
   if rule in ("chair","mixed","same","teams","clones","uniform","seat","full","title"):
     team = value if isinstance(value,str) else "club" if rule in ("clones","uniform") else "bridge"
-    return [k for k in roster.lineup(team) if k in CARDS]
+    return lineup_art(roster, team, (rule, team) if rule in ("seat", "full", "title") else rule)
   if kind == "program":
     return [x["symbol"] for x in details["results"] if x["symbol"] in CARDS]
   if kind == "received" and details["symbol"] in CARDS:

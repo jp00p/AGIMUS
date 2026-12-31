@@ -1,6 +1,7 @@
 """Versioned checkpoint choices. All probabilities exposed to the UI are percentages."""
 from decimal import Decimal, ROUND_HALF_UP
 from itertools import product
+import math
 import random
 import secrets
 import time
@@ -12,15 +13,26 @@ TITLES = dict(zip(GRADES, ("Exemplary Operation", "Mission Accomplished", "Compl
 OPEN = 90 * 60
 CLOSE = 105 * 60
 
-# Provisional parameters for the balance study.
+VERSION = 5
+CAP = (95, 85, 75)
+# Diminishing returns start ten percentage points below each difficulty cap.
+TAIL = (10, 10, 10)
 SUCCESS = (6, 9, 12)
 CASUALTY = (4, 7, 10)
-REWARDS = (.85, 1., 1.20)
+REWARDS = (.80, 1., 1.30)
+LETHAL_RETENTION = (1., .33, .10)
 POOLS = (("Inspiring", "Resourceful", "Communicator"), (), ("Inspiring", "Maverick", "Survivalist"))
 
 
 def tenth(value):
   return float(Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def success_after(base, points, cap, tail):
+  """Unit slope until the last band, then decay the remaining distance exponentially."""
+  straight = min(points, max(0., cap - tail - base))
+  remaining = (cap - base - straight) * math.exp(-(points - straight) / tail)
+  return min(cap - .1, tenth(cap - remaining))
 
 
 def coverage(mission, traits, pool):
@@ -34,19 +46,39 @@ def bands(mission, traits, success, casualty):
   d = mission["difficulty"]
   s, c = SUCCESS[d], CASUALTY[d]
   safe, _, risky = (coverage(mission, traits, pool) for pool in POOLS)
-  options = (((s/3 + safe, s), (-c, -(c-1)/3 - safe)),
+  # Safe uses the same diminishing returns as launch. Risky keeps a real cost near the cap.
+  gains = tuple(tenth(success_after(success, pts, CAP[d], TAIL[d]) - success)
+                for pts in (s/3 + safe, s))
+  options = ((gains, (-c, -(c-1)/3 - safe)),
              ((0, 0), (0, 0)),
              ((-s + risky, -s/3), ((c-1)/3, c - risky)))
   return [[[tenth(max(lo-base, min(hi-base, v))) for v in span]
-           for span, base, lo, hi in zip(option, (success, casualty), (5, 0), (96, 100))]
+           for span, base, lo, hi in zip(option, (success, casualty), (5, 0), (CAP[d] - .1, 100))]
           for option in options]
+
+
+def launch_ranges(mission, traits, success, casualty, seed):
+  """Vary each endpoint once. Never reverse the tradeoff or exceed the launch cap."""
+  ranges = bands(mission, traits, success, casualty)
+  rng = random.Random(seed + "/ranges")
+  for route in (0, 2):
+    for metric, (base, floor, ceiling) in enumerate(((success, 5, CAP[mission["difficulty"]] - .1),
+                                                    (casualty, 0, 100))):
+      positive = (route == 0) == (metric == 0)
+      low, high = (0, ceiling - base) if positive else (floor - base, 0)
+      ranges[route][metric] = sorted(
+        tenth(max(low, min(high, endpoint + rng.randint(-15, 15) / 10)))
+        for endpoint in ranges[route][metric]
+      )
+  return ranges
 
 
 def prepare(a, roster, traits, now, exemplary, catastrophic):
   crew_traits = [sorted(traits[k]) for k in a["crew"]]
   casualty = tenth(a["loss_probability"] * 100)
-  a["checkpoint"] = dict(version=1, seed=secrets.token_hex(16), opens=now+OPEN, closes=now+CLOSE, traits=crew_traits,
-                         ranges=bands(a["mission"], crew_traits, a["odds"], casualty),
+  seed = secrets.token_hex(16)
+  a["checkpoint"] = dict(version=VERSION, seed=seed, opens=now+OPEN, closes=now+CLOSE, traits=crew_traits,
+                         ranges=launch_ranges(a["mission"], crew_traits, a["odds"], casualty, seed),
                          reward_factors=REWARDS, exemplary=exemplary, catastrophic=catastrophic,
                          reminders=roster.checkpoint_dms, enabled=roster.checkpoints)
   if not roster.checkpoints:
@@ -87,6 +119,17 @@ def groups(a):
       outcome = "lethal" if len(lost) == 3 else grade
       index = 2*int(outcome in GRADES[:2]) + int(bool(lost))
       cells[index].append((weight, (outcome, grade, lost, rescue)))
+  if cp.get("version", 1) >= 2 and a["lock"] is None:
+    retain = LETHAL_RETENTION[a["mission"]["difficulty"]]
+    if retain < 1:
+      # Keep the total weight of failures with casualties fixed. Shift only
+      # the relative odds of losing three copies versus losing one or two.
+      lethal = sum(w for w, outcome in cells[1] if outcome[0] == "lethal")
+      other = sum(w for w, outcome in cells[1] if outcome[0] != "lethal")
+      if lethal and other:
+        scale = 1 + lethal * (1 - retain) / other
+        cells[1] = [(w * (retain if outcome[0] == "lethal" else scale), outcome)
+                    for w, outcome in cells[1]]
   return cells
 
 

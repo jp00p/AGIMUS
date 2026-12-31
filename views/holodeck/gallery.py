@@ -127,8 +127,10 @@ class VariantGrids(discord.ui.Select):
       return
     owner = discord.utils.escape_markdown(picker.options[0].description or "Owner")
     panel = BadgeContainer(color=pub.GOLD)
+    mixed = self.wishlist and len({family(k) for k in keys}) > 1
     if self.wishlist:
-      panel.add_text("# Wishlist • Characters" if self.characters else f"# Wishlist • {character_label(keys[0])}")
+      scope = "Characters" if self.characters else "Variants" if mixed else character_label(keys[0])
+      panel.add_text(f"# Wishlist • {scope}")
     elif self.availability:
       panel.add_text("# Roster • Variants")
     else:
@@ -152,7 +154,7 @@ class VariantGrids(discord.ui.Select):
       panel.add_row(variant_menu(keys))
     panel.add_row(VariantGrids(picker.options, source, value, availability=self.availability,
                               wishlist=self.wishlist, characters=self.characters))
-    if self.availability or self.characters:
+    if self.availability or self.characters or mixed:
       panel.add_row(pub.OpenHolodeck())
     else:
       panel.add_row(pub.Inspect(keys[0], characters=True), pub.OpenHolodeck())
@@ -325,7 +327,7 @@ class Gallery:
         wishlist_menus(panel, grids[0][0], characters)
       else:
         panel.add_row(VariantGrids(options, wishlist=True, characters=characters))
-      if not characters:
+      if not characters and len({family(k) for grid in self.grids for k in grid[0]}) == 1:
         controls.insert(0, pub.Inspect(grids[0][0][0], characters=True))
       panel.add_row(*controls)
     elif self.character_key:

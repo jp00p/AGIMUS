@@ -212,8 +212,39 @@ class OpenCheckpoint(discord.ui.Button):
   async def callback(self, interaction):
     from .hub import Hub, Screen
     await interaction.response.defer(ephemeral=True, invisible=False)
-    view = await Hub(interaction, Screen().child("away")).build()
+    view = await Hub(interaction, Screen(kind="checkpoint_dm")).build()
     await view.display(interaction)
+
+
+def report_label(action):
+  return f"🔘 {action}" if action in ("Full", "Concise") else action
+
+
+class ReportControl(discord.ui.Button):
+  """Recover a DM report from its announcement link, including after restarts."""
+  def __init__(self, label):
+    self.action = label
+    super().__init__(label=report_label(label), style=discord.ButtonStyle.secondary,
+                     custom_id=f"agimus:holodeck:report:{label.lower()}")
+
+  async def callback(self, interaction):
+    from queries import away_missions
+    from views.shared.notification_dms import add_controls, dm_buttons, preferences
+    from .missions import report_message
+
+    await interaction.response.defer()
+    link = next((button.url for panel in interaction.message.components if isinstance(panel, discord.Container)
+                 for group in discord.ui.Container.from_component(panel).items if isinstance(group, discord.ui.ActionRow)
+                 for button in group.items if getattr(button, "label", None) == "Report Announcement"), None)
+    row = await away_missions.public_report(link.rsplit("/", 1)[-1]) if link else None
+    if not row or int(row["owner_id"]) != interaction.user.id:
+      await interaction.followup.send("This mission report is unavailable.", ephemeral=True)
+      return
+    payload = await report_message(row, announcement=link, concise=self.action == "Concise",
+                                   page=int(self.action == "Next"))
+    active, flags = await preferences(interaction.user.id)
+    add_controls(payload["view"].children[0], dm_buttons("mission_dms", active, flags["mission_dms"]))
+    await interaction.edit_original_response(attachments=[], **payload)
 
 
 class ViewReport(discord.ui.Button):
@@ -237,7 +268,8 @@ class ViewReport(discord.ui.Button):
 def persistent_controls():
   from .gallery import GridPicker, Turn, VariantGrids
   grid = GridPicker([discord.SelectOption(label="Grid", value="00000")])
-  return discord.ui.DesignerView(discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
+  return discord.ui.DesignerView(discord.ui.ActionRow(*(ReportControl(label) for label in ("Full", "Concise", "Next", "Previous"))),
+                                 discord.ui.ActionRow(OpenHolodeck(), Inspect(), AddHoloToWishlist(), ManageHolo(), ViewReport()),
                                  discord.ui.ActionRow(*(InspectResult(slot) for slot in range(4))),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN])), discord.ui.ActionRow(grid),
                                  discord.ui.ActionRow(InspectMany([CAPTAIN], characters=True)),

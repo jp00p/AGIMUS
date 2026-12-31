@@ -1,5 +1,6 @@
 """Private Away Mission selection, deployment review, and persistent reports."""
 import asyncio
+import random
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -10,6 +11,7 @@ import discord
 from queries import away_missions as db, holodeck as holos, pattern_buffers
 from queries.holodeck import read, require
 from rendering.holodeck import cards as art
+from rendering.holodeck import sickbay, ten_forward
 from rendering.holodeck.transport import lineup, transport
 from services.badges.prestige import PRESTIGE_TIERS
 from services.holodeck import checkpoints as cp, missions as rules
@@ -21,9 +23,9 @@ from . import public as pub
 
 PRIMARY = discord.ButtonStyle.primary
 DANGER = discord.ButtonStyle.danger
-INTRO = ("Starfleet has transmitted today’s training simulations to The Hood. Choose an assignment and send three crewmembers "
+INTRO = ("Starfleet has transmitted today's training simulations to The Hood. Choose an assignment and send three crewmembers "
          "whose skills fit the job. You can launch another mission in three hours.\n\n"
-         "Check your team’s odds before you give the order to energize. The galaxy is a dangerous place and "
+         "Check your team's odds before you give the order to energize. The galaxy is a dangerous place and "
          "anyone can don the Red Shirt. Even a successful mission can leave an empty spot on the transporter pad.")
 SAFETY = ("### ⚠️ Safety Protocol Warning ⚠️\n"
           "You may deploy Holos even if you own only one copy or they are a Favorite. If a deployed Holo is lost, it will be permanently "
@@ -46,7 +48,7 @@ PHASES = (
    "Comparing sensor readings.", "Verifying the findings.", "Transmitting survey data."),
   ("Unpacking field equipment.", "Checking power levels.", "Running diagnostics.",
    "Adjusting system settings.", "Testing system stability.", "Transmitting engineering logs."),
-  ("Opening diplomatic channels.", "Making introductions.", "Hearing each party’s concerns.",
+  ("Opening diplomatic channels.", "Making introductions.", "Hearing each party's concerns.",
    "Exploring common ground.", "Reviewing points of agreement.", "Briefing the captain."),
 )
 
@@ -93,7 +95,7 @@ def deployment_probabilities(deployment):
   return f"**Success Probability:** {success}% • **Casualty Probability:** {casualty:.1%}"
 
 
-@lru_cache(maxsize=7)
+@lru_cache(maxsize=8)
 def artwork(filename):
   return (art.IMAGE_ROOT / "missions" / filename).read_bytes()
 
@@ -140,10 +142,13 @@ async def settings(view):
     return view.go(f"{label} {'On' if enabled else 'Off'}", change, style)
 
   p.add_text("### Interactive Checkpoints\nChoose a route 90 minutes after launch. "
-             "If you don’t respond within 15 minutes, your team follows Moderate. Changes apply to future missions.")
+             "If you don't respond within 15 minutes, your team follows Moderate. Changes apply to future missions.")
   p.add_row(toggle("checkpoints", "Checkpoints"))
   p.add_notices("### DM Reminders\nSend a reminder when a decision is ready. Your server notification preferences still apply.")
   p.add_row(toggle("checkpoint_dms", "DM Reminders"))
+  p.add_notices("### Concise by Default\nHide story passages when opening private checkpoints and reports, including DMs. "
+                "Sections and results stay visible. Select Full to read the story.")
+  p.add_row(toggle("concise_missions", "Concise by Default"))
 
 
 def reminder_message(row):
@@ -156,16 +161,29 @@ def reminder_message(row):
   return dict(view=pub.public(p))
 
 
+def mission_context(p, files, a):
+  m = a["mission"]
+  section(p, files, "briefing_dossier", "Mission Briefing", "### Mission Briefing\n" + quote(m["brief"]))
+  section(p, files, "log", "Commander's Log",
+          f"### Commander's Log • {a['names'][0]}\n**{m['place']}**\n" + quote(story_text(m["log"], a["names"])))
+
+
+def concise_mode(view):
+  return view.r.concise_missions if view.s.concise is None else view.s.concise
+
+
 def checkpoint(view, active):
   p, s = view.panel, view.s
   a = active["deployment"]
   decision, m = a["checkpoint"], a["mission"]
   attach(view.files, "mission_checkpoint")
   pub.gallery(p, "Mission Checkpoint", "mission_checkpoint.png")
+  concise = concise_mode(view)
   p.add_notices(f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n"
                 f"**Decision closes:** <t:{decision['closes']}:R> • Moderate as Default will be chosen if unanswered.")
-  p.add_notices(quote(story_text(m["opening"], a["names"])))
-  p.add_notices("## Checkpoint Choice")
+  mission_context(p, view.files, a)
+  opening = "" if concise else quote(story_text(m["opening"], a["names"]).rstrip()) + "\n"
+  p.add_notices(opening + "## Checkpoint Choice")
   selected = s.qty if s.mode == "decision" and s.key == str(active["id"]) else 1
   options = []
   for i, route in enumerate(cp.ROUTES):
@@ -180,19 +198,105 @@ def checkpoint(view, active):
 
   async def confirm(i):
     await db.decide_route(view.actor, active["id"], selected)
+    if s.kind == "checkpoint_dm":
+      return replace(s, mode="confirmed", qty=selected, receipt_text=m["paths"][selected]["name"]), ""
     return home(s), ""
 
   p.add_row(view.go(f"Confirm {cp.ROUTES[selected]}", confirm, PRIMARY))
+  if s.kind != "checkpoint_dm":
+    recovery_buttons(view)
+  p.add_row(view.go("🔘 Full" if concise else "🔘 Concise", replace(s, concise=not concise)))
 
 
-def choice_section(p, files, a):
+async def checkpoint_dm(view):
+  s, p = view.s, view.panel
+  if s.mode == "confirmed":
+    pub.heading(p, "Checkpoint Confirmed")
+    route = cp.ROUTES[s.qty]
+    section(p, view.files, route.lower(), route, f"## Checkpoint Choice\n**{route}** • {s.receipt_text}")
+    return
+  active = await db.read(view.actor)
+  decision = active and active["deployment"].get("checkpoint")
+  if not decision or (s.key and s.key != str(active["id"])):
+    pub.heading(p, "Checkpoint Unavailable")
+  elif "choice" in decision:
+    pub.heading(p, "Checkpoint Confirmed")
+    choice_section(p, view.files, active["deployment"])
+  elif cp.available(decision, time.time()):
+    checkpoint(view, active)
+  else:
+    pub.heading(p, "Checkpoint Unavailable")
+
+
+def choice_section(p, files, a, *, final=False):
   decision = a["checkpoint"]
   i = decision["choice"]
   route = cp.ROUTES[i]
   auto = " • Automatic" if decision["reason"] != "selected" else ""
-  section(p, files, route.lower(), route,
-          f"## Checkpoint Choice\n### {route}{auto} • {a['mission']['paths'][i]['name']}\n"
-          f"**Final Success:** {decision['success']:.1f}% • **Final Casualty:** {decision['casualty']:.1f}%")
+  content = f"## Checkpoint Choice\n**{route}{auto}** • {a['mission']['paths'][i]['name']}"
+  if final:
+    content += f"\n**Final Success:** {decision['success']:.1f}% • **Final Casualty:** {decision['casualty']:.1f}%"
+  section(p, files, route.lower(), route, content)
+
+
+def recovering(roster):
+  now = time.time()
+  return sorted((expires, key, injured) for key, (expires, injured) in roster.recovery.items()
+                if expires > now and roster.count(key))
+
+
+def recovery_buttons(view):
+  rows = recovering(view.r)
+  injured = sum(1 for _, _, hurt in rows if hurt)
+  root = home(view.s)
+  resting = len(rows) - injured
+  view.panel.add_row(view.go(f"Sixbay ({injured})", root.child("sickbay"), disabled=not injured),
+                     view.go(f"Nine Forward ({resting})", root.child("ten_forward"), disabled=not resting))
+
+
+async def recovery_screen(view):
+  s, p = view.s, view.panel
+  sick = s.kind == "sickbay"
+  title = "Sixbay" if sick else "Nine Forward"
+  state = "Injured" if sick else "Resting"
+  active = recovering(view.r)
+  rows = [(expires, k) for expires, k, injured in active if injured == sick]
+  if not rows:
+    # A timer may expire between rendering a button and following it.
+    view.s = home(s)
+    return await away(view)
+
+  page = min(s.page, (len(rows)-1)//5)
+  here = rows[page*5:page*5+5]
+  pub.heading(p, title)
+  if sick:
+    intro = ("The Hood's medical team is tending to crewmembers injured on Away Missions. "
+             "Check the duty roster below to see when each Holo will be cleared for another assignment.")
+    help_text = f"Injured Holos recover in Sixbay for {rules.INJURY_HOURS} hours before they can join another Away Mission."
+  else:
+    intro = ("Your off-duty crew is swapping stories over drinks in Nine Forward. "
+             "Planning your next Away Mission? Check below to see when each Holo will be back on duty.")
+    help_text = f"Holos rest in Nine Forward for {rules.REST_HOURS} hours before they can join another Away Mission."
+  p.add_text(f"{intro}\n\n-# {help_text}")
+  keys = [k for _, k in here]
+  labels = list(map(name, keys))
+  await view.picture(", ".join(labels), art.roster, keys, labels, title,
+                     f"{len(rows)} {state} / Page {page+1}", keys=keys)
+  p.add_separator()
+
+  guests = random.sample([key for _, key in rows], min(len(rows), 3))
+  renderer, filename = (sickbay.render, "sickbay.webp") if sick else (ten_forward.render, "ten-forward.webp")
+  image = await asyncio.to_thread(renderer, guests, art.sprite)
+  view.files.append(pub.file(image, filename))
+  pub.gallery(p, f"{title} • " + ", ".join(map(name, guests)), filename)
+  p.add_separator()
+
+  p.add_text("## Return to Duty\n" + "\n".join(
+    f"**{name(k)}** • <t:{expires}:R> • <t:{expires}:t>" for expires, k in here))
+  other = "ten_forward" if sick else "sickbay"
+  p.add_row(view.go("Refresh", replace(s, page=page)))
+  view.pages(len(rows), view.go("Nine Forward" if sick else "Sixbay", replace(s, kind=other, page=0),
+                               disabled=len(rows) == len(active)), per_page=5)
 
 
 async def away(view):
@@ -200,6 +304,7 @@ async def away(view):
   active = await db.read(view.actor)
   if active and active["due_at"] <= time.time():
     await db.settle(view.actor)
+    view.r = await read(view.actor)
     active = await db.read(view.actor)
   decision = active["deployment"].get("checkpoint") if active else None
   if decision:
@@ -240,9 +345,9 @@ async def away(view):
   else:
     p.add_text(INTRO)
     detail = ("A quiet shift on the frontier. What could go wrong?",
-              "Starfleet needs a steady hand under pressure.", "Red alert. Bring your best crew.")
+              "Incoming distress signal. Every second counts.", "Red alert. Bring your best crew.")
     view.choose("Select a Difficulty", [option(i, label, detail[i]) for i, label in enumerate(DIFFICULTIES)],
-                lambda d: home(s).child("orders", qty=int(d)), label="Today’s Simulations", remember=False)
+                lambda d: home(s).child("orders", qty=int(d)), label="Today's Simulations", remember=False)
   if recent:
     row = recent[0]
     section(p, view.files, "latest_report", "Latest Report",
@@ -251,6 +356,7 @@ async def away(view):
             f"**Outcome:** {grade(row)}")
     p.add_toggle_row(view.go("View Mission Report", home(s).child("mission_report", key=str(row["id"])), PRIMARY),
                      view.go("Mission Log", home(s).child("mission_log")))
+  recovery_buttons(view)
   p.add_row(view.go("Mission Settings", home(s).child("mission_settings")))
 
 
@@ -258,7 +364,7 @@ async def orders(view):
   p, s = view.panel, view.s
   day = rules.today()
   ids = tuple(rules.orders(day, s.qty))
-  await view.section_header("Away Missions", f"Today’s Simulations • {DIFFICULTIES[s.qty]}")
+  await view.section_header("Away Missions", f"Today's Simulations • {DIFFICULTIES[s.qty]}")
   p.add_text(f"Simulations change <t:{rules.next_reset(day)}:R>. Choose one assignment for your away team.")
   for n in ids:
     m = rules.assignment(day, n)
@@ -290,20 +396,20 @@ def team_text(roster, team):
     matches = rules.matches(m, i, key)
     traits = matches or ["No matching traits"]
     bonus = f" • {m['bonus']} bonus" if m["bonus"] in rules.TRAITS[key] else ""
-    rows.append(f"**{ROLES[i]}**: {name(key)}{warning(roster, key)}\n"
+    rows.append(f"**{ROLES[i]}**: {name(key)} • `{rarity_label(CARDS[key]['rarity'])}`{warning(roster, key)}\n"
                 f"{marker(matches)} {' • '.join(traits)}{bonus} • +{rules.points(m, i, key)} pts")
   return "\n\n".join(rows)
 
 
 def forecast(panel, team):
   casualty = f"{cp.tenth(100*rules.loss_probability(team)):.1f}%" if any(team.crew) else "~"
-  panel.add_text(f"**Success Probability:** {rules.odds(team):.1f}% • **Casualty Probability:** {casualty}")
+  panel.add_text(f"## Success Probability: {rules.odds(team):.1f}% • Casualty Probability: {casualty}")
 
 
 async def team_screen(view):
   p, s, r = view.panel, view.s, view.r
   t = s.deployment
-  require(t.day == rules.today(), "Simulations have changed. Go back and choose today’s training scenarios.")
+  require(t.day == rules.today(), "Simulations have changed. Go back and choose today's training scenarios.")
   require(not r.deployment, "An away team is already deployed. Check Away Missions for its status.")
   m = t.mission
   pub.heading(p, m["title"])
@@ -315,9 +421,14 @@ async def team_screen(view):
   p.add_text(intro(m) + f"\n**Bonus Trait**: {m['bonus']} • +3 points per matching crewmember")
   p.add_separator()
   await staging(view, t)
+  p.add_separator()
   forecast(p, t)
   p.add_separator()
-  p.add_text(team_text(r, t))
+  status = team_text(r, t)
+  active = [expires for expires, _, _ in recovering(r)]
+  if active:
+    status += f"\n\n-# Recovering Variants: {len(active)} • Next ready <t:{min(active)}:R>"
+  p.add_text(status)
   match_legend(view, (marker(rules.matches(t.mission, i, k)) for i, k in enumerate(t.crew) if k))
   full = all(t.crew)
   suggested = None if full else rules.recommend(r, t)
@@ -332,20 +443,21 @@ async def team_screen(view):
       return s, "Your collection changed. Review the available crew."
     return replace(s, deployment=replace(t, crew=team)), ""
 
-  p.add_row(view.go("Fill Recommended", fill, PRIMARY, full or not suggested))
+  reset = replace(t, crew=("", "", ""), lock=None)
+  p.add_row(view.go("Clear Team", replace(s, deployment=reset), disabled=not any(t.crew)),
+            view.go("Fill Recommended", fill, PRIMARY, full or not suggested))
   if not full and not suggested:
     p.add_text("-# No complete recommendation is available. Choose positions manually or review Safety Protocols.")
   if t.safe:
     p.add_notices("### 🟢 Safety Protocols On\nOnly duplicates of non-Favorites can deploy. Choose one Variant per Character.")
   else:
     p.add_notices(SAFETY)
-  reset = replace(t, crew=("", "", ""), lock=None)
   if t.safe:
     toggle = view.go("Disable Safety Protocols", s.child("mission_safety", deployment=t))
   else:
     crew = tuple(k if rules.eligible(r, k, True) else "" for k in t.crew)
     toggle = view.go("Enable Safety Protocols", replace(s, deployment=replace(t, safe=True, crew=crew, lock=None)))
-  p.add_row(toggle, view.go("Clear Team", replace(s, deployment=reset), disabled=not any(t.crew)))
+  p.add_row(toggle)
   p.add_row(view.go("Review Deployment", s.child("mission_review", deployment=t), PRIMARY, not full))
 
 
@@ -383,7 +495,7 @@ async def pick(view):
     extras = ["👑 Favorite."] if favorites else []
     match_legend(view, markers.values(), *extras, "🟡 Copies owned.")
     await view.picture(", ".join(map(name, here)), art.roster, here, list(map(name, here)),
-                       ROLES[i], f"{len(keys)} Eligible / Page {page+1}", (), counts, (), (), None, None,
+                       ROLES[i], f"{len(keys)} Variants / Page {page+1}", (), counts, (), (), None, None,
                        art.VARIANT_BLUE, favorites, markers, keys=here)
   else:
     await view.picture("No matching Holos", art.no_results)
@@ -400,7 +512,7 @@ async def pick(view):
     modes["non_favorites"] = "Non-Favorites"
   modes["unlocked"] = "Unlocked Holos"
   view.search_controls()
-  view.choose("Browse Eligible Holos", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
+  view.choose("Browse Mission Variants", [option(k, v, selected=k == s.mode) for k, v in modes.items()],
               lambda mode: replace(s, mode=mode, page=0), label="Category", remember=False)
   view.choose("Select a Crewmember", options, lambda key: replace(s.back, deployment=t.assign(i, key)),
               label=ROLES[i], remember=False)
@@ -420,7 +532,7 @@ def trade_warning(team, affected):
       lines.append(f"**{name(key)}** • Deploying a copy in a pending offer.")
     if "protected" in roles:
       lines.append(f"**{name(key)}** • A copy in a pending offer will be protected aboard.")
-  lines.append("Affected trades and gifts can’t be accepted until the mission ends.")
+  lines.append("Affected trades and gifts can't be accepted until the mission ends.")
   if any(role == "deployed" and i != team.lock for _, i, role in affected):
     lines.append("If a deployed copy in an offer is lost, that offer will be cancelled automatically.")
   return "\n".join(lines)
@@ -444,6 +556,10 @@ async def review(view):
   p.add_separator()
   forecast(p, t)
   p.add_text("-# Casualty Probability is the chance that at least one member of your Away Team will be lost.")
+  if r.checkpoints:
+    p.add_notices("**Checkpoint:** 90 minutes after launch • Moderate as Default will be chosen if unanswered.")
+  else:
+    p.add_notices("**Checkpoint:** Moderate will be chosen automatically.")
   safety = "### 🟢 Safety Protocols On" if t.safe else "### ⚠️ Safety Protocols Disabled"
   if last:
     safety += (f"\n❗**{risk}** • " + ", ".join(last) +
@@ -459,19 +575,14 @@ async def review(view):
   if affected:
     p.add_notices(trade_warning(t, affected))
 
-  if r.checkpoints:
-    p.add_notices("**Checkpoint:** 90 minutes after launch • Moderate as Default will be chosen if unanswered.")
-  else:
-    p.add_notices("**Checkpoint:** Moderate will be chosen automatically.")
   if t.safe:
-    p.add_notices("### Transporter Lock\nDisable Safety Protocols to protect any one deployed Holo, "
-                  "including a duplicate, for 1 Pattern Buffer.")
+    p.add_notices("### Transporter Lock\nDisable Safety Protocols to protect a single deployed Holo for 1 Pattern Buffer.")
   else:
     cost = int(t.lock is not None)
     p.add_notices("### Transporter Lock\nProtect one deployed Holo from death for 1 Pattern Buffer. Injuries are still possible.",
                   f"### Pattern Buffers: `{balance:,}` • Cost: `{cost}`")
     if t.lock is not None:
-      p.add_text(f"Guaranteed Return: {name(t.crew[t.lock])}")
+      p.add_text(f"**Guaranteed Return:** {name(t.crew[t.lock])}")
     choices = [option("none", "No Transporter Lock", "No Pattern Buffer cost", t.lock is None)]
     if balance:
       choices += [option(i, name(k), f"{ROLES[i]}{warning(r, k)}", i == t.lock) for i, k in enumerate(t.crew)]
@@ -484,7 +595,8 @@ async def review(view):
     await db.launch(view.actor, t, expected, reviewed_offers=affected)
     return replace(home(s), mode="launch"), ""
 
-  p.add_row(view.go(f"Energize • Risk {risk}" if last else "Energize", launch,
+  p.add_row(view.go("Edit Team", s.back),
+            view.go(f"Energize • Risk {risk}" if last else "Energize", launch,
                     DANGER if last else PRIMARY, disabled=t.lock is not None and not balance))
 
 
@@ -510,8 +622,6 @@ async def log(view):
 
 def loot(result):
   rewards = []
-  if result["holo"]:
-    rewards.append(f"🚀 **{name(result['holo'])}** • {result['acquisition']['label']}")
   for key, emoji, title in (
       ("universal", "💽", "Universal Upgrade Unit"),
       ("buffers", "✨", "Pattern Buffer"),
@@ -519,8 +629,9 @@ def loot(result):
     n = result[key]
     if n:
       rewards.append(f"{emoji} **{n}** {title}{'s' if n > 1 else ''}")
-  if result["badge"]:
-    badge = result["badge"]
+  for badge in (result["badge"], result.get("extra_badge")):
+    if not badge:
+      continue
     match = " • ✨ On Your Wishlist" if badge["wanted"] else ""
     rewards.append(f"🛡️ **{badge['name']}** • {PRESTIGE_TIERS[badge['tier']]}{match}")
   rewards.extend(f"{item['emoji']} {item['name']}" for item in result["crystals"])
@@ -531,40 +642,93 @@ async def report(view):
   p, s = view.panel, view.s
   row = await db.read(view.actor, s.key)
   require(row, "That mission report is unavailable.")
-  summary = s.mode == "summary"
-  await report_body(p, view.files, row, compact=summary)
-  if "checkpoint" in row["deployment"]:
-    p.add_row(view.go("Full Report" if summary else "Summary", replace(s, mode="full" if summary else "summary")))
-  if s.back.kind == "mission_log":
-    p.add_row(view.go("Away Missions", home(s), PRIMARY))
+
+  def control(label, concise, page):
+    return view.go(pub.report_label(label), replace(s, concise=concise, page=page))
+
+  shortcut = view.go("Away Missions", home(s), PRIMARY) if s.back.kind == "mission_log" else None
+  await report_body(p, view.files, row, concise=concise_mode(view), page=s.page, control=control, shortcut=shortcut)
+  fit_report(p, 5)
 
 
-async def report_message(row, *, announcement=None, full=False):
-  """The DM and on-demand report share one layout and the same saved result."""
+def status_text(result):
+  """Display the assigned cooldown duration, including in saved reports."""
+  import re
+
+  def duration(match):
+    if match[1] == "Injured":
+      return f"Injured for {rules.INJURY_HOURS} hours"
+    return f"Resting for {rules.REST_HOURS} hours"
+
+  status = re.sub(r"(Resting|Rest|Injured) until <t:\d+:f>", duration, result["status"])
+  return re.sub(r"(?<!\n)\n-# Enhancement progress", "\n\n-# Enhancement progress", status)
+
+
+async def report_message(row, *, announcement=None, full=False, concise=None, page=0):
   compact = not full and not announcement
   p = BadgeContainer(color=pub.GOLD)
   files = []
-  await report_body(p, files, row, compact=compact)
-  if announcement:
-    p.add_row(discord.ui.Button(label="Report Announcement", url=announcement))
-  elif compact:
+  if concise is None:
+    concise = await holos.concise_default(row["owner_id"]) if announcement else False
+
+  def control(label, collapsed, target):
+    if announcement:
+      return pub.ReportControl(label)
+    button = discord.ui.Button(label=pub.report_label(label), style=discord.ButtonStyle.secondary)
+
+    async def change(interaction):
+      await interaction.response.defer()
+      payload = await report_message(row, full=True, concise=collapsed, page=target)
+      await interaction.edit_original_response(attachments=[], **payload)
+
+    button.callback = change
+    return button
+
+  shortcut = discord.ui.Button(label="Report Announcement", url=announcement) if announcement else None
+  await report_body(p, files, row, compact=compact, concise=concise, page=page,
+                    control=None if compact else control, shortcut=shortcut)
+  if compact:
     keys = [*row["deployment"]["crew"], row["result"].get("holo")]
     pub.details_controls(p, [k for k in keys if k in CARDS], pub.ViewReport(), pub.OpenHolodeck())
-  return dict(view=pub.public(p), files=files, allowed_mentions=discord.AllowedMentions.none())
+  fit_report(p, 4 if announcement else 0)
+  view = pub.public(p) if compact or announcement else discord.ui.DesignerView(p, timeout=900)
+  return dict(view=view, files=files, allowed_mentions=discord.AllowedMentions.none())
 
 
-async def report_body(p, files, row, *, compact=False):
+def fit_report(panel, reserved):
+  """Trim decorative dividers only when nested components would exceed the message budget."""
+  def size(item):
+    return 1 + sum(size(c) for c in item.get("components", ())) + int(bool(item.get("accessory")))
+
+  data = panel.to_component_dict()
+  excess = size(data) + reserved - 40
+  if excess <= 0:
+    return
+  # Preserve the heading divider, the divider after the decision, and all button rows.
+  for i in range(len(panel.items) - 2, 1, -1):
+    item = panel.items[i]
+    if not isinstance(item, discord.ui.Separator) or isinstance(panel.items[i+1], discord.ui.ActionRow):
+      continue
+    previous = data["components"][i-1]
+    if any("## Checkpoint Choice" in c.get("content", "") for c in previous.get("components", ())):
+      continue
+    panel.remove_item(item)
+    excess -= 1
+    if not excess:
+      break
+
+
+async def report_body(p, files, row, *, compact=False, concise=False, page=0, control=None, shortcut=None):
   a, result = row["deployment"], row["result"]
   m = a["mission"]
   decision = a.get("checkpoint")
   outcome = (cp.TITLES if decision else OUTCOMES)[result["outcome"]]
   pub.heading(p, "Mission Report")
-  p.add_text(f"## {m['title']} • {outcome}" + ("" if decision else f"\n> {m['brief']}"))
-  p.add_separator()
+  title = f"## {m['title']} • {outcome}" + ("" if decision else f"\n> {m['brief']}")
   odds = deployment_probabilities(a)
   difficulty, _, level = DIFFICULTIES[m["difficulty"]].partition(" ")
   p.add_text(
-    f"-# **Difficulty:** {difficulty} {level} • **{DISCIPLINES[m['discipline']]}** • <t:{row['due_at']}:f>\n"
+    f"{title}\n-# **Difficulty:** {difficulty} {level} • **{DISCIPLINES[m['discipline']]}** • <t:{row['due_at']}:f>\n"
     f"-# {odds}"
   )
   p.add_separator()
@@ -574,68 +738,96 @@ async def report_body(p, files, row, *, compact=False):
     await beam(p, files, a["crew"], result["returning"])
   opening = None
   if decision:
+    if "before_interaction" in decision:
+      event = decision["interaction"]
+      left, right = event["traits"]
+      before = decision["before_interaction"]
+      gain = decision["success"] - before
+      scene = (event["text"].rstrip() + "\n\n`[Fade To Black]`\n\n"
+               '*"Space, the final frontier. These are the voyages..."*')
+      section(p, files, "previously_on", "Previously On...",
+              f"## Previously On...\n### Trait Interaction Bonus • {gain:+.1f}%\n"
+              f"**{left}** + **{right}**\n{quote(scene)}\n-# Success before bonus: {before:.1f}%")
     if not compact:
-      section(p, files, "briefing_dossier", "Mission Briefing", "### Mission Briefing\n" + quote(m["brief"]))
-      section(p, files, "log", "Commander’s Log",
-              f"### Commander’s Log • {a['names'][0]}\n**{m['place']}**\n" + quote(story_text(m["log"], a["names"])))
-      p.add_notices(quote(story_text(m["opening"], a["names"])))
-      opening = p.items[-1]
-    choice_section(p, files, a)
+      mission_context(p, files, a)
+      if not concise:
+        p.add_notices(quote(story_text(m["opening"], a["names"])))
+        opening = p.items[-1]
+    choice_section(p, files, a, final=True)
     action = m["paths"][decision["choice"]]["body"]
     prefix = "" if compact else story_text(action, a["names"]) + "\n\n"
-    p.add_notices(quote(prefix + result["narrative"]))
-  elif not compact:
+    if not concise:
+      p.add_notices(quote(prefix + result["narrative"]))
+      ending = p.items[-1]
+  elif not compact and not concise:
     p.add_notices(quote(result["narrative"]))
   p.add_separator()
-  keys = a["crew"] + ([result["holo"]] if result["holo"] else [])
-  alt = [("🚀" if i == 3 else "💀" if i in result["lost"] else "✅") + " " + name(k) for i, k in enumerate(keys)]
-  data = await art.render(art.mission_portraits, keys, result["lost"], result["outcome"], outcome if decision else None)
+  keys = a["crew"]
+  injured = result.get("injured", ())
+  alt = [("💀" if i in result["lost"] else "🩼 Injured" if i in injured else "✅") + " " + name(k) for i, k in enumerate(keys)]
+  data = await art.render(art.mission_portraits, keys, result["lost"], result["outcome"], outcome if decision else None, injured)
   filename = "away-team.png"
   files.append(pub.file(data, filename))
   pub.gallery(p, ", ".join(alt), filename)
   if compact:
-    entries = []
-    if result["returning"]:
-      entries.append("✅ Returned.")
-    if result["holo"]:
-      entries.append("🚀 Recovered Holo.")
-    if entries:
-      p.add_notices("-# Legend: " + " ".join(entries))
-    if result["lost"]:
-      last = result.get("last_copies")
-      if last is None:
-        # Older reports store the last-copy warning in the three ordered crew rows.
-        rows = result.get("status", "").splitlines()[1:4]
-        last = [i for i, line in enumerate(rows) if "Was Last Copy" in line]
-      casualties = ["### Killed in Action"]
-      for i in sorted(result["lost"]):
-        key = a["crew"][i]
-        card = CARDS[key]
-        warning = " • **Last copy lost**" if i in last else ""
-        if decision and not warning:
-          warning = f" • {result['remaining'][i]} remaining"
-        casualties.append(f"💀 **{name(key)}** • `{rarity_label(card['rarity'])}` • {card['series']}{warning}")
-      p.add_notices("\n".join(casualties))
+    last = result.get("last_copies")
+    if last is None:
+      rows = result.get("status", "").splitlines()[1:4]
+      last = [i for i, line in enumerate(rows) if "Was Last Copy" in line]
+    crew = ["### Crew Status"]
+    for i, key in enumerate(keys):
+      card = CARDS[key]
+      symbol = "💀" if i in result["lost"] else "🩼" if i in injured else "✅"
+      detail = ""
+      if i in last:
+        detail = " • **Last copy lost**"
+      elif i in result["lost"] and result.get("remaining"):
+        detail = f" • {result['remaining'][i]} remaining"
+      if result.get("rescued") == i:
+        detail += " • Saved by Transporter Lock"
+      crew.append(f"{symbol} **{name(key)}** • `{rarity_label(card['rarity'])}` • {card['series']}{detail}")
+    p.add_notices("\n".join(crew))
   else:
-    p.add_text(result["status"])
-  materials = loot(result) or "No materials recovered."
-  heading = "Recovered Materials and Personnel" if result["holo"] else "Recovered Materials"
-  if result["outcome"] == "lethal":
-    heading = "Consolation Award"
-  p.add_notices(f"### {heading}\n{materials}")
-  if opening is not None:
-    # Long names, incident prose and large grants can exhaust the message text budget.
-    def units(item):
-      return len(item.get("content", "").encode("utf-16-le"))//2 + sum(
-        units(child) for child in item.get("components", ()))
-    if units(p.to_component_dict()) > 4000:
-      filename = "mission-opening.txt"
-      files.append(pub.file(story_text(m["opening"], a["names"]).replace("**", "").encode(), filename))
-      pos = p.items.index(opening)
-      p.remove_item(opening)
-      p.add_file(f"attachment://{filename}")
-      p.items.insert(pos, p.items.pop())
+    p.add_text(status_text(result))
+  if result["holo"]:
+    key = result["holo"]
+    card = await art.render(art.single, key, None, "recruited")
+    files.append(pub.file(card, "recruited.png"))
+    p.add_notices("### Recruited")
+    pub.gallery(p, name(key), "recruited.png")
+    copies = " ×2" if result.get("extra_acquisition") else ""
+    p.add_text(f"**{name(key)}**{copies} • {result['acquisition']['label']}")
+  materials = loot(result)
+  reward_text = None
+  if materials or not result["holo"]:
+    heading = "Commemorative Honor" if result["outcome"] == "lethal" else "Recovered Materials"
+    p.add_notices(f"### {heading}\n{materials or 'No materials recovered.'}")
+    reward_text = p.items[-1]
+  if compact:
+    return
+
+  def units(item):
+    return len(item.get("content", "").encode("utf-16-le")) // 2 + sum(
+      units(child) for child in item.get("components", ()))
+
+  buttons = [control("Full" if concise else "Concise", not concise, 0)] if control else []
+  if opening is not None and units(p.to_component_dict()) > 4000:
+    # Keep sections and crew visible on both pages. Repeat rewards when space permits.
+    hidden = opening if page else ending
+    position = p.items.index(hidden)
+    p.remove_item(hidden)
+    if isinstance(p.items[position-1], discord.ui.Separator):
+      p.remove_item(p.items[position-1])
+    if reward_text is not None and units(p.to_component_dict()) > 4000:
+      destination = "Previous" if page else "Next"
+      reward_text.content = f"-# See {destination} for recovered materials."
+    if control:
+      buttons.append(control("Previous" if page else "Next", False, 0 if page else 1))
+  if shortcut is not None:
+    p.add_row(shortcut)
+  if buttons:
+    p.add_row(*buttons)
 
 
-SCREENS = {"away": away, "mission_settings": settings, "orders": orders, "mission_team": team_screen, "mission_safety": safety,
+SCREENS = {"away": away, "checkpoint_dm": checkpoint_dm, "sickbay": recovery_screen, "ten_forward": recovery_screen, "mission_settings": settings, "orders": orders, "mission_team": team_screen, "mission_safety": safety,
            "mission_pick": pick, "mission_review": review, "mission_log": log, "mission_report": report}

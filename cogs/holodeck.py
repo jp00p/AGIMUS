@@ -13,7 +13,7 @@ from common.channel_utils import get_channel_id
 from views.holodeck.diagnostics import report_missed_dispatch
 from views.holodeck.hub import DECK, Hub, Screen
 from views.holodeck.missions import reminder_message, report_message
-from views.holodeck.public import persistent_controls
+from views.holodeck.public import OpenHolodeck, persistent_controls
 from views.holodeck.achievements import deliver
 
 
@@ -31,18 +31,55 @@ class Holodeck(commands.Cog):
     screen = Screen()
     if key:
       screen = screen.child("detail", key=key)
-    view = await Hub(interaction, screen).build()
-    await view.display(interaction)
+    timer = asyncio.get_running_loop().call_later(
+      8, logging.warning, "HoloLauncher still opening after 8s click=%s type=%s", interaction.id, interaction.type)
+    try:
+      view = await Hub(interaction, screen).build()
+      await view.display(interaction)
+    finally:
+      timer.cancel()
+
+  def register_launcher(self):
+    # Public messages use store=False and share one persistent set of routes.
+    if self.launcher is None or self.launcher.is_finished():
+      self.launcher = persistent_controls()
+    self.bot.add_view(self.launcher)
 
   @commands.Cog.listener()
   async def on_interaction(self, interaction):
     report_missed_dispatch(interaction)
+    if interaction.type != discord.InteractionType.component or self.launcher is None:
+      return
+    custom_id = interaction.data.get("custom_id") or ""
+    if not custom_id.startswith("agimus:holodeck:"):
+      return
+    # Pycord assigns interaction.view before scheduling a matched callback.
+    if interaction.view is not None or interaction.response.is_done():
+      return
+    component_type = interaction.data.get("component_type")
+    control = next((item for item in self.launcher.walk_children()
+                    if isinstance(item, (discord.ui.Button, discord.ui.Select))
+                    and item.custom_id == custom_id and item.type.value == component_type), None)
+    if control is None:
+      return
+    logging.warning("HoloLauncher missed dispatch control=%s click=%s msg=%s finished=%s",
+                    custom_id, interaction.id, interaction.message.id, self.launcher.is_finished())
+    self.register_launcher()
+    # Only the read-only launcher can be recovered directly. Never replay a mutation.
+    if isinstance(control, OpenHolodeck):
+      await interaction.response.defer(ephemeral=True, invisible=False)
+      await self.open_hub(interaction)
+    else:
+      await interaction.response.send_message(
+        "Holodeck controls restored. Please try that selection again.", ephemeral=True)
+
+  @commands.Cog.listener()
+  async def on_resumed(self):
+    self.register_launcher()
 
   @commands.Cog.listener()
   async def on_ready(self):
-    if self.launcher is None:
-      self.launcher = persistent_controls()
-      self.bot.add_view(self.launcher)
+    self.register_launcher()
     if not self.returns.is_running():
       self.returns.start()
     if not self.trade_cancellations.is_running():

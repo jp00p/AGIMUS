@@ -1,5 +1,6 @@
 """Owner-serialized inventory, appearance settings and immutable acquisition history."""
 import json
+import time
 from dataclasses import InitVar, dataclass, field
 
 from queries import pattern_buffers
@@ -7,6 +8,7 @@ from services.holodeck import achievements
 from queries.echelon_xp import xp_transaction
 from queries.trade_transactions import lock_trade_users, TradeConflict
 from services.holodeck.catalog import CAPTAIN, CARDS, PROGRAMS, TEAMS, FAMILIES, family, name, program_price, roll
+from services.holodeck.catalog import LINEUP_LIMIT, lineup_id, lineup_kind, lineup_title
 from services.holodeck.search import relevance
 from utils.database import AgimusDB
 
@@ -34,6 +36,8 @@ class Roster:
   universal_enhancements: int = 0
   achievement_dms: bool = True
   mission_dms: bool = False
+  recovery: dict = field(default_factory=dict)
+  concise_missions: bool = False
   checkpoints: bool = True
   checkpoint_dms: bool = True
   trade_dms: bool = True
@@ -54,15 +58,35 @@ class Roster:
     return {k:self.flags.get(k,"spares") for k in self.copies
             if k != CAPTAIN and self.count(k) and (include_locked or self.flags.get(k) != "locked")}
 
+  def recovery_until(self, key):
+    expires = self.recovery.get(key, (0, False))[0]
+    return expires if expires > time.time() else 0
+
+  def recover(self, key, expires, injured):
+    if expires > self.recovery_until(key) and expires > time.time():
+      self.recovery[key] = [expires, injured]
+
   def count(self, key):
     return len(self.copies.get(key, ()))
 
+  def lineup_ids(self, kind):
+    return sorted(team for team in self.teams if lineup_kind(team) == kind)
+
+  def create_lineup(self, team):
+    kind = lineup_kind(team)
+    require(kind in TEAMS, "Choose a valid lineup.")
+    number = len(self.lineup_ids(kind)) + 1
+    require(number <= LINEUP_LIMIT, "You already have 25 of these lineups.")
+    require(team == lineup_id(kind, number) and team not in self.teams,
+            "Your lineups changed. Reopen the organizer to create another.")
+    self.teams[team] = {}
+
   def lineup(self, team):
     return [self.teams[team].get(slot, {}).get("pin") or
-            self.prime.get(self.teams[team].get(slot, {}).get("family")) for slot in TEAMS[team]]
+            self.prime.get(self.teams[team].get(slot, {}).get("family")) for slot in TEAMS[lineup_kind(team)]]
 
   def assigned_slot(self, team, key):
-    return next((slot for slot, current in zip(TEAMS[team], self.lineup(team)) if current == key), None)
+    return next((slot for slot, current in zip(TEAMS[lineup_kind(team)], self.lineup(team)) if current == key), None)
 
   def prime_conflict(self, key):
     group = family(key)
@@ -145,9 +169,10 @@ class Roster:
     require(len(self.outgoing) < MAX_OUTGOING, "All three outgoing slots are in use. Check Outgoing Trades.")
 
   async def save(self, db):
-    fields = ("prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
+    self.recovery = {k: state for k, state in self.recovery.items() if self.recovery_until(k)}
+    fields = ("recovery", "prime", "teams", "titles", "favorites", "wishes", "flags", "wishlist_trade", "new_trade",
               "character_defaults", "enhancements", "universal_enhancements", "mission_dms", "trade_dms",
-              "checkpoints", "checkpoint_dms")
+              "checkpoints", "checkpoint_dms", "concise_missions")
     prefs = {k: getattr(self, k) for k in fields}
     await db.execute("""
       INSERT INTO holo_profiles(owner_id, preferences) VALUES (%s,%s)
@@ -241,6 +266,13 @@ async def load(db, owner):
   roster.clear_overlapping_followers()
   return roster
 
+async def concise_default(owner):
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("SELECT preferences FROM holo_profiles WHERE owner_id=%s", (owner,))
+    row = await db.fetchone()
+    return bool(row and json.loads(row["preferences"] or "{}").get("concise_missions"))
+
+
 async def read(owner):
   async with xp_transaction() as db:
     return await load(db, owner)
@@ -266,7 +298,7 @@ async def preview_unwishlisted(roster):
 async def availability_targets(roster, filters, db=None):
   """Use the same ownership and history criteria in previews and locked writes."""
   categories = set(filters.get("categories", ()))
-  assigned = set(roster.lineup("bridge") + roster.lineup("club"))
+  assigned = {k for t in roster.teams for k in roster.lineup(t) if k}
   primes = set(roster.prime.values())
   past = set()
   if categories & {"matched", "!matched"}:
@@ -357,13 +389,18 @@ async def edit(owner, action, **params):
     key = params.get("key")
     team = params.get("team")
     slot = params.get("slot")
+    if action in ("title", "seat", "swap"):
+      require(team in r.teams, "Reopen the organizer to choose an existing lineup.")
+      if action == "swap":
+        slots = TEAMS[lineup_kind(team)]
+        require(slot in slots and params["other"] in slots and slot != params["other"], "Choose two valid positions.")
     if key:
       require(key in r.copies, "That Holo is no longer on your roster.")
     if action in ("flag", "bulk_trade", "character_trade", "new_trade"):
       require(params["value"] in ("open", "locked", "spares"), "Choose a trade setting.")
     if action == "trade_dms":
       r.trade_dms = bool(params["value"])
-    elif action in ("checkpoints", "checkpoint_dms"):
+    elif action in ("checkpoints", "checkpoint_dms", "concise_missions"):
       setattr(r, action, bool(params["value"]))
     elif action == "mission_dms":
       r.mission_dms = bool(params["value"])
@@ -460,10 +497,13 @@ async def edit(owner, action, **params):
           for k in (*FAMILIES[group], "any:" + group, "missing:" + group):
             r.wishes.pop(k, None)
         r.wishes[target] = example
+    elif action == "new_lineup":
+      r.create_lineup(team)
     elif action == "title":
+      require(len(params["title"]) <= 32, "Names can be up to 32 characters.")
       r.titles[team] = params["title"]
     elif action == "seat":
-      require(slot in TEAMS[team], "Choose a valid position.")
+      require(slot in TEAMS[lineup_kind(team)], "Choose a valid position.")
       cast = r.teams[team]
       if key:
         pin = params.get("pin", True)
@@ -505,8 +545,10 @@ def trade_limit(r, key, outgoing):
 
 def last_impacts(r, key):
   impacts = ["Prime"] if r.prime.get(family(key)) == key else []
-  for team, slots in TEAMS.items():
-    impacts.extend(slot for slot, k in zip(slots, r.lineup(team)) if k == key)
+  for team in (*TEAMS, *sorted(r.teams.keys() - TEAMS.keys())):
+    slot = r.assigned_slot(team, key)
+    if slot:
+      impacts.append(slot if team in TEAMS else f"{lineup_title(team)} • {slot}")
   return impacts
 
 
@@ -829,6 +871,8 @@ async def decide(owner, trade, action, *, reviewed_last=frozenset()):
       for old, new, side in ((a, b, sides[0]), (b, a, sides[1])):
         for line in side:
           key = line["key"]
+          if old.recovery_until(key):
+            new.recover(key, *old.recovery[key])
           for instance in line["ids"]:
             await db.execute("UPDATE holo_instances SET owner_id=%s WHERE id=%s AND owner_id=%s",
                              (new.owner, instance, old.owner))

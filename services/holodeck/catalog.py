@@ -34,6 +34,24 @@ BRIDGE = ("Captain", "First Officer", "Chief Engineer", "Chief Medical Officer",
 CLUB = tuple(f"Position {i}" for i in range(1, 7))
 TEAMS = {"bridge": BRIDGE, "club": CLUB}
 TITLES = {"bridge": "Bridge Crew", "club": "Dustbuster Club"}
+LINEUP_LIMIT = 25
+
+
+def lineup_id(kind, number):
+  """The original profile keys represent lineup 01."""
+  return kind if number == 1 else f"{kind}:{number:02d}"
+
+
+def lineup_kind(team):
+  return team.partition(":")[0]
+
+
+def lineup_title(team, custom=""):
+  kind, _, number = team.partition(":")
+  title = f"{TITLES[kind]} {number or '01'}"
+  return f"{title} - {custom.strip()}" if custom.strip() else title
+
+
 # Persisted family keys must survive display name changes.
 FAMILY_KEYS = {"Species 42069": "Species 8472", "Bokai": "Buck"}
 CARDS = {}
