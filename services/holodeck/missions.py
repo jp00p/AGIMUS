@@ -29,9 +29,9 @@ RISK = {"exceptional": (0, 0, 0), "success": (.015, .04, .07),
 
 # Version 2 checkpoint payouts. Each row is indexed by difficulty.
 UUU_CHANCES = {
-  "exceptional": ((.36, .44, .52), (.45, .55, .65), (.55, .65, .75)),
-  "success": ((.06, .10, .15), (.10, .16, .26), (.12, .195, .33)),
-  "failure": ((.01, .03, .04),) * 3,
+  "exceptional": ((0., .44, .52), (0., .55, .65), (0., .65, .75)),
+  "success": ((0., .10, .15), (0., .16, .26), (0., .195, .33)),
+  "failure": ((0., .03, .04),) * 3,
   "catastrophic": ((0., 0., 0.),) * 3,
 }
 BUFFER_CHANCES = (.25, .64, .60)
@@ -368,7 +368,7 @@ def resolve_checkpoint(snapshot, owned, rng, overrides=None):
   result = dict(outcome=grade, provisional=provisional, lost=lost, rescued=rescued, injured=[],
                 buffers=0, universal=0, badge=False, holo=None, crystals=0)
   if grade == "lethal":
-    if decision["version"] < 4 or rng.random() < .33:
+    if snapshot["mission"]["difficulty"] != 0 and (decision["version"] < 4 or rng.random() < .33):
       result["universal"] = 1
     else:
       result["buffers"] = rng.randint(2, 3)
@@ -428,27 +428,46 @@ def checkpoint_rewards(snapshot, result, owned, rng):
   decision = snapshot["checkpoint"]
   route = decision["choice"]
   grade = result["outcome"]
-  result["universal"] = int(rng.random() < UUU_CHANCES[grade][route][d])
+  chance = UUU_CHANCES[grade][route][d]
+  if decision["version"] >= 7 and d == 2 and grade == "success" and route == 1:
+    chance = .29
+  result["universal"] = int(d != 0 and rng.random() < chance)
   if grade not in ("success", "exceptional"):
     return result
 
-  boost = 1.2 if decision["version"] >= 5 else 1.0
   factor = decision["reward_factors"][route]
+  extra = grade == "exceptional"
+  if decision["version"] >= 7:
+    # Direct probabilities include the material boost. Recruitment rolls once per win.
+    buffers = (.55, .66, .745)[d]
+    badges = (.44, .60, .90)[d]
+    recruitment = (.06, .20, .38)[d]
+    crystals = (.85, .855, 1.098)[d]
+    second = (.50, .696, 1.)[d]
+  else:
+    current = decision["version"] >= 4
+    boost = 1.2 if decision["version"] >= 5 else 1.0
+    buffers = (V4_BUFFERS if current else BUFFER_CHANCES)[d] * boost
+    badges = BADGE_CHANCES[d] * boost
+    recruitment = (V4_RECRUITS if current else RECRUIT_CHANCES)[d]
+    crystals = CRYSTAL_CHANCES[d] * boost
+    second = SECOND_CRYSTAL[d] * boost
 
   def roll(chance):
-    return rng.random() < min(1, chance * factor * boost)
+    return rng.random() < min(1, chance * factor)
 
-  extra = grade == "exceptional"
-  current = decision["version"] >= 4
-  result["buffers"] = int(roll((V4_BUFFERS if current else BUFFER_CHANCES)[d]))
-  result["badge"] = roll(BADGE_CHANCES[d])
-  # Recruitment follows the checkpoint modifier alone, including the exemplary bonus.
-  recruitment = (V4_RECRUITS if current else RECRUIT_CHANCES)[d] + (.05 if extra else 0)
+  critical = decision["version"] >= 7 and d == 2
+  if roll(buffers):
+    result["buffers"] = 2 if critical else 1
+  result["badge"] = roll(badges)
+  recruitment += .05 if extra else 0
   if rng.random() < min(1, recruitment * factor):
     result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng, missing_weight=4)
   for _ in range(1 + extra):
-    if roll(CRYSTAL_CHANCES[d]):
-      result["crystals"] += 1 + int(rng.random() < min(1., SECOND_CRYSTAL[d] * boost))
+    if roll(crystals):
+      result["crystals"] += 1 + int(rng.random() < min(1., second))
+      if critical and rng.random() < .40:
+        result["crystals"] += 1
   return result
 
 
