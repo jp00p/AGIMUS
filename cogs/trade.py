@@ -1,10 +1,10 @@
-from views.shared.notification_dms import send_notification
+from views.shared.notification_dms import add_controls, notification_panel, send_notification
 import random
 import traceback
 from pathlib import Path
 
 from views.badges.hub import send_badge_confirmation
-from views.badges.public import badge_launcher
+from views.badges.public import OpenBadgeHub
 import discord
 from discord.ext import commands
 
@@ -49,6 +49,19 @@ from views.badges.trade_public import public_summary
 
 with open("./data/rules_of_acquisition.txt", "r") as f:
   rules_of_acquisition = [line.strip() for line in f if line.strip()]
+
+
+def public_trade_card(embed, image):
+  """Render the public offer or receipt with the persistent hub control."""
+  panel = notification_panel(None, embed)
+  add_controls(panel, [OpenBadgeHub()])
+  payload = {
+    "view": discord.ui.DesignerView(panel, timeout=None, store=False),
+    "allowed_mentions": discord.AllowedMentions.none()
+  }
+  if image is not None:
+    payload["file"] = image
+  return payload
 
 
 async def trade_has_attuned_crystals(active_trade: dict) -> bool:
@@ -291,9 +304,7 @@ class Trade(commands.Cog):
       for step in range(3):
         if step == 0:
           embed, image = await self._generate_home_embed_and_image(active_trade)
-          payload = {"embed": embed, "view": badge_launcher()}
-          if image is not None:
-            payload["file"] = image
+          payload = public_trade_card(embed, image)
         else:
           side = "offered" if step == 1 else "requested"
           view, files = await public_summary(self.bot.current_guild, self.max_badges_per_trade, active_trade, mode=side)
@@ -437,7 +448,7 @@ class Trade(commands.Cog):
     success_image = discord.File(fp="./images/trades/assets/trade_successful.jpg", filename="trade_successful.jpg")
     success_embed.set_image(url="attachment://trade_successful.jpg")
 
-    message = await channel.send(embed=success_embed, file=success_image, view=badge_launcher())
+    message = await channel.send(**public_trade_card(success_embed, success_image))
     await send_badge_confirmation(interaction, "trading", discord.Embed(title="Trade Complete",
       description=f"Your trade receipt was posted at {message.jump_url}", color=_trade_color_ok()))
 
@@ -445,16 +456,16 @@ class Trade(commands.Cog):
     if requestor_user and requestor_user.get("receive_notifications"):
       try:
         dm_embed = success_embed.copy()
-        # An upload used by an embed can be absent from the returned attachment list.
+        # Reattach the receipt art if the public gallery has no returned attachment.
         image_url = next((a.url for a in message.attachments if a.filename == "trade_successful.jpg"), None)
-        if not image_url:
-          image_url = next((e.image.url for e in message.embeds
-                            if e.image and e.image.url and e.image.url.startswith("https://")), None)
-        # A DM cannot reference the public message's attachment:// filename.
-        dm_embed.set_image(url=image_url)
+        dm_files = {}
+        if image_url:
+          dm_embed.set_image(url=image_url)
+        else:
+          dm_files["file"] = discord.File("./images/trades/assets/trade_successful.jpg")
         dm_embed.add_field(name="View Confirmation", value=message.jump_url, inline=False)
         dm_embed.add_field(name="\u200b", inline=False, value="Note: You can use `/settings` to enable or disable these messages, or use the toggles below..")
-        await send_notification(requestor, "badge_trade", embed=dm_embed)
+        await send_notification(requestor, "badge_trade", embed=dm_embed, **dm_files)
       except discord.Forbidden:
         pass
 
