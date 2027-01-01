@@ -76,7 +76,7 @@ async def home(view):
     p.add_row(settings_button, assess)
     return
   toggle = replace(s, by_character=not s.by_character, page=0, picks={}, sort_by="alpha_asc", search_sort="")
-  browse = view.go("🔘 By Character" if s.by_character else "🔘 By Variant", toggle, PRIMARY)
+  browse = view.go("🔘 Browsing By Character" if s.by_character else "🔘 Browsing by Variant", toggle, PRIMARY)
   total = sum(map(len, groups.values()))
   summary = f"**{len(groups)} Character{'s' if len(groups) != 1 else ''} • {total} Wishlisted Variant{'s' if total != 1 else ''}**"
   if not s.by_character:

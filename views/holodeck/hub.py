@@ -138,6 +138,7 @@ class Screen:
 
   # A search can be sorted independently without replacing the unfiltered order.
   search_sort: str = ""
+  enhancement_method: str = ""
 
   @property
   def order(self):
@@ -210,8 +211,12 @@ class Screen:
     return screen
 
   def child(self, kind, **fields):
-    if kind == "wishlist":
+    if kind == "wishlist" or (kind == "enhancements" and not fields.get("group")):
       fields.setdefault("by_character", True)
+    if kind == "enhancements":
+      fields.setdefault("enhancement_method", self.enhancement_method or "copies")
+    elif kind == "upgrade":
+      fields.setdefault("enhancement_method", self.enhancement_method)
     if kind in ("grid", "detail"):
       fields.setdefault("owned_only", self.owned_only)
     return Screen(kind, self, **fields)
@@ -880,60 +885,60 @@ class Hub(PrivateView):
     await self.section_header("Enhancements")
     categories = {"ready": "Ready to Enhance", "upgraded": "Enhanced", "max": "Fully Enhanced"}
     mode = s.mode if s.mode in categories else "ready"
+    units = s.enhancement_method == "universal"
     groups = {}
     for k in r.copies:
       if k == CAPTAIN or not r.count(k):
         continue
       level = r.enhancements.get(k, 0)
-      ready = level < len(db.COSTS) and (db.can_use_units(r, k) or r.duplicates(k) >= db.COSTS[level])
+      ready = level < len(db.COSTS) and (db.can_use_units(r, k) if units else r.duplicates(k) >= db.COSTS[level])
       if not {"ready": ready, "upgraded": level, "max": level == len(db.COSTS)}[mode]:
         continue
       if s.accepts(k):
         groups.setdefault(family(k), []).append(k)
-    help_text = {
-      "ready": "Select a Character to see which Variants you can upgrade now.",
-      "upgraded": "Select a Character to review enhanced Variants and see which can advance another tier.",
-      "max": "Select a Character to view Variants that have reached the final enhancement tier.",
-    }[mode]
-    info = f"**Universal Upgrade Units:** `{r.universal_enhancements}`"
+    method = "Universal Upgrade Units" if units else "Duplicates"
+    info = f"**Universal Upgrade Units:** `{r.universal_enhancements}` • **Using:** {method}"
     if s.group:
       label = character_label(FAMILIES[s.group][0])
-      keys = groups.get(s.group, [])
+      p.add_text(f"## {label} • {categories[mode]}\n{info}\nSelect a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
+    else:
+      help_text = ("Select a Character to see its matching Variants." if s.by_character
+                   else "Select a Variant to view its Enhancement.")
+      p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
+      switch = replace(s, enhancement_method="copies" if units else "universal", page=0, picks={})
+      p.add_row(self.go("🔘 Use Duplicates" if units else "🔘 Use Universal Upgrade Units", switch, PRIMARY,
+                        disabled=not units and r.universal_enhancements <= 0))
+
+    if not s.by_character:
+      keys = groups.get(s.group, []) if s.group else [k for variants in groups.values() for k in variants]
       self.match_count = len(keys)
       self.sort_grid(keys)
       page = min(s.page, max(0, (len(keys)-1)//20))
       here = keys[page*20:page*20+20]
       primes = set(r.prime.values()).intersection(here)
       prime_hint = "⭐ marks your Prime. " if primes else ""
-      p.add_text(f"## {label} • {categories[mode]}\n{info}\nSelect a Holo below to view its Enhancement.\n\n{ENHANCEMENT_SCOPE}")
       if here:
         wishes = {k for k in here if r.wants(k)}
         wish_hint = "✨ marks Wishlisted Variants. " if wishes else ""
         self.legend(f"{prime_hint}{wish_hint}🟡 counts indicate copies you own.")
-        await self.picture("Matching Variants", art.roster, here, list(map(name, here)), label,
+        await self.picture("Matching Variants", art.roster, here, list(map(name, here)), label if s.group else categories[mode],
                            art.grid_detail(self.i.user.display_name, len(keys), page), (),
                            {k:r.count(k) for k in here}, primes, wishes)
-        self.search_controls()
-        if len(keys) == 1:
-          k = here[0]
-          tier = db.ENHANCEMENTS[r.enhancements.get(k, 0)]
-          p.add_row(self.go(f"{name(k)} • {tier}", s.child("upgrade", key=k), PRIMARY))
-        else:
-          options = [option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0)]) for k in here]
-          self.choose("Select a Variant", options, lambda k: s.child("upgrade", key=k), label="Variant", remember=False)
-        if len(keys) > 20:
-          self.pages(len(keys))
       else:
-        if s.filtered:
-          p.add_notices(f"No {label} variants match **{discord.utils.escape_markdown(s.query)}**." if s.query
-                        else "No Variants match this category.")
-          self.search_controls()
-        else:
-          p.add_notices("No Variants match this category anymore. Go back to choose another Character.")
+        await self.picture("No Results", art.no_results)
+        if s.group:
+          p.add_notices("No matching Variants. Go back to choose another Character.")
+      self.enhancement_controls(categories, mode, bool(keys))
+      if s.group and len(keys) == 1:
+        k = here[0]
+        tier = db.ENHANCEMENTS[r.enhancements.get(k, 0)]
+        p.add_row(self.go(f"{name(k)} • {tier}", s.child("upgrade", key=k), PRIMARY))
+      elif here:
+        options = [option(k, name(k), db.ENHANCEMENTS[r.enhancements.get(k, 0)]) for k in here]
+        self.choose("Select a Variant", options, lambda k: s.child("upgrade", key=k), label="Variant", remember=False)
+      self.pages(len(keys))
       return
-    p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
-    p.add_row(self.go("Use Universal Upgrade Units", s.child("unit_picker"), PRIMARY,
-                      disabled=not any(db.can_use_units(r, k) for k in r.copies)))
+
     names = sorted(groups, key=str.casefold, reverse=s.order == "alpha_desc")
     if s.order == "relevance":
       names.sort(key=lambda group: min(map(s.score, groups[group])))
@@ -956,48 +961,28 @@ class Hub(PrivateView):
                          None, art.VARIANT_BLUE, (), None, gaps)
     else:
       await self.picture("No Results", art.no_results)
-      if s.query:
-        p.add_text(f"**No matches** for **{discord.utils.escape_markdown(s.query)}** in {categories[mode]}.")
-      if mode == "ready" and not s.filtered:
-        p.add_text("Collect more duplicates or earn Universal Upgrade Units on Away Missions.")
-    self.search_controls()
-    self.choose("Select a Category", [option(k, label, selected=k == mode) for k,label in categories.items()],
-                lambda v: replace(s, mode=v, page=0), label="Category", remember=False)
+    self.enhancement_controls(categories, mode, bool(names))
     if names:
       self.choose("Select a Character", [option(k, character_label(k), f"{len(groups[family(k)])} matching") for k in keys],
                   lambda k: s.child("enhancements", group=family(k), mode=mode, **s.filters()), label="Character", remember=False)
     if len(names) > 20:
       self.pages(len(names))
 
-  async def unit_picker(self):
-    s, r, p = self.s, self.r, self.panel
-    pub.heading(p, "Universal Upgrade Units")
-    p.add_text(f"**Available:** `{r.universal_enhancements}` • Unit costs vary by tier. You keep every copy.")
-    if not r.universal_enhancements:
-      p.add_notices("No units remaining. Earn more on Away Missions.")
-      return
-    keys = [k for k in r.copies if db.can_use_units(r, k) and s.accepts(k)]
-    self.sort_grid(keys)
-    page = min(s.page, max(0, (len(keys)-1)//20))
-    here = keys[20*page:20*page+20]
-    if here:
-      self.match_count = len(keys)
-      await self.picture("Eligible Variants", art.roster, here, list(map(name, here)), "Eligible Variants",
-                         art.grid_detail(self.i.user.display_name, len(keys), page))
-    else:
-      p.add_notices("No eligible Variants match this search." if s.filtered else "No Variants can be upgraded with your available units.")
+  def enhancement_controls(self, categories, mode, has_results):
+    s, p = self.s, self.panel
+    if not s.group:
+      if not has_results:
+        if s.filtered:
+          p.add_text(f"No matches for this search in {categories[mode]}.")
+        elif mode == "ready":
+          source = "Universal Upgrade Units" if s.enhancement_method == "universal" else "available duplicates"
+          p.add_text(f"No Variants can be enhanced with your {source}.")
+      toggle = replace(s, by_character=not s.by_character, page=0, picks={}, sort_by="alpha_asc", search_sort="")
+      p.add_row(self.go("🔘 Browsing By Character" if s.by_character else "🔘 Browsing by Variant", toggle, PRIMARY))
     self.search_controls()
-    if here:
-      def unit_option(k):
-        level = r.enhancements.get(k, 0)
-        units = db.UNIT_COSTS[level]
-        return option(k, name(k), f"{db.ENHANCEMENTS[level + 1]} • {units} Unit{'s' if units != 1 else ''}")
-
-      self.choose("Select a Variant to preview", [
-        unit_option(k) for k in here
-      ], lambda k: s.child("upgrade", key=k, mode="preview", qty=r.enhancements.get(k, 0)), label="Variant", remember=False)
-    if len(keys) > 20:
-      self.pages(len(keys))
+    if not s.group:
+      self.choose("Select a Category", [option(k, label, selected=k == mode) for k, label in categories.items()],
+                  lambda v: replace(s, mode=v, page=0), label="Category", remember=False)
 
   def enhancement_shortfall(self, key, level):
     if level >= len(db.COSTS) or db.can_use_units(self.r, key):
@@ -1012,13 +997,19 @@ class Hub(PrivateView):
     preview = s.mode in ("preview","copies","universal")
     if preview:
       db.require(level == s.qty and level < len(db.COSTS), "Reopen this Holo to see its current Enhancement.")
-    shortfall = self.enhancement_shortfall(k, level)
-    if shortfall:
-      needed = f"{shortfall} more duplicate{'s' if shortfall != 1 else ''}"
-      gap = db.UNIT_COSTS[level] - r.universal_enhancements
-      guidance = (f"You need **{needed}** of this Variant or **{gap} more Universal Upgrade Unit{'s' if gap != 1 else ''}** "
-                  "to preview the next holographic projection.")
-      db.require(not preview, guidance)
+    shortfall = 0
+    if level < len(db.COSTS):
+      copies = max(0, db.COSTS[level] - r.duplicates(k))
+      gap = max(0, db.UNIT_COSTS[level] - r.universal_enhancements)
+      shortfall = {"copies": copies, "universal": gap, "": min(copies, gap)}[s.enhancement_method]
+      if shortfall:
+        needs = []
+        if s.enhancement_method != "universal":
+          needs.append(f"**{copies} more duplicate{'s' if copies != 1 else ''}** of this Variant")
+        if s.enhancement_method != "copies":
+          needs.append(f"**{gap} more Universal Upgrade Unit{'s' if gap != 1 else ''}**")
+        guidance = f"You need {' or '.join(needs)} to preview the next holographic projection."
+        db.require(not preview, guidance)
     shown = level + int(preview)
     pub.heading(p, name(k))
     title = "Next Enhancement" if preview else "Current Enhancement"
@@ -1056,20 +1047,22 @@ class Hub(PrivateView):
           try:
             view = await Hub(i, target).build()
           except TradeConflict as error:
-            view = await Hub(i, Screen("enhancements"), str(error)).build()
+            view = await Hub(i, Screen().child("enhancements", enhancement_method=s.enhancement_method or "copies"), str(error)).build()
           await asyncio.sleep(max(0, ready - clock()))
           await self.swap(i, view)
 
       if shortfall:
         p.add_notices(guidance)
       p.add_row(button("Preview Next Enhancement", show_preview, PRIMARY, disabled=bool(shortfall)))
-    elif s.mode == "preview" and s.back and s.back.kind == "unit_picker":
-      p.add_row(self.go(f"Spend {unit_price}", s.child("upgrade", key=k, mode="universal", qty=level),
-                        PRIMARY, r.universal_enhancements < units))
     elif s.mode == "preview":
-      p.add_row(self.go(f"Spend {unit_price}", s.child("upgrade", key=k, mode="universal", qty=level),
-                        PRIMARY, r.universal_enhancements < units),
-                self.go(f"Spend {price}", s.child("upgrade", key=k, mode="copies", qty=level), PRIMARY, r.duplicates(k)<cost))
+      payments = []
+      if s.enhancement_method != "copies":
+        payments.append(self.go(f"Spend {unit_price}", s.child("upgrade", key=k, mode="universal", qty=level),
+                                PRIMARY, r.universal_enhancements < units))
+      if s.enhancement_method != "universal":
+        payments.append(self.go(f"Spend {price}", s.child("upgrade", key=k, mode="copies", qty=level),
+                                PRIMARY, r.duplicates(k) < cost))
+      p.add_row(*payments)
     else:
       expected = (tuple(r.copies[k]),r.universal_enhancements)
       universal = s.mode == "universal"
@@ -1178,7 +1171,7 @@ class Hub(PrivateView):
         return await self.publish(i, DECK, title, image, [v["symbol"] for v in items], results=items)
       except (discord.HTTPException, TradeConflict):
         return Screen(), ("Your Holos were saved, but AGIMUS couldn't confirm the announcement. "
-                          "Open **Roster → By Variant → Recent Acquisitions** to see your results.")
+                          "Open **Roster → Browsing by Variant → Recent Acquisitions** to see your results.")
 
     browse = s.child("grid", mode="catalog", program_pool=s.program)
     p.add_row(self.go("Browse Program", browse),
@@ -1298,7 +1291,7 @@ class Hub(PrivateView):
     }
     if s.kind == "mission_pick":
       orders = {"recommended": "Recommended", **orders}
-    if (s.kind == "enhancements" or s.side and s.by_character) and not s.group:
+    if (s.kind == "enhancements" or s.side) and s.by_character and not s.group:
       orders.update(variants_desc="Most Matching Variants", variants_asc="Fewest Matching Variants")
     elif s.by_character and s.mode not in ("favorites", "recent"):
       orders.update(variants_desc="Most Variants Owned", variants_asc="Fewest Variants Owned")
@@ -1644,13 +1637,13 @@ class Hub(PrivateView):
       mode = "spares" if s.mode == "spares" else "owned"
       toggle = replace(s, by_character=not characters, mode=mode, availability="all", page=0, picks={},
                        sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
+      p.add_row(self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY))
     if database or s.wish_browse:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
+      p.add_row(self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY))
     if s.side and not s.group:
       toggle = replace(s, by_character=not characters, page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      controls = [self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY)]
+      controls = [self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY)]
       if s.draft.from_matches or s.draft.previous:
         draft = s.draft.scope(s.side, "all" if s.draft.wishlist_only(s.side) else "wishlist")
         target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
@@ -1801,13 +1794,13 @@ class Hub(PrivateView):
     if key in r.favorites:
       status_line += " • **👑 Favorite**"
     pub.heading(p, name(key))
-    p.add_text(f"`{rarity_label(CARDS[key]['rarity'])}` • {CARDS[key]['series']} • {status_line}\n"
-               f"-# {CARDS[key]['traits']}")
+    p.add_text(f"`{rarity_label(CARDS[key]['rarity'])}` • {CARDS[key]['series']} • {status_line}")
     if self.notice:
       p.add_notices(self.notice)
     p.add_separator()
     navigation_stage("owner artwork" if owned else "catalog artwork")
     await self.picture(name(key), art.single, key, await art.owner_plate(self.i.user) if owned else None, keys=[key])
+    p.add_notices(f"### Traits\n-# {CARDS[key]['traits']}")
 
     metadata = []
     if owned and key in r.deployment.get("crew", ()):
