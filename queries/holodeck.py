@@ -152,6 +152,13 @@ class Roster:
     reserved = self.promised(key)
     return sum(i not in reserved for i in self.copies.get(key, ()))
 
+  def offer_copies(self, key):
+    """Prefer unused instances, then allow explicit competing offers."""
+    if key == CAPTAIN or self.flags.get(key) == "locked":
+      return []
+    promised = self.promised(key)
+    return sorted(self.spendable(key), key=lambda instance: instance not in promised)
+
   def trade_copies(self, key, exclude=None):
     if key == CAPTAIN or self.flags.get(key) == "locked":
       return []
@@ -541,7 +548,7 @@ MAX_OUTGOING = 3
 
 
 def trade_limit(r, key, outgoing):
-  return min(10, len(r.trade_copies(key)) if outgoing else r.available(key))
+  return min(10, len(r.offer_copies(key)) if outgoing else r.available(key))
 
 
 def last_impacts(r, key):
@@ -559,9 +566,14 @@ def describe(r, quantities, outgoing):
   require(len(quantities) <= MAX_VARIANTS, "Use up to five variants per side.")
   for key, qty in sorted(quantities.items()):
     require(1 <= qty <= trade_limit(r, key, outgoing), f"{name(key)} is no longer available in that quantity.")
-    last = qty == r.uncommitted(key)
-    line = dict(key=key, ids=r.trade_copies(key)[-qty:], last=last,
+    ids = (r.offer_copies(key) if outgoing else r.trade_copies(key))[-qty:]
+    promised = r.promised(key)
+    last = set(r.copies[key]).issubset(promised.union(ids))
+    line = dict(key=key, ids=ids, last=last,
                 impacts=last_impacts(r, key) if last else [])
+    if outgoing and promised:
+      # Include overlap in the review snapshot so a stale send cannot introduce a conflict.
+      line["shared_copies"] = len(promised.intersection(ids))
     if last and qty < r.count(key):
       line["also_offered"] = [str(trade_id) for trade_id, (_, offer) in r.outgoing.items()
                               if any(e["key"] == key for e in offer)]
@@ -574,6 +586,56 @@ def terms(a, b, offer, request):
   a.require_slot(b.owner)
   require(not set(offer).intersection(request), "Remove matching variants from one side.")
   return [describe(a, offer, True), describe(b, request, False)]
+
+def trade_quantities(sides):
+  return tuple({line["key"]: len(line["ids"]) for line in side} for side in sides)
+
+
+def release_counter_reservation(roster, previous, actor):
+  """Exclude only the superseded reservation from this private roster snapshot."""
+  if previous is None:
+    return
+  reservation = roster.outgoing.get(previous)
+  require(reservation and reservation[0] == str(actor), "This offer changed. Reopen Holo Trading.")
+  del roster.outgoing[previous]
+
+
+async def previous_offer(trade):
+  """Follow one immutable link, restricted to the same two traders in reverse order."""
+  async with AgimusDB(dictionary=True) as db:
+    await db.execute("""SELECT t.* FROM holo_events e JOIN holo_trades t
+                        ON t.id=CAST(JSON_UNQUOTE(JSON_EXTRACT(e.details,'$.previous')) AS UNSIGNED)
+                        WHERE e.owner_id=%s AND e.receipt=%s AND e.event_type='trade_counter'
+                        AND t.sender=%s AND t.recipient=%s AND t.status='superseded'""",
+                     (trade["sender"], f"counter:{trade['id']}", trade["recipient"], trade["sender"]))
+    return await db.fetchone()
+
+
+async def send_counter(owner, partner, previous, offer, request, reviewed):
+  """Retire and replace an offer under both inventory locks. No copies move here."""
+  async with xp_transaction() as db:
+    await lock_trade_users(db, owner, partner)
+    await db.execute("SELECT * FROM holo_trades WHERE id=%s FOR UPDATE", (previous,))
+    old = await db.fetchone()
+    require(old and old["status"] == "active" and old["recipient"] == str(owner)
+            and old["sender"] == str(partner), "This offer changed. Reopen Holo Trading.")
+    sides = json.loads(old["terms"])
+    require(all(sides) and offer and request, "Counter-offers require Holos on both sides.")
+    require(trade_quantities(sides) != (request, offer), "Change the offer or request before sending.")
+    a, b = await load(db, owner), await load(db, partner)
+    require(not cancellation_reason(b, a, sides), "The original trade is no longer valid. Reopen Holo Trading.")
+    release_counter_reservation(b, previous, owner)
+    actual = terms(a, b, offer, request)
+    require(actual == reviewed, "Availability changed. Review the counter-offer again.")
+    await db.execute("UPDATE holo_trades SET status='superseded' WHERE id=%s", (previous,))
+    await db.execute("INSERT INTO holo_trades(sender,recipient,terms) VALUES (%s,%s,%s)",
+                     (owner, partner, json.dumps(actual)))
+    new_id = db.lastrowid
+    await db.execute("""INSERT INTO holo_events(owner_id,event_type,details,receipt)
+                        VALUES (%s,'trade_counter',%s,%s)""",
+                     (owner, json.dumps(dict(previous=previous)), f"counter:{new_id}"))
+    return new_id
+
 
 async def send_trade(owner, partner, offer, request, reviewed):
   async with xp_transaction() as db:
@@ -590,7 +652,9 @@ def requestable(key, copies, setting):
   return max(0, copies - (0 if setting == "open" else 1))
 
 
-def matches_wish(giver, receiver, key, quantity=1):
+def matches_wish(giver, receiver, key, quantity=1, *, outgoing=False):
+  if outgoing:
+    return trade_limit(giver, key, True) >= quantity and receiver.wants(key)
   return giver.available(key) >= quantity and receiver.wants(key)
 
 
@@ -645,8 +709,10 @@ async def wishlist_matches(roster):
 
 async def trades(owner):
   async with AgimusDB(dictionary=True) as db:
-    await db.execute("""SELECT * FROM holo_trades WHERE (sender=%s OR recipient=%s)
-                        AND status='active' ORDER BY id DESC""", (str(owner), str(owner)))
+    await db.execute("""SELECT t.*, EXISTS(SELECT 1 FROM holo_events e WHERE e.owner_id=t.sender
+                          AND e.receipt=CONCAT('counter:',t.id) AND e.event_type='trade_counter') AS is_counter
+                        FROM holo_trades t WHERE (t.sender=%s OR t.recipient=%s)
+                        AND t.status='active' ORDER BY t.id DESC""", (str(owner), str(owner)))
     return list(await db.fetchall())
 
 
@@ -794,10 +860,10 @@ def trade_problem(a, b, trade_id, sides):
   for roster, side, sent in ((a, sides[0], True), (b, sides[1], False)):
     if len(side) > MAX_VARIANTS or len({line["key"] for line in side}) != len(side):
       return "The list of variants is no longer valid."
-    exclude = trade_id if sent else None
     for line in side:
       key, ids = line["key"], line["ids"]
-      if not 1 <= len(ids) <= 10 or len(set(ids)) != len(ids) or not set(ids).issubset(roster.trade_copies(key, exclude)):
+      eligible = roster.offer_copies(key) if sent else roster.trade_copies(key)
+      if not 1 <= len(ids) <= 10 or len(set(ids)) != len(ids) or not set(ids).issubset(eligible):
         return f"{name(key)} is no longer available for this offer."
       if not sent and len(ids) > roster.available(key):
         return f"{name(key)} is no longer requestable in that quantity."
@@ -843,6 +909,56 @@ async def pin_legacy_home(db, roster, received):
                    (json.dumps(deployment), roster.owner))
 
 
+def replacement_offer(sender, entries, transferred):
+  """Keep every unaffected instance and fill gaps without changing the agreed quantities."""
+  revised = []
+  for entry in entries:
+    key = entry["key"]
+    ids = entry["ids"]
+    kept = [instance for instance in ids if instance not in transferred]
+    needed = len(ids) - len(kept)
+    if not needed:
+      revised.append(entry)
+      continue
+    if len(ids) == sender.count(key) and (
+        not entry["last"] or entry["impacts"] != last_impacts(sender, key)):
+      return None, f"Replacing **{name(key)}** would change the approved last-copy conditions."
+    # offer_copies puts uncommitted copies last. Exclude the copies already on this line.
+    pool = [instance for instance in sender.offer_copies(key)
+            if instance not in kept and instance not in transferred]
+    if len(pool) < needed:
+      return None, f"Another offer was accepted first. Too few eligible copies of **{name(key)}** remain."
+    revised.append(dict(entry, ids=kept + pool[-needed:]))
+  return revised, ""
+
+
+async def reconcile_competing_offers(db, sender, winner, offered):
+  """Reassign or cancel competing offers under the same sender lock as the transfer."""
+  transferred = {instance for line in offered for instance in line["ids"]}
+  sender.outgoing.pop(winner, None)
+  for trade_id in sorted(sender.outgoing):
+    partner, entries = sender.outgoing[trade_id]
+    if not any(transferred.intersection(e["ids"]) for e in entries):
+      continue
+    await db.execute("""SELECT terms FROM holo_trades WHERE id=%s AND sender=%s
+                        AND status='active' FOR UPDATE""", (trade_id, sender.owner))
+    trade = await db.fetchone()
+    if not trade:
+      continue
+    sides = json.loads(trade["terms"])
+    revised, reason = replacement_offer(sender, sides[0], transferred)
+    if revised is not None:
+      sides[0] = revised
+      await db.execute("UPDATE holo_trades SET terms=%s WHERE id=%s", (json.dumps(sides), trade_id))
+      sender.outgoing[trade_id] = (partner, revised)
+      continue
+    await db.execute("UPDATE holo_trades SET status='cancel_notice' WHERE id=%s", (trade_id,))
+    for owner, other in ((sender.owner, partner), (partner, sender.owner)):
+      await queue_trade_notice(db, owner, dict(trade=trade_id, partner=other,
+                                              gift=not sides[1], reason=reason))
+    del sender.outgoing[trade_id]
+
+
 async def decide(owner, trade, action, *, reviewed_last=frozenset()):
   sender, recipient = trade["sender"], trade["recipient"]
   require(action in ("accepted", "declined", "cancelled") and
@@ -857,9 +973,8 @@ async def decide(owner, trade, action, *, reviewed_last=frozenset()):
       a, b = await load(db, sender), await load(db, recipient)
       sides = json.loads(current["terms"])
       reviewed = json.loads(trade["terms"])
-      # A previous acceptance can update the sender's warning, never the agreed copies.
-      require(sides[1] == reviewed[1] and
-              [(e["key"], e["ids"]) for e in sides[0]] == [(e["key"], e["ids"]) for e in reviewed[0]],
+      # Only the sender's interchangeable copies can change under the same trade ID.
+      require(sides[1] == reviewed[1] and trade_quantities(sides) == trade_quantities(reviewed),
               "This trade has changed.")
       reason = await cancel_invalid(db, current, a, b)
       if reason:
@@ -903,6 +1018,7 @@ async def decide(owner, trade, action, *, reviewed_last=frozenset()):
                   del cast[slot]
           await old.log(db, "sent", dict(symbol=key, ids=line["ids"], partner=new.owner,
                                         trade=trade["id"], gift=not all(sides), teams=old.teams, prime=old.prime.get(family(key))))
+      await reconcile_competing_offers(db, a, trade["id"], sides[0])
       for roster in (a, b):
         for cast in roster.teams.values():
           for slot, seat in list(cast.items()):

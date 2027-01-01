@@ -1283,7 +1283,10 @@ class Hub(PrivateView):
       else:
         keys.sort(key=self.s.score)
     if self.s.by_character and order.startswith("variants_"):
-      keys.sort(key=lambda k: owned_variants(self.r, k), reverse=order == "variants_desc")
+      if self.s.side and groups:
+        keys.sort(key=lambda k: len(groups[family(k)]), reverse=order == "variants_desc")
+      else:
+        keys.sort(key=lambda k: owned_variants(self.r, k), reverse=order == "variants_desc")
     if order.startswith("rarity_"):
       keys.sort(key=lambda k: RARITIES.index(CARDS[k]["rarity"]), reverse=order == "rarity_desc")
 
@@ -1295,7 +1298,7 @@ class Hub(PrivateView):
     }
     if s.kind == "mission_pick":
       orders = {"recommended": "Recommended", **orders}
-    if s.kind == "enhancements" and not s.group:
+    if (s.kind == "enhancements" or s.side and s.by_character) and not s.group:
       orders.update(variants_desc="Most Matching Variants", variants_asc="Fewest Matching Variants")
     elif s.by_character and s.mode not in ("favorites", "recent"):
       orders.update(variants_desc="Most Variants Owned", variants_asc="Fewest Variants Owned")
@@ -1375,7 +1378,7 @@ class Hub(PrivateView):
     if s.wish_browse:
       title = "Add Holos"
     if s.side:
-      r = await db.read(s.draft.partner) if s.side == "request" else r
+      r = await trading.partner_inventory(s.draft, self.actor) if s.side == "request" else r
       scope_label = "Wishlisted" if s.draft.wishlist_only(s.side) else "Full Collection"
       title = "Add to Offer" if s.side == "offer" else "Add to Request"
       title += f" / {scope_label}"
@@ -1402,12 +1405,13 @@ class Hub(PrivateView):
     if s.side:
       help_text = ("Choose one of your unlocked Holos, then select how many copies to offer." if s.side == "offer"
                    else "Choose from your crewmate's available Holos.")
-      receiver = self.r if s.side == "request" else await db.read(s.draft.partner)
+      receiver = self.r if s.side == "request" else await trading.partner_inventory(s.draft, self.actor)
       if s.draft.wishlist_only(s.side):
         help_text = ("Showing Holos on their Wishlist." if s.side == "offer" else
                      "Showing Holos on your Wishlist.")
       if r.outgoing:
-        help_text += " Copies already offered in other trades are excluded."
+        help_text += (" You can offer the same copy again. Competing offers need an eligible replacement after the first acceptance." if s.side == "offer"
+                      else " Copies already offered in other trades are excluded.")
       selected = getattr(s.draft, s.side)
       opposite = s.draft.request if s.side == "offer" else s.draft.offer
       if selected and characters:
@@ -1453,7 +1457,7 @@ class Hub(PrivateView):
     mark_primes = not s.side and (roster or bool(s.group))
     if s.side:
       help_text += (" Select a Character to see eligible Variants." if characters else
-                    " The menu shows how many more copies you can add.")
+                    " The menu shows the total available and any copies in your draft.")
     if not s.group:
       help_text += "\n\nUse **Open Search & Sort** to combine terms like `Kirk Rare` with Series and Rarity filters."
     show_flags = not (characters or s.side or s.slot or s.wish_browse)
@@ -1500,12 +1504,10 @@ class Hub(PrivateView):
       allowed = AVAILABILITY_FILTERS[s.availability]
       keys = [k for k in keys if k != CAPTAIN and r.flags.get(k, "spares") in allowed]
     if s.side:
-      keys = [k for k in keys if k not in opposite and trading.limit(r, k, s.side) > selected.get(k, 0)]
-      has_more = len(selected) < db.MAX_VARIANTS and bool(keys)
+      keys = [k for k in keys if k not in opposite and trading.limit(r, k, s.side) > 0]
+      has_more = bool(keys)
       if s.draft.wishlist_only(s.side):
-        keys = [k for k in keys if db.matches_wish(r, receiver, k)]
-      if len(selected) >= db.MAX_VARIANTS:
-        keys = [k for k in keys if k in selected]
+        keys = [k for k in keys if db.matches_wish(r, receiver, k, outgoing=s.side == "offer")]
 
     if s.program_pool:
       keys = [k for k in keys if k != CAPTAIN and (s.program_pool == "all" or s.program_pool in memberships(k))]
@@ -1546,7 +1548,7 @@ class Hub(PrivateView):
                     + (", including locked Holos." if any(r.flags.get(k) == "locked" for k in keys) else ".")
                     + " Posting never changes availability.")
     if here and s.side and len(selected) >= db.MAX_VARIANTS:
-      help_text += "\n\nAll five Variant slots are filled. Remove a Variant to add another."
+      help_text += "\n\nAll five Variant slots are filled. Choose a new Variant to replace one, or select a drafted Variant to edit its quantity."
     p.add_text(help_text)
     if s.side and selected:
       chosen = ", ".join(f"{name(k)} ×{n}" for k, n in selected.items())
@@ -1621,12 +1623,10 @@ class Hub(PrivateView):
       p.add_notices(f"Your Roster is empty. {welcome}"
                     "Explore the **Database** or spend Pattern Buffers at **The Arch** to generate Holos.")
     elif s.side and not s.filtered:
-      if len(selected) >= db.MAX_VARIANTS:
-        p.add_notices("All five Variant slots are filled. Remove a Variant from your draft to add another.")
-      elif s.draft.wishlist_only(s.side) and has_more:
-        p.add_notices("No additional Wishlisted Holos are available. Switch to **Full Collection** to browse other eligible Holos.")
+      if s.draft.wishlist_only(s.side) and has_more:
+        p.add_notices("No Wishlisted Holos are available. Switch to **Full Collection** to browse other eligible Holos.")
       else:
-        p.add_notices(f"No additional Holos are available to {s.side}.")
+        p.add_notices(f"No Holos are available to {s.side}.")
     else:
       await self.picture("No Results", art.no_results)
     if s.group and not (s.side or s.slot):
@@ -1648,11 +1648,14 @@ class Hub(PrivateView):
     if database or s.wish_browse:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
       p.add_row(self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY))
-    if s.side and s.draft.from_matches:
-      wishlist_only = s.draft.wishlist_only(s.side)
-      draft = s.draft.scope(s.side, "all" if wishlist_only else "wishlist")
-      target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
-      p.add_row(self.go(f"🔘 {scope_label}", target, PRIMARY))
+    if s.side and not s.group:
+      toggle = replace(s, by_character=not characters, page=0, picks={}, sort_by="alpha_asc", search_sort="")
+      controls = [self.go("🔘 By Character" if characters else "🔘 By Variant", toggle, PRIMARY)]
+      if s.draft.from_matches or s.draft.previous:
+        draft = s.draft.scope(s.side, "all" if s.draft.wishlist_only(s.side) else "wishlist")
+        target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
+        controls.append(self.go(f"🔘 {scope_label}", target, PRIMARY))
+      p.add_row(*controls)
     if manage:
       self.sort_menu()
     else:
@@ -1704,7 +1707,7 @@ class Hub(PrivateView):
         return option(k, character_label(k), f"{mark}{owned}/{len(members)} variants owned • {star}{name(k)}")
       match = "✨ " if k in wishes else ""
       if s.side:
-        info = f"{rarity_label(CARDS[k]['rarity'])} • Remaining: {trading.limit(r, k, s.side) - selected.get(k, 0)}"
+        info = f"{rarity_label(CARDS[k]['rarity'])} • Available: {trading.limit(r, k, s.side)}"
         if k in selected:
           info += f" • In draft: {selected[k]}"
       else:
@@ -1713,7 +1716,7 @@ class Hub(PrivateView):
         info += f" • {TRADE_FLAGS[r.flags.get(k, 'spares')]} • {r.available(k)} of {r.count(k)} requestable"
       return option(k, name(k), match + info)
 
-    if s.side and characters and not s.draft.from_matches and len(selected) < db.MAX_VARIANTS:
+    if s.side and not s.group and not s.draft.from_matches and len(selected) < db.MAX_VARIANTS:
       pool = [k for k in eligible if k not in selected]
       count = min(len(pool), db.MAX_VARIANTS - len(selected))
       if count:
@@ -1721,9 +1724,9 @@ class Hub(PrivateView):
           picks = random.sample(pool, int(value))
           items = {**selected, **dict.fromkeys(picks, 1)}
           draft = replace(s.draft, **{s.side: items})
-          return replace(s, draft=draft, back=replace(s.back, draft=draft), page=0)
+          return replace(s.ancestor("draft"), draft=draft, picks={})
 
-        self.choose(f"{s.side.title()} Random Holos", [
+        self.choose("Add Random Holos", [
           option(str(n), f"{n} random Holo{'s' if n > 1 else ''}", "One copy per Variant from the filtered results")
           for n in range(1, count + 1)
         ], pick_random, remember=False)
@@ -1798,7 +1801,8 @@ class Hub(PrivateView):
     if key in r.favorites:
       status_line += " • **👑 Favorite**"
     pub.heading(p, name(key))
-    p.add_text(f"`{rarity_label(CARDS[key]['rarity'])}` • {CARDS[key]['series']} • {status_line}")
+    p.add_text(f"`{rarity_label(CARDS[key]['rarity'])}` • {CARDS[key]['series']} • {status_line}\n"
+               f"-# {CARDS[key]['traits']}")
     if self.notice:
       p.add_notices(self.notice)
     p.add_separator()

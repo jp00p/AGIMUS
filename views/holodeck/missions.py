@@ -160,11 +160,15 @@ async def settings(view):
   p.add_row(toggle("concise_missions", "Concise by Default"))
 
 
+def checkpoint_title(mission):
+  return f"{mission['title']} • {DIFFICULTIES[mission['difficulty']]}"
+
+
 def reminder_message(row):
   a = row["deployment"]
   p = BadgeContainer(color=pub.GOLD)
   pub.heading(p, "Mission Checkpoint")
-  p.add_text(f"## {a['mission']['title']}\n**Decision closes:** <t:{a['checkpoint']['closes']}:R> • "
+  p.add_text(f"## {checkpoint_title(a['mission'])}\n**Decision closes:** <t:{a['checkpoint']['closes']}:R> • "
              "Moderate as Default will be chosen if unanswered.")
   p.add_row(pub.OpenCheckpoint())
   return dict(view=pub.public(p))
@@ -188,7 +192,7 @@ def checkpoint(view, active):
   attach(view.files, "mission_checkpoint")
   pub.gallery(p, "Mission Checkpoint", "mission_checkpoint.png")
   concise = concise_mode(view)
-  p.add_notices(f"## {m['title']} • {DISCIPLINES[m['discipline']]}\n"
+  p.add_notices(f"## {checkpoint_title(m)} • {DISCIPLINES[m['discipline']]}\n"
                 f"**Decision closes:** <t:{decision['closes']}:R> • Moderate as Default will be chosen if unanswered.")
   mission_context(p, view.files, a)
   opening = "" if concise else quote(story_text(m["opening"], a["names"]).rstrip()) + "\n"
@@ -691,6 +695,9 @@ async def report_message(row, *, announcement=None, full=False, concise=None, pa
 
     async def change(interaction):
       await interaction.response.defer()
+      if label == "Close":
+        await interaction.delete_original_response()
+        return
       payload = await report_message(row, full=True, concise=collapsed, page=target)
       await interaction.edit_original_response(attachments=[], **payload)
 
@@ -699,7 +706,8 @@ async def report_message(row, *, announcement=None, full=False, concise=None, pa
 
   shortcut = discord.ui.Button(label="Report Announcement", url=announcement) if announcement else None
   await report_body(p, files, row, compact=compact, concise=concise, page=page,
-                    control=None if compact else control, shortcut=shortcut, reserved=4 if announcement else 0)
+                    control=None if compact else control, shortcut=shortcut, reserved=4 if announcement else 0,
+                    allow_close=full and not announcement)
   if compact:
     keys = [*row["deployment"]["crew"], row["result"].get("holo")]
     pub.details_controls(p, [k for k in keys if k in CARDS], pub.ViewReport(), pub.OpenHolodeck())
@@ -733,7 +741,8 @@ def fit_report(panel, reserved):
       break
 
 
-async def report_body(p, files, row, *, compact=False, concise=False, page=0, control=None, shortcut=None, reserved=0):
+async def report_body(p, files, row, *, compact=False, concise=False, page=0, control=None, shortcut=None, reserved=0,
+                      allow_close=False):
   a, result = row["deployment"], row["result"]
   m = a["mission"]
   decision = a.get("checkpoint")
@@ -871,6 +880,9 @@ async def report_body(p, files, row, *, compact=False, concise=False, page=0, co
   if shortcut is not None:
     buttons.insert(0, shortcut)
   if buttons:
+    # Keep recruitment artwork, separators and pagination ahead of the optional Close button.
+    if allow_close and component_count(p.to_component_dict()) + reserved + 2 + len(buttons) < 40:
+      buttons.insert(0, control("Close", concise, page))
     p.add_row(*buttons)
 
 
