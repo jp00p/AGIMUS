@@ -17,8 +17,12 @@ VERSION = 7
 CAP = (95, 85, 75)
 # Diminishing returns start ten percentage points below each difficulty cap.
 TAIL = (10, 10, 10)
-SUCCESS = (6, 9, 12)
-CASUALTY = (4, 7, 10)
+# Keep the lower endpoints independent of the maximum gain and cost.
+MIN_SUCCESS = (2, 3, 4)
+MIN_CASUALTY = (1, 2, 3)
+SUCCESS = (9, 14, 18)
+RISKY_COST = (7, 9, 8)
+CASUALTY = (6, 10, 14)
 REWARDS = (.80, 1., 1.30)
 LETHAL_RETENTION = (1., .33, .10)
 POOLS = (("Inspiring", "Resourceful", "Communicator"), (), ("Inspiring", "Maverick", "Survivalist"))
@@ -48,10 +52,10 @@ def bands(mission, traits, success, casualty):
   safe, _, risky = (coverage(mission, traits, pool) for pool in POOLS)
   # Safe uses the same diminishing returns as launch. Risky keeps a real cost near the cap.
   gains = tuple(tenth(success_after(success, pts, CAP[d], TAIL[d]) - success)
-                for pts in (s/3 + safe, s))
-  options = ((gains, (-c, -(c-1)/3 - safe)),
+                for pts in (MIN_SUCCESS[d] + safe, s))
+  options = ((gains, (-c, -MIN_CASUALTY[d] - safe)),
              ((0, 0), (0, 0)),
-             ((-s + risky, -s/3), ((c-1)/3, c - risky)))
+             ((-RISKY_COST[d] + risky, -MIN_SUCCESS[d]), (MIN_CASUALTY[d], c - risky)))
   return [[[tenth(max(lo-base, min(hi-base, v))) for v in span]
            for span, base, lo, hi in zip(option, (success, casualty), (5, 0), (CAP[d] - .1, 100))]
           for option in options]
@@ -119,7 +123,7 @@ def groups(a):
       outcome = "lethal" if len(lost) == 3 else grade
       index = 2*int(outcome in GRADES[:2]) + int(bool(lost))
       cells[index].append((weight, (outcome, grade, lost, rescue)))
-  if cp.get("version", 1) >= 2 and a["lock"] is None:
+  if a["lock"] is None:
     retain = LETHAL_RETENTION[a["mission"]["difficulty"]]
     if retain < 1:
       # Keep the total weight of failures with casualties fixed. Shift only

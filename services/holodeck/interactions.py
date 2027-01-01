@@ -1,15 +1,17 @@
 """Hidden preflight encounters. Only the saved deployment participates in resolution."""
 import json
 import random
+from collections import Counter, defaultdict
 from itertools import permutations
 
-from .catalog import ROOT
+from .catalog import CARDS, ROOT, family
 from .checkpoints import CAP, TAIL, success_after, tenth
 from .mission_reports import story_text
 
 # One roll per eligible team, irrespective of the number of matching pairs.
 CHANCE = .33
 POINTS = (8, 9, 12)
+MAX_WEIGHT_RATIO = 6
 PAIRS = json.loads((ROOT / "trait_interactions.json").read_text(encoding="utf-8"))
 
 
@@ -19,6 +21,38 @@ def eligible_cast(pair, trait, symbol):
   if "allow" in rule:
     return symbol in rule["allow"]
   return symbol not in rule.get("exclude", ())
+
+
+def cast_counts():
+  """Count legal two-variant casts per scene, excluding same-character combinations."""
+  variants = defaultdict(list)
+  for key, card in CARDS.items():
+    if card["rarity"] != "Special":
+      for trait in card["traits"].split(" | "):
+        variants[trait].append(key)
+
+  counts = {}
+  for pair in PAIRS:
+    left, right = (
+      Counter(family(k) for k in variants[trait] if eligible_cast(pair, trait, k))
+      for trait in pair["traits"]
+    )
+    shared = sum(n * right[group] for group, n in left.items())
+    counts[tuple(pair["traits"])] = left.total() * right.total() - shared
+  return counts
+
+
+CAST_COUNTS = cast_counts()
+
+
+def choose_scene(choices, rng):
+  """Favor rarer casts while keeping common scenes in the rotation."""
+  if len(choices) == 1:
+    return choices[0]
+  counts = [CAST_COUNTS[tuple(pair["traits"])] for pair, _ in choices]
+  rarest = min(counts)
+  weights = [max(rarest / count, 1 / MAX_WEIGHT_RATIO) for count in counts]
+  return rng.choices(choices, weights=weights, k=1)[0]
 
 
 def matches(mission, traits, crew=None):
@@ -46,7 +80,7 @@ def prepare(deployment, boosted_odds, *, force=False):
   choices = list(matches(deployment["mission"], cp["traits"], deployment["crew"]))
   if not choices:
     return
-  pair, seats = rng.choice(choices)
+  pair, seats = choose_scene(choices, rng)
   i, j = rng.choice(seats)
   names = [deployment["names"][i], deployment["names"][j]]
   d = deployment["mission"]["difficulty"]
@@ -60,10 +94,7 @@ def apply(decision):
   if not event or "before_interaction" in decision:
     return
   before = decision["success"]
-  if "tail" in event:
-    # Apply the saved gain before the Risky penalty. Safe consumes part of the same headroom.
-    after = (success_after(before, event["points"], event["cap"], event["tail"])
-             if decision["choice"] == 0 else min(event["cap"] - .1, tenth(before + event["gain"])))
-  else:
-    after = min(96., tenth(before + event["gain"]))
+  # Apply the saved gain before the Risky penalty. Safe consumes part of the same headroom.
+  after = (success_after(before, event["points"], event["cap"], event["tail"])
+           if decision["choice"] == 0 else min(event["cap"] - .1, tenth(before + event["gain"])))
   decision.update(before_interaction=before, success=after)

@@ -96,7 +96,7 @@ async def transactions(team):
       raise AssertionError("The second choice was accepted.")
 
   cp.commit(a, 1, "expired")
-  a.update(instances=[1, 2, 3], protected=CREW, guaranteed_materials=True)
+  a.update(instances=[1, 2, 3], protected=CREW)
   roster = deepcopy(ROSTER)
   roster.save = AsyncMock()
   roster.log = AsyncMock()
@@ -167,20 +167,15 @@ async def balance(team):
       safe = cp.success_after(base, cp.SUCCESS[tier], cap, tail)
       bonus = cp.success_after(safe, rules.interactions.POINTS[tier], cap, tail)
       assert base <= safe <= bonus < cap
-    before = deepcopy(a)
-    before["checkpoint"].update(version=1, reward_factors=[.85, 1, 1.20])
-    before["buffer_range"] = [2, 3]
-    old, new = cp.groups(before), cp.groups(a)
-    for prior, current in zip(old, new):
-      assert isclose(sum(w for w, _ in prior), sum(w for w, _ in current))
-      for (w, event), (weight, actual) in zip(prior, current):
-        assert event == actual
-        if event[0] == "lethal":
-          assert isclose(weight, w * retention)
-    cp.commit(before, 0, "selected")
-    with patch.object(cp, "fates", return_value=("success", "success", [], None)):
-      with patch.object(rules, "checkpoint_rewards", side_effect=AssertionError("Old launch used new loot")):
-        rules.resolve(before, set(), Random(12))
+    cells = cp.groups(a)
+    assert isclose(sum(w for cell in cells for w, _ in cell), 1)
+    lethal = sum(w for w, event in cells[1] if event[0] == "lethal")
+    win = a["odds"] / 100
+    catastrophic = a["checkpoint"]["catastrophic"]
+    risks = a["casualty_rates"]
+    expected = (1 - win) * ((1 - catastrophic) * risks["failure"]**3 + catastrophic * risks["catastrophic"]**3)
+    expected += win * (1 - a["checkpoint"]["exemplary"]) * risks["success"]**3
+    assert isclose(lethal, expected * retention)
 
     for route in range(3):
       trial = deepcopy(a)
@@ -253,20 +248,16 @@ async def balance(team):
   cp.commit(trial, 1, "selected")
   for deaths in range(3):
     override = dict(injury=True, deaths=deaths, recruitment=True)
-    payout = rules.resolve_checkpoint(trial, ROSTER.copies, Random(12), override)
+    payout = rules.resolve(trial, ROSTER.copies, Random(12), override)
     assert len(payout["lost"]) == deaths and payout["holo"]
     assert len(payout["injured"]) == 1 and payout["injured"][0] not in payout["lost"]
   awards = set()
   for seed in range(64):
-    wipe = rules.resolve_checkpoint(trial, ROSTER.copies, Random(seed), dict(deaths=3))
+    wipe = rules.resolve(trial, ROSTER.copies, Random(seed), dict(deaths=3))
     assert wipe["outcome"] == "lethal" and not wipe["injured"]
     awards.add((wipe["universal"], wipe["buffers"]))
   assert awards == {(1, 0), (0, 2), (0, 3)}
-  trial["checkpoint"].update(version=3, reward_factors=[.70, 1, 1.20])
-  for seed in range(16):
-    wipe = rules.resolve_checkpoint(trial, ROSTER.copies, Random(seed), dict(deaths=3))
-    assert (wipe["universal"], wipe["buffers"]) == (1, 0)
-  print("Versioned loot, casualty weights, actual grants, overrides and Fill preferences passed.")
+  print("Checkpoint loot, casualty weights, actual grants, overrides and Fill preferences passed.")
 
 
 def recovery_checks(team):
@@ -308,10 +299,6 @@ def recovery_checks(team):
   roster.copies[other] = [20]
   roster.favorites[common] = True
   result["holo"] = None
-  old = deepcopy(a)
-  old["checkpoint"]["version"] = 3
-  rules.supplemental_recruit(old, result, roster, rng)
-  assert result["holo"] is None
   rules.supplemental_recruit(a, result, roster, rng)
   assert result["holo"] == other
   print("Recovery expiry, transfer, Fill exclusion and Common recruitment passed.")
@@ -619,8 +606,6 @@ async def main():
     legacy_mission = json.loads((rules.ROOT / "away_missions.json").read_text(encoding="utf-8"))[16]
     previous = dict(mission=legacy_mission, names=list(map(name, CREW)), crew=CREW, lock=None,
                     odds=68, loss_probability=.224, buffer_range=[1, 2])
-    with patch.object(cp, "fates", side_effect=AssertionError("Legacy launch entered checkpoint flow")):
-      assert rules.resolve(previous, set())["outcome"] in cp.GRADES[:4]
     legacy_result = dict(outcome="success", lost=[], returning=[0, 1, 2], narrative="Saved report",
                          status="Returned", holo=None, universal=0, buffers=0, badge=False, crystals=[])
     row.update(deployment=previous, result=legacy_result)
