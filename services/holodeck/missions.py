@@ -27,27 +27,20 @@ CATASTROPHIC = (.05, .15, .20)
 RISK = {"exceptional": (0, 0, 0), "success": (.015, .04, .07),
         "failure": (.11, .19, .28), "catastrophic": (.21, .34, .48)}
 
-# Version 2 checkpoint payouts. Each row is indexed by difficulty.
+# Checkpoint UUU probabilities by route and difficulty.
 UUU_CHANCES = {
   "exceptional": ((0., .44, .52), (0., .55, .65), (0., .65, .75)),
-  "success": ((0., .10, .15), (0., .16, .26), (0., .195, .33)),
+  "success": ((0., .10, .15), (0., .16, .29), (0., .195, .33)),
   "failure": ((0., .03, .04),) * 3,
   "catastrophic": ((0., 0., 0.),) * 3,
 }
-BUFFER_CHANCES = (.25, .64, .60)
-BADGE_CHANCES = (.25, .50, .75)
-RECRUIT_CHANCES = (.10, .20, .20)
-V4_BUFFERS = (.25, .60, .70)
-V4_RECRUITS = (.12, .20, .30)
-CRYSTAL_CHANCES = (.60, .74, .915)
-SECOND_CRYSTAL = (.20, .58, .90)
 MIN_ITEMS = {"exceptional": 3, "success": 2, "failure": 1, "catastrophic": 1}
 FLOOR_BUFFER_CHANCE = .18
 
-# Deployments launched before v4.5.5 stored odds but no per-outcome risks or Buffer range.
+# Pre-v4.5.5 reports lack the original per-outcome risks.
 LEGACY_RISK = {"exceptional": (0, 0, 0), "success": (.0075, .025, .05),
                "failure": (.05, .14, .24), "catastrophic": (.12, .28, .46)}
-LEGACY_BUFFER_RANGES = ((1, 2), (1, 4), (2, 6))
+
 
 MISSIONS = {int(k): v for k, v in json.loads((ROOT / "mission_stories.json").read_text(encoding="utf-8")).items()}
 TRAITS = {key: set(card["traits"].split(" | ")) for key, card in CARDS.items()}
@@ -305,38 +298,6 @@ def bonus_holo(mission, crew, owned, rng, *, missing_weight=3):
   return rng.choices(pool, weights=[1 if k in owned else missing_weight for k in pool])[0]
 
 
-def resolve(snapshot, owned, rng=random):
-  """Use current holdings for version 2 and the lifetime archive for earlier deployments."""
-  mission = snapshot["mission"]
-  d = mission["difficulty"]
-  if "checkpoint" in snapshot:
-    return resolve_checkpoint(snapshot, owned, rng)
-  win = rng.random() < snapshot["odds"] / 100
-  if win:
-    outcome = "exceptional" if rng.random() < EXCEPTIONAL[d] else "success"
-  else:
-    outcome = "catastrophic" if rng.random() < CATASTROPHIC[d] else "failure"
-  risk = saved_rates(snapshot)[outcome]
-  hit = [i for i in range(3) if rng.random() < risk]
-  lock = snapshot["lock"]
-  result = dict(outcome=outcome, lost=[i for i in hit if i != lock], rescued=lock if lock in hit else None,
-                buffers=0, universal=0, badge=False, holo=None, crystals=0)
-  if not win:
-    result["crystals"] = int(outcome == "failure" and rng.random() < .15)
-    return result
-  extra = outcome == "exceptional"
-  if rng.random() < (.15, .30, .44)[d]:
-    result["buffers"] = rng.randint(*snapshot.get("buffer_range", LEGACY_BUFFER_RANGES[d]))
-  result["badge"] = rng.random() < (.25, .50, .75)[d]
-  if rng.random() < (.10, .20, .25)[d]:
-    result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng)
-  if rng.random() < (0, .035, .105)[d] * (1 + extra):
-    result["universal"] = 1 + int(d == 2 and rng.random() < .25)
-  rolls = sum(rng.random() < (.45, .65, .85)[d] for _ in range(1 + extra))
-  result["crystals"] = rolls * rng.randint(*((1, 1), (1, 2), (2, 3))[d])
-  return result
-
-
 def test_fates(snapshot, rng, overrides):
   """Condition the stored distribution on the requested test outcomes."""
   decision = snapshot["checkpoint"]
@@ -360,7 +321,7 @@ def test_fates(snapshot, rng, overrides):
   return rng.choices(options, weights=odds)[0]
 
 
-def resolve_checkpoint(snapshot, owned, rng, overrides=None):
+def resolve(snapshot, owned, rng=random, overrides=None):
   """Determine the final outcome before rolling any rewards."""
   decision = snapshot["checkpoint"]
   interactions.apply(decision)
@@ -368,51 +329,24 @@ def resolve_checkpoint(snapshot, owned, rng, overrides=None):
   result = dict(outcome=grade, provisional=provisional, lost=lost, rescued=rescued, injured=[],
                 buffers=0, universal=0, badge=False, holo=None, crystals=0)
   if grade == "lethal":
-    if snapshot["mission"]["difficulty"] != 0 and (decision["version"] < 4 or rng.random() < .33):
+    if snapshot["mission"]["difficulty"] != 0 and rng.random() < .33:
       result["universal"] = 1
     else:
       result["buffers"] = rng.randint(2, 3)
     return result
-  if decision["version"] >= 3:
-    injury = random.Random(decision["seed"] + "/injury")
-    rates = {"success": (.045, .064, .075), "failure": (.12, .14, .17)}
-    chance = rates.get(grade, (0, 0, 0))[snapshot["mission"]["difficulty"]]
-    chance *= .65 * (.70, 1, 1.30)[decision["choice"]]
-    injured = grade == "catastrophic" or injury.random() < chance
-    if (overrides or {}).get("injury", injured):
-      result["injured"] = [injury.choice([i for i in range(3) if i not in lost])]
-  elif grade == "catastrophic":
-    result["injured"] = [rng.choice([i for i in range(3) if i not in lost])]
-  if decision["version"] >= 2:
-    checkpoint_rewards(snapshot, result, owned, rng)
-    if overrides and "recruitment" in overrides:
-      if not overrides["recruitment"]:
-        result["holo"] = None
-      elif not result["holo"]:
-        result["holo"] = bonus_holo(snapshot["mission"], snapshot["crew"], owned, rng, missing_weight=4)
-    return result
-
-  # Preserve the original reward order for in-flight version 1 deployments.
-  mission = snapshot["mission"]
-  d = mission["difficulty"]
-  factor = decision["reward_factors"][decision["choice"]]
-
-  def roll(chance):
-    return rng.random() < min(1, chance*factor)
-
-  if grade not in ("success", "exceptional"):
-    result["crystals"] = int(grade == "failure" and roll(.15))
-    return result
-  extra = grade == "exceptional"
-  if roll((.15, .30, .44)[d]):
-    result["buffers"] = rng.randint(*snapshot["buffer_range"])
-  result["badge"] = roll((.25, .50, .75)[d])
-  if roll((.10, .20, .25)[d]):
-    result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng)
-  if rng.random() < (0, .035, .105)[d] * (1 + extra):
-    result["universal"] = 1 + int(d == 2 and rng.random() < .25)
-  rolls = sum(roll((.45, .65, .85)[d]) for _ in range(1 + extra))
-  result["crystals"] = rolls * rng.randint(*((1, 1), (1, 2), (2, 3))[d])
+  injury = random.Random(decision["seed"] + "/injury")
+  rates = {"success": (.045, .064, .075), "failure": (.12, .14, .17)}
+  chance = rates.get(grade, (0, 0, 0))[snapshot["mission"]["difficulty"]]
+  chance *= .65 * (.70, 1, 1.30)[decision["choice"]]
+  injured = grade == "catastrophic" or injury.random() < chance
+  if (overrides or {}).get("injury", injured):
+    result["injured"] = [injury.choice([i for i in range(3) if i not in lost])]
+  checkpoint_rewards(snapshot, result, owned, rng)
+  if overrides and "recruitment" in overrides:
+    if not overrides["recruitment"]:
+      result["holo"] = None
+    elif not result["holo"]:
+      result["holo"] = bonus_holo(snapshot["mission"], snapshot["crew"], owned, rng, missing_weight=4)
   return result
 
 
@@ -422,41 +356,30 @@ def payout_quantity(count):
 
 
 def checkpoint_rewards(snapshot, result, owned, rng):
-  """Roll versioned loot. Settlement checks the minimum after attempting the badge grant."""
+  """Roll checkpoint rewards. Settlement checks the minimum after attempting the badge grant."""
   mission = snapshot["mission"]
   d = mission["difficulty"]
   decision = snapshot["checkpoint"]
   route = decision["choice"]
   grade = result["outcome"]
   chance = UUU_CHANCES[grade][route][d]
-  if decision["version"] >= 7 and d == 2 and grade == "success" and route == 1:
-    chance = .29
   result["universal"] = int(d != 0 and rng.random() < chance)
   if grade not in ("success", "exceptional"):
     return result
 
   factor = decision["reward_factors"][route]
   extra = grade == "exceptional"
-  if decision["version"] >= 7:
-    # Direct probabilities include the material boost. Recruitment rolls once per win.
-    buffers = (.55, .66, .745)[d]
-    badges = (.44, .60, .90)[d]
-    recruitment = (.06, .20, .38)[d]
-    crystals = (.85, .855, 1.098)[d]
-    second = (.50, .696, 1.)[d]
-  else:
-    current = decision["version"] >= 4
-    boost = 1.2 if decision["version"] >= 5 else 1.0
-    buffers = (V4_BUFFERS if current else BUFFER_CHANCES)[d] * boost
-    badges = BADGE_CHANCES[d] * boost
-    recruitment = (V4_RECRUITS if current else RECRUIT_CHANCES)[d]
-    crystals = CRYSTAL_CHANCES[d] * boost
-    second = SECOND_CRYSTAL[d] * boost
+  # Direct probabilities include the material boost. Recruitment rolls once per win.
+  buffers = (.55, .66, .745)[d]
+  badges = (.44, .60, .90)[d]
+  recruitment = (.06, .20, .38)[d]
+  crystals = (.85, .855, 1.098)[d]
+  second = (.50, .696, 1.)[d]
 
   def roll(chance):
     return rng.random() < min(1, chance * factor)
 
-  critical = decision["version"] >= 7 and d == 2
+  critical = d == 2
   if roll(buffers):
     result["buffers"] = 2 if critical else 1
   result["badge"] = roll(badges)
@@ -477,15 +400,14 @@ def supplemental_recruit(snapshot, result, roster, rng):
     return
   decision = snapshot["checkpoint"]
   size = sum(k in CARDS and CARDS[k]["rarity"] in BONUS and roster.count(k) > 0 for k in roster.copies)
-  current = decision["version"] >= 4
-  weight = 1 / (1 + (size / 180) ** 2) if current else 1 / (1 + (size / 350) ** 3)
+  weight = 1 / (1 + (size / 180) ** 2)
   if rng.random() >= .20 * weight * decision["reward_factors"][decision["choice"]]:
     return
   blocked = {family(k) for k in snapshot["crew"]}
   pool = RECRUITS[snapshot["mission"]["discipline"]]["Common"]
   candidates = [k for k in pool if roster.count(k) == 1 and family(k) not in blocked
                 and k not in roster.favorites and roster.flags.get(k) != "locked"]
-  if current and not candidates:
+  if not candidates:
     # Small rosters can lack any Common from the day's discipline.
     candidates = [k for k in roster.copies if k in CARDS and CARDS[k]["rarity"] == "Common"
                   and roster.count(k) == 1 and family(k) not in blocked

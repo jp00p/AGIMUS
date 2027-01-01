@@ -136,7 +136,7 @@ class Roster:
     home = [i for i in copies if i != reserved]
     if key not in self.deployment["protected"]:
       return home
-    protected = self.deployment.get("home_instances", {}).get(key)
+    protected = self.deployment["home_instances"][key]
     if protected not in home:
       return home[1:]
     return [i for i in home if i != protected]
@@ -895,20 +895,6 @@ async def carry_last_warning(db, roster, line):
                          (json.dumps(offer), other_id, roster.owner))
 
 
-async def pin_legacy_home(db, roster, received):
-  """Preserve a pre-update deployment's home copy before a transfer can reorder the inventory."""
-  deployment = roster.deployment
-  if "home_instances" in deployment or not any(e["key"] in deployment.get("protected", ()) for e in received):
-    return
-  home = {}
-  for key in deployment["protected"]:
-    deployed = deployment["instances"][deployment["crew"].index(key)]
-    home[key] = next(i for i in roster.copies[key] if i != deployed)
-  deployment["home_instances"] = home
-  await db.execute("UPDATE holo_away_missions SET deployment=%s WHERE active_owner=%s",
-                   (json.dumps(deployment), roster.owner))
-
-
 def replacement_offer(sender, entries, transferred):
   """Keep every unaffected instance and fill gaps without changing the agreed quantities."""
   revised = []
@@ -985,8 +971,6 @@ async def decide(owner, trade, action, *, reviewed_last=frozenset()):
         key = entry["key"]
         require(len(entry["ids"]) < b.uncommitted(key) or key in reviewed_last,
                 f"{name(key)} may now be your last copy. Refresh the offer before accepting.")
-      await pin_legacy_home(db, a, sides[1])
-      await pin_legacy_home(db, b, sides[0])
       # Resolve unpinned positions only once both sides have arrived. A swap of
       # variants of the same character can keep a Prime-following officer seated.
       for old, new, side in ((a, b, sides[0]), (b, a, sides[1])):

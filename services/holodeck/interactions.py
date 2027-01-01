@@ -94,10 +94,7 @@ def apply(decision):
   if not event or "before_interaction" in decision:
     return
   before = decision["success"]
-  if "tail" in event:
-    # Apply the saved gain before the Risky penalty. Safe consumes part of the same headroom.
-    after = (success_after(before, event["points"], event["cap"], event["tail"])
-             if decision["choice"] == 0 else min(event["cap"] - .1, tenth(before + event["gain"])))
-  else:
-    after = min(96., tenth(before + event["gain"]))
+  # Apply the saved gain before the Risky penalty. Safe consumes part of the same headroom.
+  after = (success_after(before, event["points"], event["cap"], event["tail"])
+           if decision["choice"] == 0 else min(event["cap"] - .1, tenth(before + event["gain"])))
   decision.update(before_interaction=before, success=after)

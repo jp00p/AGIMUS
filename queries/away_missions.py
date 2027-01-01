@@ -12,7 +12,7 @@ from queries.trade_transactions import lock_trade_users
 from services.crystals.instances import create_new_crystal_instance
 from services.holodeck import checkpoints, missions
 from services.holodeck.catalog import family, name
-from services.holodeck.mission_reports import render_report, story_report
+from services.holodeck.mission_reports import story_report
 from utils.database import AgimusDB
 
 
@@ -131,9 +131,8 @@ async def apply_result(db, roster, deployment, result):
     await roster.log(db, "sent", dict(symbol=key, ids=[instance], source="away_mission",
                                       prime=roster.prime.get(family(key)), teams=roster.teams))
   roster.universal_enhancements += result["universal"]
-  decision = deployment.get("checkpoint", {})
-  version = decision.get("version", 1)
-  boosted = version >= 5 and (version < 7 or deployment["mission"]["difficulty"] != 0)
+  decision = deployment["checkpoint"]
+  boosted = deployment["mission"]["difficulty"] != 0
   if result["holo"]:
     result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
   result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
@@ -141,18 +140,12 @@ async def apply_result(db, roster, deployment, result):
     result["extra_badge"] = await grant_badge(db, roster.owner)
   win = result["outcome"] in ("success", "exceptional")
   # Check the actual grant since the player may already own every eligible badge.
-  if decision.get("version", 1) >= 2:
-    missions.top_up(result, random.Random(decision["seed"] + "/floor"))
-  elif deployment.get("guaranteed_materials") and result["outcome"] != "lethal":
-    if not result["badge"] and result["crystals"] < 2:
-      result["crystals"] = random.randint(2, 3)
-  elif win and not any(result[k] for k in ("badge", "crystals", "holo", "buffers", "universal")):
-    result["crystals"] = 1
+  missions.top_up(result, random.Random(decision["seed"] + "/floor"))
   if boosted:
     for kind in ("buffers", "crystals"):
       result[kind] = missions.payout_quantity(result[kind])
   # Apply the minimum after rounding so a guaranteed single Buffer stays single.
-  if decision.get("version", 1) >= 6 and result["outcome"] == "exceptional":
+  if result["outcome"] == "exceptional":
     minimum = (1, 2, 2)[deployment["mission"]["difficulty"]]
     result["buffers"] = max(result["buffers"], minimum)
   if result["buffers"]:
@@ -161,13 +154,7 @@ async def apply_result(db, roster, deployment, result):
   remaining = [roster.count(k) for k in crew]
   result["last_copies"] = [i for i in result["lost"] if not remaining[i]]
   result["remaining"] = remaining
-  if "checkpoint" in deployment:
-    report = story_report(deployment, result, remaining, name(result["holo"]) if result["holo"] else None)
-  else:
-    report = render_report(deployment["mission"], result["outcome"], deployment["names"],
-                           lost=result["lost"], rescued=result["rescued"],
-                           remaining=remaining,
-                           reward=name(result["holo"]) if result["holo"] else None)
+  report = story_report(deployment, result, remaining, name(result["holo"]) if result["holo"] else None)
   result.update(narrative=report.narrative, status=report.status, returning=report.returning_slots)
   await roster.save(db)
 
@@ -183,16 +170,10 @@ def configure_test(deployment, checkpoint, trait_interaction):
   """Apply explicit admin selections to a locked deployment before saving or settling."""
   cp = deployment["checkpoint"]
   if trait_interaction is not None:
-    require(cp["version"] >= 4, "Trait testing requires a mission launched with trait interactions.")
     if not trait_interaction:
       cp.pop("interaction", None)
     elif "interaction" not in cp:
-      d = deployment["mission"]["difficulty"]
-      points = missions.interactions.POINTS[d]
-      boosted = cp.get("boosted_odds")
-      if boosted is None:
-        # Older deployments stored only rounded launch odds.
-        boosted = checkpoints.success_after(deployment["odds"], points, checkpoints.CAP[d], checkpoints.TAIL[d])
+      boosted = cp["boosted_odds"]
       missions.interactions.prepare(deployment, boosted, force=True)
       require("interaction" in cp, "No eligible trait pair on this team. Choose two crew with compatible "
               "secondary traits or omit the interaction override.")
@@ -238,36 +219,32 @@ async def settle(owner, *, expedited_id=None, admin=None, overrides=None):
       return
     roster = await holos.load(db, owner)
     deployment = json.loads(row["deployment"])
-    cp = deployment.get("checkpoint")
+    cp = deployment["checkpoint"]
     if overrides:
-      require(admin and expedited_id is not None and cp and cp["version"] >= 3,
+      require(admin and expedited_id is not None,
               "Overrides require a current checkpoint mission and an administrator.")
       configure_test(deployment, overrides.get("checkpoint"), overrides.get("trait_interaction"))
-    if cp and "choice" not in cp:
+    if "choice" not in cp:
       checkpoints.commit(deployment, 1, "expedited" if expedited_id is not None else "expired")
-    rng = random.Random(cp["seed"] + "/settlement") if cp else random
-    owned = roster.copies if cp and cp["version"] >= 2 else roster.archive
+    rng = random.Random(cp["seed"] + "/settlement")
     outcomes = {k: v for k, v in (overrides or {}).items() if k in ("injury", "deaths", "recruitment")}
     if outcomes:
       require(overrides.get("deaths", 0) <= 3 - int(deployment["lock"] is not None),
               "Transporter Lock protects one crewmember.")
       require(overrides.get("deaths") != 3 or not (overrides.get("injury") or overrides.get("recruitment")),
               "Lethal Disaster cannot include an injury or a recruit.")
-      result = missions.resolve_checkpoint(deployment, owned, rng, outcomes)
-    else:
-      result = missions.resolve(deployment, owned, rng=rng)
-    if cp and cp["version"] >= 3:
-      if not overrides or "recruitment" not in overrides:
-        missions.supplemental_recruit(deployment, result, roster, random.Random(cp["seed"] + "/recruit"))
-      finish = min(now, row["due_at"])
-      result["recovery"] = {}
-      for i, key in enumerate(deployment["crew"]):
-        if i in result["lost"]:
-          continue
-        injured = i in result["injured"]
-        expires = finish + (missions.INJURY_HOURS if injured else missions.REST_HOURS) * 3600
-        roster.recover(key, expires, injured)
-        result["recovery"][key] = expires
+    result = missions.resolve(deployment, roster.copies, rng, outcomes)
+    if not overrides or "recruitment" not in overrides:
+      missions.supplemental_recruit(deployment, result, roster, random.Random(cp["seed"] + "/recruit"))
+    finish = min(now, row["due_at"])
+    result["recovery"] = {}
+    for i, key in enumerate(deployment["crew"]):
+      if i in result["lost"]:
+        continue
+      injured = i in result["injured"]
+      expires = finish + (missions.INJURY_HOURS if injured else missions.REST_HOURS) * 3600
+      roster.recover(key, expires, injured)
+      result["recovery"][key] = expires
     await apply_result(db, roster, deployment, result)
     result["dm_requested"] = roster.mission_dms
     await db.execute("""UPDATE holo_away_missions SET deployment=%s,result=%s,notify_after=%s,due_at=LEAST(due_at,%s)
