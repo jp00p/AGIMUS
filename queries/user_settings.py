@@ -21,6 +21,17 @@ async def db_toggle_notifications(user_id: str, toggle: bool):
   async with AgimusDB(dictionary=True) as db:
     await db.execute(sql, vals)
 
+async def db_flip_badge_pings(user_id: str):
+  """Return the caller's new preference while holding the update lock."""
+  async with AgimusTransactionDB(dictionary=True) as db:
+    await db.begin()
+    await db.execute("UPDATE users SET ping_on_badge = NOT ping_on_badge WHERE discord_id = %s", (user_id,))
+    await db.execute("SELECT ping_on_badge FROM users WHERE discord_id = %s", (user_id,))
+    row = await db.fetchone()
+    await db.commit()
+  return bool(row["ping_on_badge"]) if row else None
+
+
 async def db_toggle_badge_pings(user_id: str, toggle: bool):
   sql = "UPDATE users SET ping_on_badge = %s WHERE discord_id = %s"
   vals = (toggle, user_id)

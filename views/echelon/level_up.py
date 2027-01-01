@@ -1,3 +1,4 @@
+from views.shared import notification_dms as dms
 from views.shared.notification_dms import send_notification
 import json
 import random
@@ -10,6 +11,7 @@ from common.db import get_user
 from common.discord_bot import bot
 from common.emoji_utils import get_emoji
 from common.logs import logger
+from queries.user_settings import db_flip_badge_pings
 from services.badges.prestige import PRESTIGE_TIERS, PRESTIGE_THEMES
 from rendering.badges.slots import generate_badge_preview
 from views.shared.components import BadgeContainer, badge_metadata
@@ -35,9 +37,52 @@ async def _resolve_badge_ping_target(member: discord.abc.User) -> str:
   return discord.utils.escape_markdown(discord.utils.escape_mentions(member.display_name))
 
 
-async def _send_level_card(member, title, flavor, badge_data, source_details, *, color, level, buffers, orchid_levels, holos=(), details="", footer=""):
+class ToggleLevelPings(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Enable/Disable These Pings", emoji="🔘",
+                     style=discord.ButtonStyle.secondary, custom_id="agimus:echelon:toggle_pings")
+
+  async def callback(self, interaction):
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    enabled = await db_flip_badge_pings(str(interaction.user.id))
+    if enabled is None:
+      await interaction.edit_original_response(content="No AGIMUS profile found.")
+      return
+    status = "enabled" if enabled else "disabled"
+    await interaction.edit_original_response(
+      content=f"Your Echelon Level Up and Badge Award pings are now **{status}**."
+    )
+
+
+class ManageNotifications(discord.ui.Button):
+  def __init__(self):
+    super().__init__(label="Manage DMs & Settings", style=discord.ButtonStyle.secondary,
+                     custom_id="agimus:echelon:notifications")
+
+  async def callback(self, interaction):
+    from views.settings import SettingsView
+
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    cog = interaction.client.get_cog("Settings")
+    if cog is None:
+      await interaction.edit_original_response(content="Settings are temporarily unavailable.")
+      return
+    details = await get_user(interaction.user.id)
+    if not details:
+      await interaction.edit_original_response(content="No AGIMUS profile found.")
+      return
+    view = SettingsView(cog, interaction.user, details)
+    view.category = "notifications"
+    view.dm_state = await dms.preferences(view.user_discord_id)
+    await view.render_initial()
+    view._message = await interaction.edit_original_response(view=view)
+
+
+async def _send_level_card(member, title, flavor, badge_data, source_details, *, color, level, buffers, orchid_levels, holos=(), details="", footer="", settings_controls=False):
   card = BadgeContainer(color=color)
   card.add_text(f"# {title}")
+  if settings_controls:
+    card.add_row(ToggleLevelPings(), ManageNotifications())
   card.add_separator()
   card.add_section(
     discord.ui.TextDisplay(f"## {flavor}"),
@@ -84,7 +129,10 @@ async def _send_level_card(member, title, flavor, badge_data, source_details, *,
       card.add_text(orchid_note(username, orchid_levels), id=page.note_id)
       pages.append(page)
     card.add_row(*pages)
-  card.add_notices(footer, "-# Manage XP and notifications with `/settings`.")
+  if settings_controls:
+    card.add_separator()
+  else:
+    card.add_notices(footer, "-# Manage XP and notifications with `/settings`.")
   if controls:
     card.add_row(*controls)
   hubs = [OpenBadgeHub()]
@@ -109,7 +157,7 @@ async def post_level_up_embed(member: discord.User, level: int, badge_data: dict
   )
   tier = badge_data["prestige_level"]
   color = discord.Color.from_rgb(*PRESTIGE_THEMES[tier]["primary"][:3]) if tier else discord.Color.teal()
-  await _send_level_card(member, "Echelon Level Up!", flavor, badge_data, source_details, holos=holos, buffers=buffers, orchid_levels=orchid_levels, level=level, color=color)
+  await _send_level_card(member, "Echelon Level Up!", flavor, badge_data, source_details, settings_controls=True, holos=holos, buffers=buffers, orchid_levels=orchid_levels, level=level, color=color)
 
 
 async def post_prestige_advancement_embed(member: discord.Member, level: int, new_prestige: int, badge_data: dict, source_details=None, *, holos=(), buffers=0, orchid_levels=()):

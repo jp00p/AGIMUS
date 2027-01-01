@@ -34,8 +34,9 @@ def badge_launcher():
 
 
 def persistent_controls():
-  from views.echelon.level_up import RewardPage
+  from views.echelon.level_up import ManageNotifications, RewardPage, ToggleLevelPings
   return discord.ui.DesignerView(discord.ui.ActionRow(AddToWishlist(), OpenBadgeHub()),
+                                 discord.ui.ActionRow(ToggleLevelPings(), ManageNotifications()),
                                  discord.ui.ActionRow(RewardPage("buffer"), RewardPage("orchid")), timeout=None)
 
 
