@@ -46,11 +46,16 @@ class ToggleLevelPings(discord.ui.Button):
     await interaction.response.defer(ephemeral=True, invisible=False)
     enabled = await db_flip_badge_pings(str(interaction.user.id))
     if enabled is None:
-      await interaction.edit_original_response(content="No AGIMUS profile found.")
+      await interaction.edit_original_response(
+        embed=discord.Embed(description="No AGIMUS profile found.", color=discord.Color.red())
+      )
       return
     status = "enabled" if enabled else "disabled"
     await interaction.edit_original_response(
-      content=f"Your Echelon Level Up and Badge Award pings are now **{status}**."
+      embed=discord.Embed(
+        description=f"Your Echelon Level Up pings are now **{status}**.",
+        color=discord.Color.green() if enabled else discord.Color.red()
+      )
     )
 
 
@@ -65,11 +70,15 @@ class ManageNotifications(discord.ui.Button):
     await interaction.response.defer(ephemeral=True, invisible=False)
     cog = interaction.client.get_cog("Settings")
     if cog is None:
-      await interaction.edit_original_response(content="Settings are temporarily unavailable.")
+      await interaction.edit_original_response(
+        embed=discord.Embed(description="Settings are temporarily unavailable.", color=discord.Color.red())
+      )
       return
     details = await get_user(interaction.user.id)
     if not details:
-      await interaction.edit_original_response(content="No AGIMUS profile found.")
+      await interaction.edit_original_response(
+        embed=discord.Embed(description="No AGIMUS profile found.", color=discord.Color.red())
+      )
       return
     view = SettingsView(cog, interaction.user, details)
     view.category = "notifications"
