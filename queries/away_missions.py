@@ -24,7 +24,7 @@ def review(roster, team):
   require(len(team.crew) == 3 and all(missions.eligible(roster, k, team.safe) for k in team.crew),
           "Choose three eligible Holos. With Safety Protocols on, only duplicates of non-Favorites can deploy.")
   require(missions.distinct(team.crew), "Choose three different characters. Variants of one character cannot deploy together.")
-  require(team.lock is None or (not team.safe and team.lock in range(3)), "Choose one crewmember to protect.")
+  require(team.lock is None, "This draft has expired. Select a new away team.")
   return tuple(tuple(roster.copies[k]) for k in team.crew)
 
 
@@ -55,11 +55,10 @@ async def launch(owner, team, expected, *, reviewed_offers=frozenset()):
                         WHERE (sender=%s OR recipient=%s) AND status='active'""", (roster.owner, roster.owner))
     affected = affected_offers(owner, expected, await db.fetchall())
     require(affected.issubset(reviewed_offers), "A new offer involves your crew. Review the deployment again.")
-    if team.lock is not None:
-      require(await pattern_buffers.spend(db, roster.owner, 1), "Transporter Lock requires 1 Pattern Buffer.")
     now = int(time.time())
     difficulty = team.mission["difficulty"]
-    deployment = dict(mission=team.mission, crew=team.crew, safe=team.safe, lock=team.lock,
+    deployment = dict(mission=team.mission, crew=team.crew, safe=team.safe, lock=None,
+                      selection=team.selection_summary(),
                       instances=[ids[0] for ids in expected], odds=missions.odds(team),
                       loss_probability=missions.loss_probability(team),
                       casualty_rates=missions.casualty_rates(difficulty),
@@ -74,7 +73,14 @@ async def launch(owner, team, expected, *, reviewed_offers=frozenset()):
     await db.execute("""INSERT INTO holo_away_missions(owner_id,started_at,due_at,deployment)
                         VALUES (%s,%s,%s,%s)""",
                      (roster.owner, now, now + missions.DURATION, json.dumps(deployment)))
-    await roster.log(db, "away_launch", dict(crew=team.crew, title=team.mission["title"], lock=team.lock))
+    cp = deployment["checkpoint"]
+    drawn = [{k: e[k] for k in ("seat", "trait", "key", "branch", "strong")} for e in cp["effects"]]
+    collection = sum(missions.meets_protocols(roster, k, False) for k in roster.copies)
+    await roster.log(db, "away_launch", dict(
+      crew=team.crew, title=team.mission["title"], lock=None, difficulty=difficulty, version=cp["version"],
+      selection=deployment["selection"], safe=team.safe, collection=collection, mission_id=db.lastrowid,
+      duplicates=len(deployment["protected"]), last_copies=3-len(deployment["protected"]),
+      success=deployment["odds"], casualty=checkpoints.tenth(100*deployment["loss_probability"]), effects=drawn))
 
 
 async def grant_badge(db, owner):
@@ -103,14 +109,21 @@ async def grant_badge(db, owner):
   return dict(name=badge["badge_name"], wanted=bool(badge["wanted"]), tier=tier, instance=instance)
 
 
-async def grant_crystals(db, owner, count, common):
-  if not count:
-    return []
+async def crystal_ranks(db, count, common):
+  if not count or common:
+    return [1] * count
   await db.execute("SELECT rarity_rank,drop_chance FROM crystal_ranks WHERE drop_chance>0")
   ranks = {r["rarity_rank"]: float(r["drop_chance"]) for r in await db.fetchall()}
+  return random.choices(list(ranks), weights=list(ranks.values()), k=count)
+
+
+async def grant_crystals(db, owner, count, common, *, ranks=None):
+  if ranks is None:
+    ranks = await crystal_ranks(db, count, common)
+  if not ranks:
+    return []
   items = []
-  for _ in range(count):
-    rank = 1 if common else random.choices(list(ranks), weights=list(ranks.values()))[0]
+  for rank in ranks:
     crystal = await db_select_random_crystal_type_by_rarity_rank(rank, cursor=db)
     item = await create_new_crystal_instance(owner, crystal["id"], "away_mission", cursor=db)
     items.append(dict(name=item["crystal_name"], instance=item["crystal_instance_id"], emoji=item["emoji"]))
@@ -136,7 +149,8 @@ async def apply_result(db, roster, deployment, result):
   if result["holo"]:
     result["acquisition"] = await roster.receive(db, result["holo"], "away_mission")
   result["badge"] = await grant_badge(db, roster.owner) if result["badge"] else None
-  if boosted and result["badge"]:
+  current = checkpoints.has_effects(deployment)
+  if boosted and result["badge"] and (not current or deployment["mission"]["difficulty"] == 2):
     result["extra_badge"] = await grant_badge(db, roster.owner)
   win = result["outcome"] in ("success", "exceptional")
   # Check the actual grant since the player may already own every eligible badge.
@@ -145,12 +159,20 @@ async def apply_result(db, roster, deployment, result):
     for kind in ("buffers", "crystals"):
       result[kind] = missions.payout_quantity(result[kind])
   # Apply the minimum after rounding so a guaranteed single Buffer stays single.
+  minimum = 0
   if result["outcome"] == "exceptional":
     minimum = (1, 2, 2)[deployment["mission"]["difficulty"]]
     result["buffers"] = max(result["buffers"], minimum)
+  if current:
+    ranks = await crystal_ranks(db, result["crystals"], not win)
+    floor = missions.MIN_ITEMS.get(result["outcome"], 0)
+    missions.effects.adjust_grants(deployment, result, ranks, minimum, floor)
   if result["buffers"]:
     await pattern_buffers.credit(roster.owner, result["buffers"], cursor=db)
-  result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
+  if current:
+    result["crystals"] = await grant_crystals(db, roster.owner, len(ranks), not win, ranks=ranks)
+  else:
+    result["crystals"] = await grant_crystals(db, roster.owner, result["crystals"], not win)
   remaining = [roster.count(k) for k in crew]
   result["last_copies"] = [i for i in result["lost"] if not remaining[i]]
   result["remaining"] = remaining
@@ -242,7 +264,8 @@ async def settle(owner, *, expedited_id=None, admin=None, overrides=None):
       if i in result["lost"]:
         continue
       injured = i in result["injured"]
-      expires = finish + (missions.INJURY_HOURS if injured else missions.REST_HOURS) * 3600
+      default = missions.INJURY_HOURS if injured else missions.REST_HOURS
+      expires = finish + result.get("hours", {}).get(key, default) * 3600
       roster.recover(key, expires, injured)
       result["recovery"][key] = expires
     await apply_result(db, roster, deployment, result)
@@ -252,7 +275,14 @@ async def settle(owner, *, expedited_id=None, admin=None, overrides=None):
                      (json.dumps(deployment), json.dumps(result), now, now, row["id"]))
     require(db.rowcount == 1, "This Away Mission was already resolved.")
     event = {k: result[k] for k in ("outcome", "lost", "rescued", "holo", "universal", "buffers")}
-    event.update(crew=deployment["crew"], difficulty=deployment["mission"]["difficulty"])
+    event.update(crew=deployment["crew"], difficulty=deployment["mission"]["difficulty"],
+                 mission_id=row["id"], version=cp.get("version"), safe=deployment.get("safe"),
+                 selection=deployment.get("selection"), route=cp["choice"], reason=cp["reason"],
+                 success=cp["success"], casualty=cp["casualty"], interaction=cp.get("interaction", {}).get("traits"),
+                 applied=result.get("applied", []), rescue_effect=result.get("rescue_effect"),
+                 injured=result["injured"], recovery=result["recovery"], last_copies=result["last_copies"],
+                 badges=int(bool(result["badge"])) + int(bool(result.get("extra_badge"))),
+                 crystals=len(result["crystals"]))
     if expedited_id is not None:
       event["completed_by"] = str(admin)
       if overrides:

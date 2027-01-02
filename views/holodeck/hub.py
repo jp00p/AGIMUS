@@ -349,7 +349,10 @@ class Hub(PrivateView):
     if self.s.kind == "receipt":
       pub.heading(self.panel, self.s.receipt_title)
       self.panel.add_text(self.s.receipt_text)
-      self.panel.add_toggle_row(button("Close", self.close), self.go("Back to Holodeck", Screen(), PRIMARY))
+      controls = [button("Close", self.close)]
+      if self.i.guild:
+        controls.append(self.go("Back to Holodeck", Screen(), PRIMARY))
+      self.panel.add_toggle_row(*controls)
       return self
     navigation_stage("roster read")
     self.r = await db.read(self.actor)
@@ -368,7 +371,7 @@ class Hub(PrivateView):
     if self.s.back and self.s.kind != "mission_review":
       nav.append(self.go("Back", self.s.back))
     nav.append(button("Close", self.close))
-    if self.s.back and self.s.back.back is not None:
+    if self.i.guild and self.s.back and self.s.back.back is not None:
       nav.append(self.go("Back to Main", Screen(), PRIMARY))
     if self.s.kind == "hub":
       self.panel.add_row(self.go("Notification Settings", self.s.child("notifications")))
@@ -644,7 +647,7 @@ class Hub(PrivateView):
   def go(self, label, target, style=discord.ButtonStyle.secondary, disabled=False):
     return button(label, partial(self.change, target=target), style, disabled=disabled)
 
-  def choose(self, placeholder, options, target, *, label=None, remember=True, compact=False):
+  def choose(self, placeholder, options, target, *, label=None, remember=True, compact=False, disabled=False):
     if not options:
       if label:
         self.panel.add_labeled_select(label, discord.ui.Select(
@@ -654,7 +657,7 @@ class Hub(PrivateView):
       previous = self.s.picks.get(placeholder)
       for entry in options:
         entry.default = entry.value == previous
-    select = discord.ui.Select(placeholder=placeholder, options=options)
+    select = discord.ui.Select(placeholder=placeholder, options=options, disabled=disabled)
 
     async def selected(i):
       value = i.data["values"][0]
@@ -906,7 +909,7 @@ class Hub(PrivateView):
                    else "Select a Variant to view its Enhancement.")
       p.add_text(info + f"\n{help_text}\n\n{ENHANCEMENT_SCOPE}")
       switch = replace(s, enhancement_method="copies" if units else "universal", page=0, picks={})
-      p.add_row(self.go("🔘 Use Duplicates" if units else "🔘 Use Universal Upgrade Units", switch, PRIMARY,
+      p.add_row(self.go(f"🔘 Using {method}", switch, PRIMARY,
                         disabled=not units and r.universal_enhancements <= 0))
 
     if not s.by_character:
@@ -978,7 +981,7 @@ class Hub(PrivateView):
           source = "Universal Upgrade Units" if s.enhancement_method == "universal" else "available duplicates"
           p.add_text(f"No Variants can be enhanced with your {source}.")
       toggle = replace(s, by_character=not s.by_character, page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("🔘 Browsing By Character" if s.by_character else "🔘 Browsing by Variant", toggle, PRIMARY))
+      p.add_row(self.go(pub.browse_label(s.by_character), toggle, PRIMARY))
     self.search_controls()
     if not s.group:
       self.choose("Select a Category", [option(k, label, selected=k == mode) for k, label in categories.items()],
@@ -1171,7 +1174,7 @@ class Hub(PrivateView):
         return await self.publish(i, DECK, title, image, [v["symbol"] for v in items], results=items)
       except (discord.HTTPException, TradeConflict):
         return Screen(), ("Your Holos were saved, but AGIMUS couldn't confirm the announcement. "
-                          "Open **Roster → Browsing by Variant → Recent Acquisitions** to see your results.")
+                          "In **Roster**, switch to **Viewing Variants** and select **Recent Acquisitions** to see your results.")
 
     browse = s.child("grid", mode="catalog", program_pool=s.program)
     p.add_row(self.go("Browse Program", browse),
@@ -1637,17 +1640,18 @@ class Hub(PrivateView):
       mode = "spares" if s.mode == "spares" else "owned"
       toggle = replace(s, by_character=not characters, mode=mode, availability="all", page=0, picks={},
                        sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY))
+      p.add_row(self.go(pub.browse_label(characters), toggle, PRIMARY))
     if database or s.wish_browse:
       toggle = replace(s, by_character=not characters, mode="catalog", page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      p.add_row(self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY))
+      p.add_row(self.go(pub.browse_label(characters), toggle, PRIMARY))
     if s.side and not s.group:
       toggle = replace(s, by_character=not characters, page=0, picks={}, sort_by="alpha_asc", search_sort="")
-      controls = [self.go("🔘 Browsing By Character" if characters else "🔘 Browsing by Variant", toggle, PRIMARY)]
+      controls = [self.go(pub.browse_label(characters), toggle, PRIMARY)]
       if s.draft.from_matches or s.draft.previous:
         draft = s.draft.scope(s.side, "all" if s.draft.wishlist_only(s.side) else "wishlist")
         target = replace(s, draft=draft, back=replace(s.back, draft=draft), page=0, picks={})
-        controls.append(self.go(f"🔘 {scope_label}", target, PRIMARY))
+        scope = "Wishlisted Holos" if s.draft.wishlist_only(s.side) else "Full Collection"
+        controls.append(self.go(f"🔘 Viewing {scope}", target, PRIMARY))
       p.add_row(*controls)
     if manage:
       self.sort_menu()

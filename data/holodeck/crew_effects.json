@@ -1,0 +1,1775 @@
+{
+  "improvisation": {
+    "title": "Improvisation",
+    "kind": "Ability",
+    "traits": [
+      "Artist",
+      "Crafty",
+      "Jury Rigger",
+      "Maverick",
+      "Musician",
+      "Playful",
+      "Resourceful",
+      "Rookie"
+    ],
+    "text": "@ found a way to adapt the plan if the first attempt fell short.",
+    "hint": "Improves mission success.",
+    "groups": [
+      "success"
+    ],
+    "reserve_traits": [
+      "Desperate",
+      "Pilot",
+      "Saboteur"
+    ],
+    "category": "Mission success and grades"
+  },
+  "untried_method": {
+    "title": "Untried Method",
+    "kind": "Complication",
+    "traits": [
+      "Desperate",
+      "Innovator",
+      "Jury Rigger",
+      "Maverick",
+      "Prodigy",
+      "Rookie"
+    ],
+    "text": "@ had a workaround ready, but there was no time to test it.",
+    "hint": "Reduces mission success.",
+    "groups": [
+      "success"
+    ],
+    "reserve_traits": [
+      "Criminal",
+      "Resourceful"
+    ],
+    "category": "Mission success and grades"
+  },
+  "contingency_plan": {
+    "title": "Contingency Plan",
+    "kind": "Ability",
+    "traits": [
+      "Constable",
+      "Dahar Master",
+      "Marksman",
+      "Security",
+      "Tactician",
+      "Veteran"
+    ],
+    "text": "@ walked the away team through a backup plan in case the first one failed.",
+    "hint": "May turn a Catastrophic Failure into a Complicated Resolution. Casualties still stand.",
+    "groups": [
+      "failure_grade",
+      "reversal"
+    ],
+    "category": "Mission success and grades"
+  },
+  "conflicting_assessments": {
+    "title": "Conflicting Assessments",
+    "kind": "Complication",
+    "traits": [
+      "Communicator",
+      "Dahar Master",
+      "Investigator",
+      "Marksman",
+      "Tactician",
+      "Veteran"
+    ],
+    "text": "@ identified two equally plausible dangers. Each called for a different response.",
+    "hint": "May turn a Complicated Resolution into a Catastrophic Failure.",
+    "groups": [
+      "failure_grade",
+      "reversal"
+    ],
+    "reserve_traits": [
+      "Constable"
+    ],
+    "category": "Mission success and grades"
+  },
+  "rally_the_team": {
+    "title": "Rally the Team",
+    "kind": "Ability",
+    "traits": [
+      "Educator",
+      "Hero",
+      "Inspiring",
+      "Loyal",
+      "Politician",
+      "Royalty"
+    ],
+    "text": "@ reminded the away team how far they'd come. Nobody was ready to give up yet.",
+    "hint": "Improves mission success, especially when launch odds are low.",
+    "groups": [
+      "success"
+    ],
+    "category": "Mission success and grades"
+  },
+  "high_expectations": {
+    "title": "High Expectations",
+    "kind": "Complication",
+    "traits": [
+      "Ambitious",
+      "Cultural Figure",
+      "Educator",
+      "Hero",
+      "Inspiring",
+      "Politician",
+      "Royalty"
+    ],
+    "text": "@ had set an ambitious target. There was little room left for error.",
+    "hint": "Reduces the chance of an Exemplary Operation.",
+    "groups": [
+      "success_grade",
+      "exemplary"
+    ],
+    "category": "Mission success and grades"
+  },
+  "second_look": {
+    "title": "Second Look",
+    "kind": "Ability",
+    "traits": [
+      "Astrophysicist",
+      "Exoarchaeology",
+      "Explorer",
+      "Geologist",
+      "Historian",
+      "Investigator",
+      "Prodigy",
+      "Scientist"
+    ],
+    "text": "@ went back to the initial assessment and spotted a detail everyone had missed.",
+    "hint": "May turn a Complicated Resolution into a success.",
+    "groups": [
+      "success",
+      "reversal"
+    ],
+    "category": "Mission success and grades"
+  },
+  "contradictory_evidence": {
+    "title": "Contradictory Evidence",
+    "kind": "Complication",
+    "traits": [
+      "Astrophysicist",
+      "Exoarchaeology",
+      "Explorer",
+      "Geologist",
+      "Historian",
+      "Interrogator",
+      "Investigator",
+      "Scientist"
+    ],
+    "text": "@ compared two sets of readings. They couldn't both be right.",
+    "hint": "Reduces mission success when fewer than two officers match their specialty.",
+    "groups": [
+      "success"
+    ],
+    "category": "Mission success and grades"
+  },
+  "breakthrough": {
+    "title": "Breakthrough",
+    "kind": "Ability",
+    "traits": [
+      "Cyberneticist",
+      "Engineer",
+      "Innovator",
+      "Prodigy",
+      "Quantum Mechanics",
+      "Theoretical Engineer",
+      "Warp Theorist"
+    ],
+    "text": "@ sketched a new approach and sent it to the others for a quick review.",
+    "hint": "May turn a success with no deaths into an Exemplary Operation.",
+    "groups": [
+      "success_grade",
+      "exemplary"
+    ],
+    "category": "Mission success and grades"
+  },
+  "calibration_drift": {
+    "title": "Calibration Drift",
+    "kind": "Complication",
+    "traits": [
+      "Cyberneticist",
+      "Engineer",
+      "Innovator",
+      "Jury Rigger",
+      "Prodigy",
+      "Quantum Mechanics",
+      "Theoretical Engineer",
+      "Transporter Specialist",
+      "Warp Theorist"
+    ],
+    "text": "@ detected a small but growing discrepancy in the team's instruments.",
+    "hint": "Reduces mission success.",
+    "groups": [
+      "success",
+      "exemplary"
+    ],
+    "category": "Mission success and grades"
+  },
+  "clear_instructions": {
+    "title": "Clear Instructions",
+    "kind": "Ability",
+    "traits": [
+      "Advocate",
+      "Communicator",
+      "Diplomat",
+      "Educator",
+      "Interrogator",
+      "Linguist",
+      "Writer"
+    ],
+    "text": "@ condensed the next steps into a clear list everyone could remember.",
+    "hint": "Improves mission success, especially if a position has no matching traits.",
+    "groups": [
+      "success"
+    ],
+    "reserve_traits": [
+      "Tactician"
+    ],
+    "category": "Mission success and grades"
+  },
+  "ambiguous_instructions": {
+    "title": "Ambiguous Instructions",
+    "kind": "Complication",
+    "traits": [
+      "Advocate",
+      "Communicator",
+      "Educator",
+      "Interrogator",
+      "Linguist",
+      "Politician",
+      "Writer"
+    ],
+    "text": "@ read the same order twice and came away with two different interpretations.",
+    "hint": "Reduces mission success, especially if a position has no matching traits.",
+    "groups": [
+      "success"
+    ],
+    "category": "Mission success and grades"
+  },
+  "early_warning": {
+    "title": "Early Warning",
+    "kind": "Ability",
+    "traits": [
+      "Constable",
+      "Criminal",
+      "Hunter",
+      "Investigator",
+      "Saboteur",
+      "Temporal Agent",
+      "Undercover Operative"
+    ],
+    "text": "@ pointed out a pattern in the readings that could give the away team a few seconds of warning.",
+    "hint": "May turn a Catastrophic Failure into a Complicated Resolution. Casualties still stand.",
+    "groups": [
+      "failure_grade",
+      "reversal"
+    ],
+    "reserve_traits": [
+      "Duelist",
+      "Maverick"
+    ],
+    "category": "Mission success and grades"
+  },
+  "incomplete_intelligence": {
+    "title": "Incomplete Intelligence",
+    "kind": "Complication",
+    "traits": [
+      "Compromised",
+      "Constable",
+      "Criminal",
+      "Investigator",
+      "Saboteur",
+      "Temporal Agent",
+      "Undercover Operative"
+    ],
+    "text": "@ discovered a gap in the information supplied to the team.",
+    "hint": "Reduces the benefit of the mission's Bonus Trait.",
+    "groups": [
+      "success"
+    ],
+    "category": "Mission success and grades"
+  },
+  "against_the_odds": {
+    "title": "Against the Odds",
+    "kind": "Ability",
+    "traits": [
+      "Ambitious",
+      "Athlete",
+      "Gambler",
+      "Rookie",
+      "Vengeful",
+      "Villain"
+    ],
+    "text": "@ volunteered to take on the part of the plan everyone else doubted.",
+    "hint": "May turn a Complicated Resolution into a success.",
+    "groups": [
+      "success",
+      "reversal"
+    ],
+    "category": "Mission success and grades"
+  },
+  "tunnel_vision": {
+    "title": "Tunnel Vision",
+    "kind": "Complication",
+    "traits": [
+      "Ambitious",
+      "Athlete",
+      "Brutal",
+      "Compromised",
+      "Duelist",
+      "Maverick",
+      "Vengeful",
+      "Villain"
+    ],
+    "text": "@ was still focused on the original objective as the situation changed.",
+    "hint": "Reduces mission success, especially when fewer than two officers match their specialty.",
+    "groups": [
+      "success"
+    ],
+    "reserve_traits": [
+      "Romantic",
+      "Tactician"
+    ],
+    "category": "Mission success and grades"
+  },
+  "emergency_preparedness": {
+    "title": "Emergency Preparedness",
+    "kind": "Ability",
+    "traits": [
+      "Caregiver",
+      "Neurologist",
+      "Nurse",
+      "Physician"
+    ],
+    "text": "Detecting danger, @ readied additional medical supplies in case anyone was injured.",
+    "hint": "Reduces casualty risk.",
+    "groups": [
+      "casualty"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "limited_supplies": {
+    "title": "Limited Supplies",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Neurologist",
+      "Nurse",
+      "Physician",
+      "Survivalist"
+    ],
+    "text": "@ checked the emergency supplies. There was only enough for one serious injury.",
+    "hint": "If one officer would die, a second may also be lost.",
+    "groups": [
+      "casualty"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "emergency_transport": {
+    "title": "Emergency Transport",
+    "kind": "Ability",
+    "traits": [
+      "Engineer",
+      "Jury Rigger",
+      "Navigator",
+      "Pilot",
+      "Transporter Specialist"
+    ],
+    "text": "@ arranged for a transporter to stand by for an emergency extraction.",
+    "hint": "May rescue one officer from a fatal incident.",
+    "groups": [
+      "casualty",
+      "rescue"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "intermittent_lock": {
+    "title": "Intermittent Lock",
+    "kind": "Complication",
+    "traits": [
+      "Engineer",
+      "Jury Rigger",
+      "Navigator",
+      "Pilot",
+      "Transporter Specialist"
+    ],
+    "text": "@ reported that the transporter was having trouble maintaining a lock on the team.",
+    "hint": "Increases casualty risk.",
+    "groups": [
+      "casualty"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "covering_positions": {
+    "title": "Covering Positions",
+    "kind": "Ability",
+    "traits": [
+      "Duelist",
+      "Hero",
+      "MACO",
+      "Marksman",
+      "Security",
+      "Tactician"
+    ],
+    "text": "@ worked out where each officer could best cover the other two.",
+    "hint": "May save one officer if two or more would die.",
+    "groups": [
+      "casualty",
+      "rescue"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "exposed_position": {
+    "title": "Exposed Position",
+    "kind": "Complication",
+    "traits": [
+      "Duelist",
+      "MACO",
+      "Marksman",
+      "Saboteur",
+      "Security",
+      "Tactician",
+      "Undercover Operative"
+    ],
+    "text": "@ pointed out that the next move would leave part of the team exposed, but they had no alternatives.",
+    "hint": "If one officer would die, a second may also be lost.",
+    "groups": [
+      "casualty"
+    ],
+    "reserve_traits": [
+      "Maverick"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "survival_instinct": {
+    "title": "Survival Instinct",
+    "kind": "Ability",
+    "traits": [
+      "Desperate",
+      "Displaced",
+      "Hunter",
+      "Predator",
+      "Primal",
+      "Prisoner",
+      "Survivalist"
+    ],
+    "text": "@ picked out the safest way back in case the team had to withdraw.",
+    "hint": "This Holo may escape an otherwise fatal incident.",
+    "groups": [
+      "casualty",
+      "target",
+      "rescue"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "narrow_escape_route": {
+    "title": "Narrow Escape Route",
+    "kind": "Complication",
+    "traits": [
+      "Desperate",
+      "Displaced",
+      "Hunter",
+      "Navigator",
+      "Pilot",
+      "Predator",
+      "Primal",
+      "Prisoner",
+      "Survivalist"
+    ],
+    "text": "Part of the plan could involve splitting the team. @ volunteered to hold the line.",
+    "hint": "If casualties occur, this Holo is more likely to be among them.",
+    "groups": [
+      "target",
+      "rescue"
+    ],
+    "reserve_traits": [
+      "Smuggler"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "sense_of_danger": {
+    "title": "Sense of Danger",
+    "kind": "Ability",
+    "traits": [
+      "Counselor",
+      "Empath",
+      "Protective",
+      "Spiritual",
+      "Telekinetic",
+      "Telepath"
+    ],
+    "text": "Something felt wrong to @. The others agreed to wait for a signal before moving.",
+    "hint": "Reduces casualty risk if the mission fails.",
+    "groups": [
+      "casualty"
+    ],
+    "reserve_traits": [
+      "Desperate"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "mixed_signals": {
+    "title": "Mixed Signals",
+    "kind": "Complication",
+    "traits": [
+      "Communicator",
+      "Compromised",
+      "Counselor",
+      "Empath",
+      "Spiritual",
+      "Telekinetic",
+      "Telepath"
+    ],
+    "text": "@ sensed danger but couldn't tell which direction it would come from.",
+    "hint": "Increases casualty risk if the mission fails.",
+    "groups": [
+      "casualty"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "last_line_of_defense": {
+    "title": "Last Line of Defense",
+    "kind": "Ability",
+    "traits": [
+      "Brutal",
+      "Hero",
+      "Loyal",
+      "MACO",
+      "Protective",
+      "Veteran"
+    ],
+    "text": "@ reviewed the emergency procedures with the away team. Even if everyone was in danger, there might still be time to save someone.",
+    "hint": "May save one officer if two or more would die. The chance is higher if all three would die.",
+    "groups": [
+      "casualty",
+      "rescue"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "no_one_stands_alone": {
+    "title": "No One Stands Alone",
+    "kind": "Complication",
+    "traits": [
+      "Hero",
+      "Loyal",
+      "Protective",
+      "Romantic",
+      "Veteran"
+    ],
+    "text": "@ asked for a volunteer to take over the duties of anyone who didn't make it back.",
+    "hint": "After a death, one healthy survivor needs extra rest.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "safer_approach": {
+    "title": "Safer Approach",
+    "kind": "Ability",
+    "traits": [
+      "Astrophysicist",
+      "Cosmic",
+      "Explorer",
+      "Navigator",
+      "Pilot",
+      "Resourceful"
+    ],
+    "text": "@ identified a less exposed detail in the next stage of the mission.",
+    "hint": "Reduces casualty risk on a successful mission.",
+    "groups": [
+      "casualty"
+    ],
+    "reserve_traits": [
+      "Investigator"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "poor_visibility": {
+    "title": "Poor Visibility",
+    "kind": "Complication",
+    "traits": [
+      "Astrophysicist",
+      "Cosmic",
+      "Explorer",
+      "Hunter",
+      "Navigator",
+      "Pilot",
+      "Security"
+    ],
+    "text": "@ warned that the sensors could miss a hazard at close range.",
+    "hint": "Increases casualty risk on a successful mission.",
+    "groups": [
+      "casualty"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "emergency_treatment": {
+    "title": "Emergency Treatment",
+    "kind": "Ability",
+    "traits": [
+      "Caregiver",
+      "Geneticist",
+      "Neurologist",
+      "Nurse",
+      "Physician"
+    ],
+    "text": "@ packed a trauma kit and showed the others how to use it.",
+    "hint": "May save one officer from death. That officer returns injured.",
+    "groups": [
+      "casualty",
+      "injury",
+      "rescue"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "delayed_treatment": {
+    "title": "Delayed Treatment",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Geneticist",
+      "Neurologist",
+      "Nurse",
+      "Physician"
+    ],
+    "text": "@ warned that emergency treatment might have to wait until the team returned.",
+    "hint": "Increases injury risk for two outcomes only • Mission Accomplished and Complicated Resolution.",
+    "groups": [
+      "injury"
+    ],
+    "reserve_traits": [
+      "Brutal"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "preventive_medicine": {
+    "title": "Preventive Medicine",
+    "kind": "Ability",
+    "traits": [
+      "Botanist",
+      "Exobiology",
+      "Exomycologist",
+      "Gardener",
+      "Geneticist",
+      "Scientist"
+    ],
+    "text": "@ checked the medical database and recommended precautions against contamination.",
+    "hint": "Reduces injury risk for two outcomes only • Mission Accomplished and Complicated Resolution.",
+    "groups": [
+      "injury"
+    ],
+    "reserve_traits": [
+      "Physician"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "contamination_alert": {
+    "title": "Contamination Alert",
+    "kind": "Complication",
+    "traits": [
+      "Botanist",
+      "Exoarchaeology",
+      "Exobiology",
+      "Exomycologist",
+      "Gardener",
+      "Geneticist",
+      "Geologist",
+      "Scientist"
+    ],
+    "text": "@ detected a trace contaminant on the team's equipment and requested a follow-up examination.",
+    "hint": "An injured officer needs longer to recover.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "field_care": {
+    "title": "Field Care",
+    "kind": "Ability",
+    "traits": [
+      "Caregiver",
+      "Nurse"
+    ],
+    "text": "@ prepared a treatment kit so care could begin before the away team returned.",
+    "hint": "An injured officer recovers sooner.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "supply_shortfall": {
+    "title": "Supply Shortfall",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Chef",
+      "Courier",
+      "Nurse",
+      "Survivalist"
+    ],
+    "text": "@ found the team's recovery supplies were running low.",
+    "hint": "One healthy survivor needs extra rest.",
+    "groups": [
+      "recovery"
+    ],
+    "reserve_traits": [
+      "Tribbled"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "a_moment_of_calm": {
+    "title": "A Moment of Calm",
+    "kind": "Ability",
+    "traits": [
+      "Bartender",
+      "Casual",
+      "Counselor",
+      "Festive",
+      "Musician",
+      "Playful",
+      "Romantic"
+    ],
+    "text": "@ gave the others a moment to collect themselves before the next decision.",
+    "hint": "One healthy survivor returns to duty sooner.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "interrupted_break": {
+    "title": "Interrupted Break",
+    "kind": "Complication",
+    "traits": [
+      "Casual",
+      "Desperate",
+      "Veteran"
+    ],
+    "text": "@ cut a rest break short to go over the latest readings.",
+    "hint": "This Holo needs extra rest if they return uninjured.",
+    "groups": [
+      "recovery"
+    ],
+    "reserve_traits": [
+      "Investigator",
+      "Rookie"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "automated_assistance": {
+    "title": "Automated Assistance",
+    "kind": "Ability",
+    "traits": [
+      "Android",
+      "Automated Unit",
+      "Cyberneticist",
+      "Engineer",
+      "Hologram",
+      "Holographer",
+      "Sentient Computer"
+    ],
+    "text": "@ set up a subroutine to help process the team's post-mission checks more efficiently.",
+    "hint": "May shorten rest for all healthy survivors.",
+    "groups": [
+      "recovery"
+    ],
+    "reserve_traits": [
+      "Prodigy"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "manual_diagnostics": {
+    "title": "Manual Diagnostics",
+    "kind": "Complication",
+    "traits": [
+      "Android",
+      "Automated Unit",
+      "Cyberneticist",
+      "Engineer",
+      "Hologram",
+      "Holographer",
+      "Innovator",
+      "Resourceful",
+      "Sentient Computer",
+      "Theoretical Engineer"
+    ],
+    "text": "@ discovered that the equipment would need a full manual inspection after the mission.",
+    "hint": "May extend rest for all healthy survivors.",
+    "groups": [
+      "recovery"
+    ],
+    "reserve_traits": [
+      "Warp Theorist"
+    ],
+    "category": "Crew safety and recovery"
+  },
+  "salvage_operations": {
+    "title": "Salvage Operations",
+    "kind": "Ability",
+    "traits": [
+      "Geologist",
+      "Jury Rigger",
+      "Resourceful",
+      "Smuggler",
+      "Survivalist",
+      "Thief"
+    ],
+    "text": "@ marked a few items worth recovering even if the mission went badly.",
+    "hint": "May recover a Common Crystal on a Complicated Resolution.",
+    "groups": [
+      "materials"
+    ],
+    "reserve_traits": [
+      "Brutal"
+    ],
+    "category": "Materials"
+  },
+  "damaged_cargo": {
+    "title": "Damaged Cargo",
+    "kind": "Complication",
+    "traits": [
+      "Courier",
+      "Geologist",
+      "Jury Rigger",
+      "Saboteur",
+      "Smuggler",
+      "Survivalist",
+      "Thief"
+    ],
+    "text": "@ spotted a crack in a cargo container. There was no time to check the contents.",
+    "hint": "May lose one Crystal from the mission rewards.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "resource_optimization": {
+    "title": "Resource Optimization",
+    "kind": "Ability",
+    "traits": [
+      "Crafty",
+      "Engineer",
+      "Innovator",
+      "Jury Rigger",
+      "Merchant",
+      "Transporter Specialist"
+    ],
+    "text": "@ calculated how much power the team could spare for recovering equipment.",
+    "hint": "May recover an extra Pattern Buffer on success.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "excessive_overhead": {
+    "title": "Excessive Overhead",
+    "kind": "Complication",
+    "traits": [
+      "Crafty",
+      "Engineer",
+      "Innovator",
+      "Jury Rigger",
+      "Merchant",
+      "Smuggler",
+      "Theoretical Engineer",
+      "Transporter Specialist"
+    ],
+    "text": "@ recalculated the power requirements. The original estimate was too low.",
+    "hint": "Reduces the chance of recovering Pattern Buffers.",
+    "groups": [
+      "materials",
+      "buffer"
+    ],
+    "category": "Materials"
+  },
+  "favorable_terms": {
+    "title": "Favorable Terms",
+    "kind": "Ability",
+    "traits": [
+      "Advocate",
+      "Ambassador",
+      "Diplomat",
+      "Merchant",
+      "Politician",
+      "Royalty"
+    ],
+    "text": "@ reviewed the conditions for claiming a reward and found a useful exception.",
+    "hint": "Improves the chance of recovering a Badge.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "disputed_claim": {
+    "title": "Disputed Claim",
+    "kind": "Complication",
+    "traits": [
+      "Advocate",
+      "Ambassador",
+      "Criminal",
+      "Diplomat",
+      "Merchant",
+      "Politician",
+      "Royalty",
+      "Scoundrel"
+    ],
+    "text": "@ found a second claim on the items the away team hoped to recover.",
+    "hint": "Reduces the chance of recovering a Badge.",
+    "groups": [
+      "materials"
+    ],
+    "reserve_traits": [
+      "Villain"
+    ],
+    "category": "Materials"
+  },
+  "trace_elements": {
+    "title": "Trace Elements",
+    "kind": "Ability",
+    "traits": [
+      "Astrophysicist",
+      "Botanist",
+      "Cosmic",
+      "Exoarchaeology",
+      "Geologist",
+      "Scientist"
+    ],
+    "text": "@ isolated a faint crystalline signature in the latest scan.",
+    "hint": "May recover an extra Common Crystal on success.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "unstable_sample": {
+    "title": "Unstable Sample",
+    "kind": "Complication",
+    "traits": [
+      "Astrophysicist",
+      "Botanist",
+      "Cosmic",
+      "Exoarchaeology",
+      "Exobiology",
+      "Exomycologist",
+      "Geologist",
+      "Scientist"
+    ],
+    "text": "@ found that a crystalline sample might break down during transport.",
+    "hint": "Reduces the chance of a second Crystal in each batch.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "cargo_priority": {
+    "title": "Cargo Priority",
+    "kind": "Ability",
+    "traits": [
+      "Courier",
+      "Criminal",
+      "Merchant",
+      "Scoundrel",
+      "Smuggler",
+      "Thief"
+    ],
+    "text": "@ reserved a little more transport capacity for supplies, leaving less room for passengers.",
+    "hint": "Improves Pattern Buffer chances at a cost to recruitment.",
+    "groups": [
+      "materials",
+      "recruit",
+      "buffer"
+    ],
+    "category": "Materials"
+  },
+  "limited_capacity": {
+    "title": "Limited Capacity",
+    "kind": "Complication",
+    "traits": [
+      "Courier",
+      "Criminal",
+      "Merchant",
+      "Pilot",
+      "Scoundrel",
+      "Smuggler",
+      "Thief"
+    ],
+    "text": "@ found the available cargo space was smaller than expected.",
+    "hint": "Reduces the chance of bonus Crystals on an Exemplary Operation.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "careful_inventory": {
+    "title": "Careful Inventory",
+    "kind": "Ability",
+    "traits": [
+      "Bartender",
+      "Courier",
+      "Crafty",
+      "Merchant"
+    ],
+    "text": "A second check of the manifest turned up a mislabeled Pattern Buffer. @ requested a correction.",
+    "hint": "May cause a Common Crystal from this mission to be swapped for a Pattern Buffer.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Materials"
+  },
+  "accounting_error": {
+    "title": "Accounting Error",
+    "kind": "Complication",
+    "traits": [
+      "Bartender",
+      "Courier",
+      "Crafty",
+      "Gambler",
+      "Merchant",
+      "Smuggler",
+      "Thief"
+    ],
+    "text": "@ spotted a discrepancy between the cargo manifest and the count of Pattern Buffers.",
+    "hint": "May cause a Pattern Buffer from this mission to be swapped for a Common Crystal.",
+    "groups": [
+      "materials",
+      "buffer"
+    ],
+    "category": "Materials"
+  },
+  "first_contact": {
+    "title": "First Contact",
+    "kind": "Ability",
+    "traits": [
+      "Ambassador",
+      "Communicator",
+      "Diplomat",
+      "Linguist",
+      "Xenoanthropology"
+    ],
+    "text": "@ prepared a greeting that would make the team's intentions clear.",
+    "hint": "Improves recruitment chances.",
+    "groups": [
+      "recruit"
+    ],
+    "reserve_traits": [
+      "Romantic",
+      "Rookie"
+    ],
+    "category": "Recruitment"
+  },
+  "translation_delay": {
+    "title": "Translation Delay",
+    "kind": "Complication",
+    "traits": [
+      "Ambassador",
+      "Communicator",
+      "Diplomat",
+      "Interrogator",
+      "Linguist",
+      "Writer",
+      "Xenoanthropology"
+    ],
+    "text": "@ caught a translation error and requested a second opinion before making contact.",
+    "hint": "Reduces recruitment chances.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Recruitment"
+  },
+  "personal_connection": {
+    "title": "Personal Connection",
+    "kind": "Ability",
+    "traits": [
+      "Bartender",
+      "Counselor",
+      "Cultural Figure",
+      "Empath",
+      "Romantic",
+      "Telepath"
+    ],
+    "text": "@ offered to speak privately with anyone who might be reluctant to join the team.",
+    "hint": "Favors a Variant you don't currently own when recruiting.",
+    "groups": [
+      "identity"
+    ],
+    "reserve_traits": [
+      "Undercover Operative"
+    ],
+    "category": "Recruitment"
+  },
+  "uncertain_welcome": {
+    "title": "Uncertain Welcome",
+    "kind": "Complication",
+    "traits": [
+      "Bartender",
+      "Casual",
+      "Counselor",
+      "Cultural Figure",
+      "Displaced",
+      "Empath",
+      "Romantic",
+      "Telepath"
+    ],
+    "text": "@ wondered whether the away team would be better off recruiting someone familiar.",
+    "hint": "Favors a Character already in your collection when recruiting.",
+    "groups": [
+      "identity"
+    ],
+    "category": "Recruitment"
+  },
+  "cultural_exchange": {
+    "title": "Cultural Exchange",
+    "kind": "Ability",
+    "traits": [
+      "Civilian",
+      "Cultural Figure",
+      "Festive",
+      "Historian",
+      "Kai",
+      "Spiritual",
+      "Vedek",
+      "Xenoanthropology"
+    ],
+    "text": "@ prepared a brief introduction on the local customs of the mission's inhabitants.",
+    "hint": "Favors a Character missing from your collection when recruiting.",
+    "groups": [
+      "identity"
+    ],
+    "reserve_traits": [
+      "Costumed"
+    ],
+    "category": "Recruitment"
+  },
+  "protocol_dispute": {
+    "title": "Protocol Dispute",
+    "kind": "Complication",
+    "traits": [
+      "Civilian",
+      "Cultural Figure",
+      "Diplomat",
+      "Festive",
+      "Historian",
+      "Kai",
+      "Royalty",
+      "Spiritual",
+      "Vedek",
+      "Xenoanthropology"
+    ],
+    "text": "@ found two conflicting sets of instructions for welcoming new arrivals.",
+    "hint": "Reduces recruitment chances for the Mission Accomplished outcome.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Recruitment"
+  },
+  "room_for_one_more": {
+    "title": "Room for One More",
+    "kind": "Ability",
+    "traits": [
+      "Caregiver",
+      "Displaced",
+      "Hero",
+      "Loyal",
+      "Prisoner",
+      "Protective"
+    ],
+    "text": "@ asked that a place be kept open for anyone who needed to leave with the team.",
+    "hint": "May recruit a Common Holo on a Complicated Resolution.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Recruitment"
+  },
+  "restricted_passage": {
+    "title": "Restricted Transport",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Constable",
+      "Displaced",
+      "Prisoner",
+      "Protective",
+      "Security"
+    ],
+    "text": "@ learned that bringing anyone else back would require additional clearance.",
+    "hint": "Reduces recruitment chances on an Exemplary Operation.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Recruitment"
+  },
+  "familiar_faces": {
+    "title": "Familiar Faces",
+    "kind": "Ability",
+    "traits": [
+      "Artist",
+      "Casual",
+      "Chef",
+      "Musician",
+      "Playful",
+      "Writer"
+    ],
+    "text": "@ suggested reaching out to someone the team already knew before arriving.",
+    "hint": "Favors a duplicate when recruiting.",
+    "groups": [
+      "identity"
+    ],
+    "category": "Recruitment"
+  },
+  "missed_introduction": {
+    "title": "Missed Introduction",
+    "kind": "Complication",
+    "traits": [
+      "Artist",
+      "Casual",
+      "Civilian",
+      "Linguist",
+      "Musician",
+      "Playful",
+      "Writer"
+    ],
+    "text": "@ realized the team had very little time left to make introductions.",
+    "hint": "After a failed recruitment roll, reduces the chance of recruiting a Common duplicate.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Recruitment"
+  },
+  "personnel_priority": {
+    "title": "Personnel Priority",
+    "kind": "Ability",
+    "traits": [
+      "Communicator",
+      "Courier",
+      "Educator",
+      "Inspiring",
+      "Politician"
+    ],
+    "text": "@ made space for an additional passenger by cutting the proposed cargo allowance.",
+    "hint": "Improves recruitment at a cost to Pattern Buffer chances.",
+    "groups": [
+      "materials",
+      "recruit",
+      "buffer"
+    ],
+    "category": "Recruitment"
+  },
+  "conflicting_priorities": {
+    "title": "Conflicting Priorities",
+    "kind": "Complication",
+    "traits": [
+      "Communicator",
+      "Courier",
+      "Educator",
+      "Inspiring",
+      "Merchant",
+      "Politician",
+      "Scoundrel"
+    ],
+    "text": "@ received competing requests for the team's remaining transport capacity.",
+    "hint": "Reduces recruitment chances if the initial Pattern Buffer roll succeeds.",
+    "groups": [
+      "recruit",
+      "buffer"
+    ],
+    "category": "Recruitment"
+  },
+  "orderly_withdrawal": {
+    "title": "Orderly Withdrawal",
+    "kind": "Ability",
+    "traits": [
+      "Navigator",
+      "Pilot",
+      "Tactician",
+      "Veteran"
+    ],
+    "text": "@ allowed time to beam the equipment back in stages. That left a little less time for the mission.",
+    "hint": "Safe improves material recovery but gives a smaller success bonus.",
+    "groups": [
+      "materials",
+      "success"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "slow_withdrawal": {
+    "title": "Slow Withdrawal",
+    "kind": "Complication",
+    "traits": [
+      "Courier",
+      "Desperate",
+      "Navigator",
+      "Pilot",
+      "Tactician",
+      "Veteran"
+    ],
+    "text": "@ warned that a slow withdrawal could put the mission behind schedule. At least there would be time to talk.",
+    "hint": "Safe gives a smaller success bonus but improves recruitment.",
+    "groups": [
+      "success",
+      "recruit"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "protective_measures": {
+    "title": "Protective Measures",
+    "kind": "Ability",
+    "traits": [
+      "Caregiver",
+      "Constable",
+      "Protective",
+      "Security",
+      "Survivalist"
+    ],
+    "text": "@ reserved the first transporter cycle for the away team. Equipment could wait.",
+    "hint": "Safe further reduces casualty risk but leaves fewer materials to recover.",
+    "groups": [
+      "casualty",
+      "materials"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "restricted_movement": {
+    "title": "Restricted Movement",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Constable",
+      "Prisoner",
+      "Protective",
+      "Security",
+      "Survivalist"
+    ],
+    "text": "@ suggested keeping the team close enough to work together. A single hit could catch them all.",
+    "hint": "Safe offers less protection but a better chance of success.",
+    "groups": [
+      "casualty",
+      "success"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "open_invitation": {
+    "title": "Open Invitation",
+    "kind": "Ability",
+    "traits": [
+      "Advocate",
+      "Ambassador",
+      "Civilian",
+      "Diplomat",
+      "Xenoanthropology"
+    ],
+    "text": "@ proposed holding the transporter lock a little longer in case anyone wanted to join the away team.",
+    "hint": "Safe improves recruitment but offers slightly less protection.",
+    "groups": [
+      "recruit",
+      "casualty"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "early_departure": {
+    "title": "Early Departure",
+    "kind": "Complication",
+    "traits": [
+      "Advocate",
+      "Ambassador",
+      "Civilian",
+      "Courier",
+      "Diplomat",
+      "Displaced",
+      "Xenoanthropology"
+    ],
+    "text": "@ requested an earlier beam-out. Anyone hoping to join the away team would have to decide quickly.",
+    "hint": "Safe reduces recruitment but lowers casualty risk further.",
+    "groups": [
+      "recruit",
+      "casualty"
+    ],
+    "route": 0,
+    "category": "Safe"
+  },
+  "calculated_risk": {
+    "title": "Calculated Risk",
+    "kind": "Ability",
+    "traits": [
+      "Ambitious",
+      "Gambler",
+      "Maverick",
+      "Prodigy",
+      "Resourceful"
+    ],
+    "text": "@ cut a few equipment pickups from the plan to give the away team more time to finish the job.",
+    "hint": "Risky reduces success less than usual but gives a smaller materials bonus.",
+    "groups": [
+      "success",
+      "materials"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "thin_margin": {
+    "title": "Thin Margin",
+    "kind": "Complication",
+    "traits": [
+      "Ambitious",
+      "Gambler",
+      "Innovator",
+      "Maverick",
+      "Prodigy",
+      "Resourceful"
+    ],
+    "text": "@ examined the proposal again. Everything depended on getting the timing exactly right. If they could manage it, the results might exceed everyone's expectations.",
+    "hint": "Risky further reduces mission success, but successful missions are more likely to achieve Exemplary Operation.",
+    "groups": [
+      "success",
+      "success_grade",
+      "exemplary"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "extra_cover": {
+    "title": "Extra Cover",
+    "kind": "Ability",
+    "traits": [
+      "Duelist",
+      "Hunter",
+      "MACO",
+      "Marksman",
+      "Veteran"
+    ],
+    "text": "@ set aside a transporter slot for emergencies. That left less room for new arrivals.",
+    "hint": "Risky adds less casualty risk but gives a smaller recruitment bonus.",
+    "groups": [
+      "casualty",
+      "recruit"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "overextension": {
+    "title": "Overextension",
+    "kind": "Complication",
+    "traits": [
+      "Desperate",
+      "Duelist",
+      "Hero",
+      "Hunter",
+      "MACO",
+      "Marksman",
+      "Pilot",
+      "Veteran"
+    ],
+    "text": "@ suggested splitting up to reach more potential recruits. Each officer would be on their own.",
+    "hint": "Risky raises casualty risk further but improves recruitment.",
+    "groups": [
+      "casualty",
+      "recruit"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "hidden_cache": {
+    "title": "Hidden Cache",
+    "kind": "Ability",
+    "traits": [
+      "Criminal",
+      "Saboteur",
+      "Scoundrel",
+      "Smuggler",
+      "Thief",
+      "Undercover Operative"
+    ],
+    "text": "@ picked up a faint crystalline signature. Following it would take the team beyond the planned extraction point.",
+    "hint": "Risky raises casualty risk slightly but may yield an extra Common Crystal if anyone survives.",
+    "groups": [
+      "materials",
+      "casualty"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "cargo_limitations": {
+    "title": "Cargo Limitations",
+    "kind": "Complication",
+    "traits": [
+      "Courier",
+      "Criminal",
+      "Merchant",
+      "Saboteur",
+      "Scoundrel",
+      "Smuggler",
+      "Thief",
+      "Undercover Operative"
+    ],
+    "text": "@ flagged a limit on the transporter payload. Leaving some supplies behind would simplify the mission.",
+    "hint": "Risky gives a smaller materials bonus but reduces the penalty to success.",
+    "groups": [
+      "materials",
+      "success"
+    ],
+    "route": 2,
+    "category": "Risky"
+  },
+  "lucky_break": {
+    "title": "Lucky Break",
+    "kind": "Ability",
+    "traits": [
+      "Artist",
+      "Gambler",
+      "Musician",
+      "Playful",
+      "Rookie"
+    ],
+    "text": "@ noticed a coincidence that just might work in the team's favor.",
+    "hint": "Improves mission success.",
+    "groups": [
+      "wild"
+    ],
+    "category": "Wildcard"
+  },
+  "bad_timing": {
+    "title": "Bad Timing",
+    "kind": "Complication",
+    "traits": [
+      "Artist",
+      "Desperate",
+      "Gambler",
+      "Musician",
+      "Pilot",
+      "Playful",
+      "Rookie"
+    ],
+    "text": "@ spotted a problem with the timing of the next step.",
+    "hint": "Reduces mission success.",
+    "groups": [
+      "wild"
+    ],
+    "category": "Wildcard"
+  },
+  "a_different_perspective": {
+    "title": "A Different Perspective",
+    "kind": "Ability",
+    "traits": [
+      "Compromised",
+      "Costumed",
+      "Hologram",
+      "Holographer",
+      "Shapeshifter",
+      "Undercover Operative"
+    ],
+    "text": "@ questioned an assumption in the briefing and suggested another way to proceed.",
+    "hint": "May soften a complication.",
+    "groups": [
+      "wild"
+    ],
+    "category": "Wildcard"
+  },
+  "mistaken_identity": {
+    "title": "Mistaken Identity",
+    "kind": "Complication",
+    "traits": [
+      "Compromised",
+      "Costumed",
+      "Hologram",
+      "Holographer",
+      "Prisoner",
+      "Shapeshifter",
+      "Temporal Agent",
+      "Undercover Operative"
+    ],
+    "text": "@ noticed an identification mismatch in the team's records.",
+    "hint": "Reduces recruitment chances.",
+    "groups": [
+      "wild"
+    ],
+    "category": "Wildcard"
+  },
+  "last_resort": {
+    "title": "Last Resort",
+    "kind": "Ability",
+    "traits": [
+      "Brutal",
+      "Compromised",
+      "Desperate",
+      "Saboteur",
+      "Scoundrel",
+      "Vengeful",
+      "Villain"
+    ],
+    "text": "@ prepared a desperate alternative in case the original plan failed.",
+    "hint": "May save one officer during a Catastrophic Failure.",
+    "groups": [
+      "failure_grade",
+      "casualty",
+      "rescue",
+      "reversal"
+    ],
+    "category": "Wildcard"
+  },
+  "collateral_damage": {
+    "title": "Collateral Damage",
+    "kind": "Complication",
+    "traits": [
+      "Brutal",
+      "Compromised",
+      "Desperate",
+      "Duelist",
+      "Saboteur",
+      "Scoundrel",
+      "Vengeful",
+      "Villain"
+    ],
+    "text": "@ warned that the fallback plan could endanger the team and its supplies.",
+    "hint": "Increases casualty risk.",
+    "groups": [
+      "wild"
+    ],
+    "category": "Wildcard"
+  },
+  "promising_results": {
+    "title": "Promising Results",
+    "kind": "Ability",
+    "traits": [
+      "Botanist",
+      "Exobiology",
+      "Exomycologist",
+      "Geneticist",
+      "Scientist"
+    ],
+    "text": "@ spotted a second use for the team's sensor readings. A full debrief with all three officers could confirm it.",
+    "hint": "If everyone returns unharmed, Mission Accomplished may become Exemplary Operation.",
+    "groups": [
+      "success_grade",
+      "exemplary"
+    ],
+    "category": "Outcome"
+  },
+  "emergency_salvage": {
+    "title": "Emergency Salvage",
+    "kind": "Ability",
+    "traits": [
+      "Engineer",
+      "Jury Rigger",
+      "Resourceful",
+      "Transporter Specialist"
+    ],
+    "text": "@ showed the team how to recover a Pattern Buffer if they had to abandon the equipment.",
+    "hint": "A Complicated Resolution may yield an extra Pattern Buffer.",
+    "groups": [
+      "materials",
+      "buffer"
+    ],
+    "category": "Outcome"
+  },
+  "unwelcome_attention": {
+    "title": "Unwelcome Attention",
+    "kind": "Complication",
+    "traits": [
+      "Criminal",
+      "Saboteur",
+      "Undercover Operative",
+      "Villain"
+    ],
+    "text": "@ asked to keep the mission out of the news. Too much publicity could deter a familiar face from signing on.",
+    "hint": "An Exemplary Operation reduces the chance of recruiting a Common duplicate after the first roll fails.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Outcome"
+  },
+  "calculated_sacrifice": {
+    "title": "Calculated Sacrifice",
+    "kind": "Ability",
+    "traits": [
+      "Hero",
+      "Loyal",
+      "Protective",
+      "Veteran"
+    ],
+    "text": "@ linked the equipment tags to all three combadges. If an officer fell, another could still recover the supplies.",
+    "hint": "If an officer dies and another survives, the team may recover an extra Common Crystal.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Outcome"
+  },
+  "unexpected_opportunity": {
+    "title": "Unexpected Opportunity",
+    "kind": "Ability",
+    "traits": [
+      "Ambassador",
+      "Counselor",
+      "Diplomat",
+      "Empath",
+      "Inspiring"
+    ],
+    "text": "@ kept a channel open for volunteers. If the worst happened, the away team might need a hand getting home.",
+    "hint": "A Catastrophic Failure may still bring a Common recruit back with the team.",
+    "groups": [
+      "recruit"
+    ],
+    "category": "Outcome"
+  },
+  "extended_debrief": {
+    "title": "Extended Debrief",
+    "kind": "Complication",
+    "traits": [
+      "Constable",
+      "Historian",
+      "Investigator",
+      "Politician",
+      "Security",
+      "Tactician",
+      "Writer"
+    ],
+    "text": "@ asked for a firsthand account if the plan went wrong. Someone might be up late reconstructing events.",
+    "hint": "After a Complicated Resolution, one uninjured survivor needs extra rest.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Outcome"
+  },
+  "sample_decay": {
+    "title": "Sample Decay",
+    "kind": "Complication",
+    "traits": [
+      "Botanist",
+      "Engineer",
+      "Exobiology",
+      "Exomycologist",
+      "Geologist",
+      "Scientist",
+      "Theoretical Engineer"
+    ],
+    "text": "@ noticed a fluctuation in the cargo canister's containment field. Any crystals stored might break down before the team got back.",
+    "hint": "Mission Accomplished has a lower chance of yielding Crystals.",
+    "groups": [
+      "materials"
+    ],
+    "category": "Outcome"
+  },
+  "medical_quarantine": {
+    "title": "Medical Quarantine",
+    "kind": "Complication",
+    "traits": [
+      "Caregiver",
+      "Exobiology",
+      "Geneticist",
+      "Neurologist",
+      "Nurse",
+      "Physician"
+    ],
+    "text": "@ flagged a possible exposure risk. If containment failed, an injured officer would need extra time under observation.",
+    "hint": "After a Catastrophic Failure, an injured survivor takes longer to recover.",
+    "groups": [
+      "recovery"
+    ],
+    "category": "Outcome"
+  }
+}

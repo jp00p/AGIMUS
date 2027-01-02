@@ -206,7 +206,7 @@ def grid_glyph(char, size):
   return mask, left, top, ft.getlength(char)
 
 
-def tracked_text(im, x, y, runs, size, width, color, anchor, tracking):
+def tracked_text(im, x, y, runs, size, width, color, anchor, tracking, *, center_ink=False):
   """Keep fractional advances until placement and fit the complete line as a unit."""
   glyphs = []
   pos = 0
@@ -234,6 +234,12 @@ def tracked_text(im, x, y, runs, size, width, color, anchor, tracking):
     else:
       layer.alpha_composite(glyph, (a-start, b))
   layer.thumbnail((int(width), layer.height), Image.Resampling.LANCZOS)
+  if center_ink:
+    bounds = layer.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0).getbbox()
+    if bounds:
+      left, top, right, bottom = bounds
+      im.paste(layer, (x - (left+right)//2, y - (top+bottom)//2), layer)
+      return
   left = x - {"rm": layer.width, "lm": 0, "mm": layer.width//2}[anchor]
   im.paste(layer, (left, y-layer.height//2), layer)
 
@@ -772,7 +778,7 @@ async def enhanced(draw, args, levels, *, summary=""):
     raise
 
 
-def away_team(keys, roles, progress=None):
+def away_team(keys, roles, progress=None, checkpoint=None):
   """Use the Bridge Crew stage and station plates for three field positions."""
   im = canvas(1320, 828 if progress is not None else 784, "Away Team", "In the field")
   pen = ImageDraw.Draw(im)
@@ -791,11 +797,19 @@ def away_team(keys, roles, progress=None):
     text(im, cx, 688, name(key), 46, 358, "white")
   if progress is not None:
     amber = "#ffab00"
-    minutes = int(180 * min(1, max(0, progress)))
+    minutes = int(round(180 * min(1, max(0, progress)), 9))
     for i in range(36):
       x = 48 + 30*i
       color = amber if i < minutes // 5 else "#443a39"
       pen.rounded_rectangle((x, 758, x+24, 784), 5, fill=color)
+      if checkpoint:
+        # Each five-minute cell has 25 pixels. A partial cell ends at the decision time.
+        left, right = (round(25 * max(0, min(1, t / 300 - i))) for t in checkpoint)
+        if left < right:
+          tint = IVORY if i < minutes // 5 else "#78658f"
+          mask = Image.new("L", (25, 27))
+          ImageDraw.Draw(mask).rounded_rectangle((0, 0, 24, 26), 5, fill=255)
+          im.paste(tint, (x+left, 758, x+right, 785), mask.crop((left, 0, right, 27)))
     header_text(im, 1272, 771, f"{minutes} / 180 MIN", 36, 136, amber, anchor="rm", tracking=1)
   return im
 
@@ -860,8 +874,121 @@ def mission_badge(status):
   return badge.resize((66, 66), Image.Resampling.LANCZOS)
 
 
-def mission_portraits(keys, lost, outcome, title=None, injured=(), *, levels=None, phase=0):
+def result_portrait(key, slot, lost, injured, levels, phase):
+  status = "lost" if slot in lost else "returned"
+  edge = KIA if slot in lost else RETURNED
+  level = (levels or {}).get(key, 0)
+  tile, mask = portrait_tile(key, 159, False, level, phase)
+  if slot in injured and slot < 3 and slot not in lost:
+    status = "injured"
+    edge = RECOVERY_COLORS[status][1]
+    tile = recovery_tint(tile, status)
+  if slot in lost:
+    tint = ImageOps.colorize(ImageOps.grayscale(tile), "#32121b", "#ffafa1")
+    tile.paste(Image.blend(tile, tint, 0.5).crop((0, 0, 159, 144)), (0, 0))
+  ImageDraw.Draw(tile).rounded_rectangle((0, 0, 158, 158), 22, outline=edge, width=4)
+  return tile, mask, status, edge
+
+
+RESULT_COLORS = {
+  "exceptional": ("#64e1ff", "1f3c6"),
+  "success": (RETURNED, None),
+  "failure": ("#ffb542", "26a0"),
+  "catastrophic": ("#ff5969", "1f6a8"),
+  "lethal": ("#ff5969", "2620"),
+}
+
+
+@lru_cache(maxsize=128)
+def effect_icon(symbol):
+  """Resolve complete Twemoji sequences, including joined and variation-selector forms."""
+  code = "-".join(f"{ord(c):x}" for c in symbol)
+  for candidate in dict.fromkeys((code, code.replace("-fe0f", ""))):
+    if (Path("fonts/twemoji") / f"{candidate}.png").is_file():
+      return mission_icon(candidate, 28)
+  return None
+
+
+def result_grid(keys, lost, outcome, title, injured, report, levels, phase):
+  theme, code = RESULT_COLORS[outcome]
+  black, white = "#080b12", "#f3f6ff"
+  # Render at 1.5 times the original 766 x 362 canvas.
+  im = Image.new("RGB", (1149, 543), black)
+  pen = ImageDraw.Draw(im)
+
+  def box(x, y, w, h, color, radius=0):
+    pen.rounded_rectangle((x, y, x+w-1, y+h-1), radius, color)
+
+  def tag(x, y, width, height, text, color, size):
+    box(x-width//2, y-height//2, width, height, color, height//2)
+    pill_text(im, x, y, text, size, width-16, black)
+
+  def label(x, y, text, size, width, color):
+    ft = font(size, FONT)
+    text = text.upper()
+    if ft.getlength(text) > width:
+      ft = font(max(1, int(size * width / ft.getlength(text))), FONT)
+    left, top, right, bottom = ft.getbbox(text)
+    pen.text((x-left, y-(top+bottom)//2), text, font=ft, fill=color)
+
+  box(8, 8, 1133, 527, theme, 43)
+  box(29, 29, 1112, 485, black, 25)
+  box(54, 29, 1087, 485, black)
+  for y in (98, 160, 302, 395, 447):
+    box(8, y, 21, 6, black)
+  for y, cuts in ((8, (330, 441, 512)), (514, (254, 308, 412))):
+    for x in cuts:
+      box(x, y, 6, 21, black)
+  box(47, 37, 473, 58, theme, 29)
+  pen.ellipse((54, 42, 102, 90), fill=black)
+  icon = (mission_icon(code, 31) if code else
+          mission_badge("returned").crop((3, 3, 63, 63)).resize((31, 31), Image.Resampling.LANCZOS))
+  im.paste(icon, (63, 51), icon)
+  pill_text(im, 304, 66, title, 46, 393, black)
+  tag(646, 66, 190, 46, report["difficulty"], "#c0a5ff", 31)
+  tag(855, 66, 170, 46, report["route"], "#ff8b80", 31)
+  pill_text(im, 1040, 66, "Away Team", 38, 168, theme)
+  box(49, 104, 1082, 2, theme)
+
+  for i, key in enumerate(keys):
+    y = 175 + 136*i
+    tile, mask, status, edge = result_portrait(key, i, lost, injured, levels, phase)
+    im.paste(tile.resize((126, 126), Image.Resampling.LANCZOS), (53, y-63), mask.resize((126, 126)))
+    badge = mission_badge(status).resize((48, 48), Image.Resampling.LANCZOS)
+    im.paste(badge, (144, y+20), badge)
+    label(216, y-41, report["roles"][i], 29, 165, "#a4b4cd")
+    tag(651, y, 160, 40, "KIA" if status == "lost" else status, edge, 29)
+    label(216, y-1, name(key), 45, 340, white)
+    effect = report["effects"].get(i)
+    if effect:
+      symbol, effect_title, kind = effect
+      icon = effect_icon(symbol)
+      if icon:
+        im.paste(icon, (216, y+27), icon)
+      offset = 36 if icon else 0
+      label(216+offset, y+41, effect_title, 30, 348-offset, "#79dfb8" if kind == "Ability" else "#ff8b80")
+    else:
+      label(216, y+41, "No valid effect", 27, 340, "#a4b4cd")
+    if i < 2:
+      box(216, y+68, 515, 2, "#38455c")
+
+  box(758, 119, 373, 384, "#171f30", 29)
+  for y, field, color in ((151, "success", "#8ec9ff"), (279, "casualty", "#ffcc62")):
+    value = report[field]
+    pill_text(im, 944, y, f"Final {field}", 30, 260, color)
+    pill_text(im, 944, y+49, f"{value:.1f}%", 59, 260, white)
+    for j in range(20):
+      box(796+15*j, y+79, 12, 17, color if j < round(value/5) else "#303948", 3)
+  summary = "  /  ".join(f"{len(group)} {word}" for group, word in ((injured, "Injured"), (lost, "KIA")) if group)
+  tag(944, 451, 294, 45, summary or "3 Returned",
+      KIA if lost else RECOVERY_COLORS["injured"][1] if injured else RETURNED, 31)
+  return im
+
+
+def mission_portraits(keys, lost, outcome, title=None, injured=(), report=None, *, levels=None, phase=0):
   """Display the three deployed Holos and their outcomes."""
+  if report is not None:
+    return result_grid(keys, lost, outcome, title, injured, report, levels, phase)
   width = 100 + len(keys)*222
   label, theme, light, dark = MISSION_THEMES[outcome]
   label = title or label
@@ -877,22 +1004,11 @@ def mission_portraits(keys, lost, outcome, title=None, injured=(), *, levels=Non
   for center, value, color in ((48+span//2, label, theme),
                                 (width-48-span//2, summary, KIA if lost else RECOVERY_COLORS["injured"][1] if injured else RETURNED)):
     pen.rounded_rectangle((center-span//2, 32, center+span//2, 78), 23, fill=color)
-    header_text(im, center, 52, value, 34, span-32, BLACK, "mm", tracking=1)
-  header_text(im, width//2, 52, "Away Team", 38, 164, theme, "mm", tracking=1.5)
+    tracked_text(im, center, 55, [value], 34, span-32, BLACK, "mm", 1, center_ink=True)
+  tracked_text(im, width//2, 55, ["Away Team"], 38, 164, theme, "mm", 1.5, center_ink=True)
   for slot, key in enumerate(keys):
     cx = 161 + 222*slot
-    status = "lost" if slot in lost else "returned"
-    edge = KIA if slot in lost else RETURNED
-    level = (levels or {}).get(key, 0)
-    tile, mask = portrait_tile(key, 159, False, level, phase)
-    if slot in injured and slot < 3 and slot not in lost:
-      status = "injured"
-      edge = RECOVERY_COLORS[status][1]
-      tile = recovery_tint(tile, status)
-    if slot in lost:
-      tint = ImageOps.colorize(ImageOps.grayscale(tile), "#32121b", "#ffafa1")
-      tile.paste(Image.blend(tile, tint, 0.5).crop((0, 0, 159, 144)), (0, 0))
-    ImageDraw.Draw(tile).rounded_rectangle((0, 0, 158, 158), 22, outline=edge, width=4)
+    tile, mask, status, edge = result_portrait(key, slot, lost, injured, levels, phase)
     im.paste(tile, (cx-79, 116), mask)
     badge = mission_badge(status)
     im.paste(badge, (cx+32, 227), badge)

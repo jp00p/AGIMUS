@@ -122,7 +122,7 @@ class Holodeck(commands.Cog):
       elif action == "cancelled":
         description = f"<@{partner}> cancelled the {noun.lower()} offer they sent you."
       else:
-        description = (f"Your {noun.lower()} with <@{partner}> was automatically cancelled.\n\n"
+        description = (f"Your {noun.lower()} with <@{partner}> was automatically cancelled.\n"
                        f"## Reason\n{details['reason']}")
       status = "Declined" if action == "declined" else "Cancelled"
       card = discord.Embed(title=f"Holo {noun} {status}", color=0xFF9955, description=description)

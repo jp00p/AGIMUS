@@ -13,7 +13,7 @@ for milestone, title, description in (
   ("away_success", "First Landing", "Complete a successful Away Mission."),
   ("away_exceptional", "Above and Beyond", "Achieve an Exceptional Success on an Away Mission."),
   ("away_hard", "Against the Odds", "Succeed on a Critical Away Mission."),
-  ("away_lock", "Pattern Acquired", "Save a crewmember with a Transporter Lock."),
+  ("away_lock", "Pattern Acquired", "Save a crewmember with a crew ability or a Transporter Lock."),
   ("away_wipe", "They're Dead, Jim", "Lose all three crewmembers on a single Away Mission."),
   ("away_recruit", "One More to Beam Up", "Bring a new crewmember back from an Away Mission."),
 ):

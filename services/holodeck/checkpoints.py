@@ -13,10 +13,10 @@ TITLES = dict(zip(GRADES, ("Exemplary Operation", "Mission Accomplished", "Compl
 OPEN = 90 * 60
 CLOSE = 105 * 60
 
-VERSION = 7
+VERSION = 9
 CAP = (95, 85, 75)
-# Diminishing returns start ten percentage points below each difficulty cap.
-TAIL = (10, 10, 10)
+# Routine keeps 30 full-value crew points before tapering at 80%.
+TAIL = (15, 10, 10)
 # Keep the lower endpoints independent of the maximum gain and cost.
 MIN_SUCCESS = (2, 3, 4)
 MIN_CASUALTY = (1, 2, 3)
@@ -82,9 +82,12 @@ def prepare(a, roster, traits, now, exemplary, catastrophic):
   casualty = tenth(a["loss_probability"] * 100)
   seed = secrets.token_hex(16)
   a["checkpoint"] = dict(version=VERSION, seed=seed, opens=now+OPEN, closes=now+CLOSE, traits=crew_traits,
+                         success_tail=TAIL[a["mission"]["difficulty"]],
                          ranges=launch_ranges(a["mission"], crew_traits, a["odds"], casualty, seed),
                          reward_factors=REWARDS, exemplary=exemplary, catastrophic=catastrophic,
                          reminders=roster.checkpoint_dms, enabled=roster.checkpoints)
+  from . import crew_effects
+  crew_effects.draw(a)
   if not roster.checkpoints:
     commit(a, 1, "disabled")
 
@@ -97,11 +100,20 @@ def commit(a, route, reason):
   cp = a["checkpoint"]
   if "choice" in cp or route not in range(3):
     raise ValueError("Invalid or duplicate checkpoint decision.")
+  success, casualty = route_odds(a, route)
+  cp.update(choice=route, reason=reason, decided_at=int(time.time()), success=success, casualty=casualty)
+
+
+def has_effects(a):
+  return a["checkpoint"].get("version", 0) >= 8
+
+
+def route_odds(a, route):
+  cp = a["checkpoint"]
   success, casualty = cp["ranges"][route]
   u = random.Random(cp["seed"] + "/choice").random() if route != 1 else 0
-  cp.update(choice=route, reason=reason, decided_at=int(time.time()),
-            success=tenth(a["odds"] + success[0] + (success[1]-success[0])*u),
-            casualty=tenth(tenth(a["loss_probability"]*100) + casualty[1] - (casualty[1]-casualty[0])*u))
+  return (tenth(a["odds"] + success[0] + (success[1]-success[0])*u),
+          tenth(tenth(a["loss_probability"]*100) + casualty[1] - (casualty[1]-casualty[0])*u))
 
 
 def groups(a):
