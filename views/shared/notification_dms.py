@@ -10,7 +10,7 @@ from utils.database import AgimusDB
 CATEGORIES = {
   "badge_trade": ("Badge Trades", "Offers, cancellations, and completed Badge trades"),
   "crystal_trade": ("Crystal Trades", "Offers, cancellations, and Crystal trade receipts"),
-  "trade_dms": ("Holo Trades", "Completed, declined, and cancelled Holo trades and gifts"),
+  "trade_dms": ("Holo Trades", "Holo trade offers, counter-offers, gifts, and trade updates"),
   "auto_attach": ("Auto-Attach", "Crystal rules waiting for eligible Badges"),
   "tongo": ("Tongo", "Game cancellations, results, and Liquidation rewards"),
   "buffers": ("Pattern Buffers", "Pattern Buffers earned from XP"),

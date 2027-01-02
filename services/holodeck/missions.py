@@ -7,7 +7,7 @@ from itertools import product
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from services.holodeck import checkpoints as cp, interactions
+from services.holodeck import checkpoints as cp, crew_effects as effects, interactions
 from services.holodeck.catalog import CARDS, POOLS, RARITIES, ROOT, WEIGHTS, family, name
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -20,7 +20,7 @@ DISCIPLINES = ("Command", "Science", "Engineering", "Diplomacy")
 OUTCOMES = {"success": "🟩 Success", "exceptional": "🏆 Exceptional Success",
             "failure": "🟥 Failure", "catastrophic": "🚨 Catastrophic Failure"}
 OUTCOMES["lethal"] = "Lethal Disaster"
-BASE = (55, 39, 25)
+BASE = (50, 39, 25)
 CAP = cp.CAP
 EXCEPTIONAL = (.15, .20, .25)
 CATASTROPHIC = (.05, .15, .20)
@@ -94,6 +94,33 @@ class Team:
   crew: tuple = ("", "", "")
   safe: bool = True
   lock: int | None = None
+  fills: int = 0
+  manual_before_fill: int | None = None
+  suggested: tuple = ("", "", "")
+  edited_slots: frozenset = frozenset()
+  safety_changes: int = 0
+  clears: int = 0
+  prefer_duplicates: bool = False
+  duplicate_fills: int = 0
+  strategy: str = "Balanced"
+  fill_history: tuple = ()
+
+  def filled(self, crew):
+    """Record only successful Fill actions, leaving preselected seats untouched."""
+    suggested = tuple(previous if key else new for previous, key, new in zip(self.suggested, self.crew, crew))
+    manual = self.manual_before_fill if self.fills else sum(bool(k) for k in self.crew)
+    return replace(self, crew=crew, fill_history=(*self.fill_history[-9:], self.strategy),
+                   fills=self.fills + 1, manual_before_fill=manual, suggested=suggested,
+                   duplicate_fills=self.duplicate_fills + int(self.prefer_duplicates and not self.safe))
+
+  def selection_summary(self):
+    """Keep counts on the launched draft without retaining discarded crew identities."""
+    return dict(strategy=self.strategy, recent_strategies=self.fill_history,
+                prefer_duplicates=self.prefer_duplicates, duplicate_fills=self.duplicate_fills,
+                fills=self.fills, manual_before_fill=self.manual_before_fill,
+                suggested_slots=sum(bool(k) for k in self.suggested),
+                edited_slots=len(self.edited_slots), clears=self.clears, safety_changes=self.safety_changes,
+                changed_slots=sum(bool(k) and k != final for k, final in zip(self.suggested, self.crew)))
 
   @property
   def mission(self):
@@ -104,7 +131,10 @@ class Team:
     crew[slot] = key
     if not distinct(crew):
       raise ValueError("Select three different characters.")
-    return replace(self, crew=tuple(crew), lock=None if slot == self.lock else self.lock)
+    edited = self.edited_slots
+    if self.suggested[slot] and self.crew[slot] == self.suggested[slot] and key != self.crew[slot]:
+      edited = edited | {slot}
+    return replace(self, crew=tuple(crew), edited_slots=edited, lock=None if slot == self.lock else self.lock)
 
 
 def distinct(keys):
@@ -156,8 +186,29 @@ def collection_weight(size):
   return 1 / (1 + (size / 240) ** 2)
 
 
+# Score, spare-copy and trait-affinity weights for near-best lineups.
+STRATEGIES = {
+  "Preservation": (.5, 4, 6, "emergency_preparedness emergency_transport covering_positions survival_instinct "
+                           "sense_of_danger last_line_of_defense safer_approach emergency_treatment "
+                           "protective_measures extra_cover last_resort"),
+  "Mission Success": (2, .25, 3, "improvisation contingency_plan rally_the_team second_look breakthrough "
+                                  "clear_instructions early_warning against_the_odds calculated_risk promising_results"),
+  "Recruitment": (.55, .5, 8, "first_contact personal_connection cultural_exchange room_for_one_more "
+                               "familiar_faces personnel_priority open_invitation unexpected_opportunity"),
+  "Wildcard": (.25, .25, 8, "lucky_break a_different_perspective last_resort against_the_odds second_look "
+                             "last_line_of_defense room_for_one_more careful_inventory survival_instinct unexpected_opportunity"),
+}
+
+
+@lru_cache(maxsize=None)
+def affinity(key, strategy):
+  pool = {k for k, entry in effects.CATALOG.items()
+          if entry["kind"] == "Ability" and not TRAITS[key].isdisjoint(entry["traits"])}
+  return len(pool.intersection(STRATEGIES[strategy][3].split())) / max(1, len(pool))
+
+
 def recommend(roster, team, rng=random):
-  """Fill free seats within three points of the original best legal total."""
+  """Draw a Balanced lineup before considering a lower-exposure alternative."""
   m = team.mission
   crew = list(team.crew)
   if not distinct(crew) or any(k and not eligible(roster, k, team.safe) for k in crew):
@@ -217,8 +268,6 @@ def recommend(roster, team, rng=random):
   size = sum(CARDS[k]["rarity"] in BONUS for k in roster.copies if k in CARDS and roster.count(k))
   weight = collection_weight(size)
   draws = 1 + sum(rng.random() < weight for _ in range(3))
-  if draws == 1:
-    return draw()
 
   def preference(keys):
     # Assess both routes symmetrically. Hidden discoveries never affect Fill.
@@ -228,8 +277,53 @@ def recommend(roster, team, rng=random):
     return 2 ** (.75 * score(m, keys) + .5 * coverage + 2 * spares)
 
   options = [draw() for _ in range(draws)]
-  selected = rng.choices(options, weights=[preference(keys) for keys in options])[0]
-  return prefer_spares(roster, m, open_slots, selected, options)
+  balanced = options[0]
+  if draws > 1:
+    selected = rng.choices(options, weights=[preference(keys) for keys in options])[0]
+    balanced = prefer_spares(roster, m, open_slots, selected, options)
+  def exposure(keys):
+    singles = [keys[i] for i in open_slots if roster.count(keys[i]) == 1]
+    return len(singles), sum(CARDS[k]["rarity"] in ("Legendary", "Mythic", "Unobtanium") for k in singles)
+
+  if team.strategy in STRATEGIES:
+    skill, spare, fit, _ = STRATEGIES[team.strategy]
+    limit = exposure(balanced)
+    candidates_by_fit = dict.fromkeys([balanced] + [draw() for _ in range(16)])
+    options = [keys for keys in candidates_by_fit if all(a <= b for a, b in zip(exposure(keys), limit))]
+
+    def rating(keys):
+      return (skill * score(m, keys) - spare * exposure(keys)[0]
+              + fit * sum(affinity(keys[i], team.strategy) for i in open_slots))
+
+    balanced = rng.choices(options, weights=[2 ** rating(keys) for keys in options])[0]
+  if team.safe or not team.prefer_duplicates:
+    return balanced
+
+  def rank(i, key):
+    single = roster.count(key) == 1
+    rare = single and CARDS[key]["rarity"] in ("Legendary", "Mythic", "Unobtanium")
+    fit = affinity(key, team.strategy) if team.strategy in STRATEGIES else 0
+    return values[i][key] - 4 * single, -int(single), -int(rare), fit
+
+  def quality(keys):
+    return tuple(map(sum, zip(*(rank(i, k) for i, k in zip(open_slots, keys)))))
+
+  alternatives = []
+  for i in open_slots:
+    best = {}
+    for k in sorted(pools[i], key=lambda k: rank(i, k), reverse=True):
+      best.setdefault(family(k), k)
+      if len(best) == len(open_slots):
+        break
+    alternatives.append(best.values())
+  chosen = max((keys for keys in product(*alternatives) if distinct(keys)), key=quality)
+  _, singles, rare, _ = quality(chosen)
+  _, previous, valuable, _ = quality([balanced[i] for i in open_slots])
+  if singles < previous or rare < valuable or (singles, rare) == (previous, valuable):
+    return balanced
+  for i, key in zip(open_slots, chosen):
+    crew[i] = key
+  return tuple(crew)
 
 
 def prefer_spares(roster, mission, open_slots, selected, options):
@@ -269,7 +363,10 @@ def casualty_rates(difficulty, risks=RISK):
 
 
 def loss_probability(team):
-  return deployment_loss_probability(team.mission, team.crew, team.lock, odds(team))
+  base = deployment_loss_probability(team.mission, team.crew, team.lock, odds(team))
+  if any(team.crew) and team.lock is None and team.mission["difficulty"] < 2:
+    return base + .03
+  return base
 
 
 def deployment_loss_probability(mission, crew, lock, success_odds, *, rates=None):
@@ -290,12 +387,14 @@ def saved_rates(snapshot):
   return casualty_rates(snapshot["mission"]["difficulty"], LEGACY_RISK)
 
 
-def bonus_holo(mission, crew, owned, rng, *, missing_weight=3):
+def bonus_holo(mission, crew, owned, rng, *, missing_weight=3, fx=None):
   group = {family(k) for k in crew}
   recruits = RECRUITS[mission["discipline"]]
   pools = [[k for k in recruits[rank] if family(k) not in group] for rank in RARITIES[1:]]
   pool = rng.choices(pools, weights=[w if keys else 0 for keys, w in zip(pools, WEIGHTS)])[0]
-  return rng.choices(pool, weights=[1 if k in owned else missing_weight for k in pool])[0]
+  weights = (effects.identity_weights(fx, pool, owned, family) if fx
+             else [1 if k in owned else missing_weight for k in pool])
+  return rng.choices(pool, weights=weights)[0]
 
 
 def test_fates(snapshot, rng, overrides):
@@ -324,10 +423,18 @@ def test_fates(snapshot, rng, overrides):
 def resolve(snapshot, owned, rng=random, overrides=None):
   """Determine the final outcome before rolling any rewards."""
   decision = snapshot["checkpoint"]
-  interactions.apply(decision)
-  grade, provisional, lost, rescued = test_fates(snapshot, rng, overrides) if overrides else cp.fates(snapshot, rng)
+  fx = effects.Effects(snapshot) if cp.has_effects(snapshot) else None
+  if fx:
+    grade, provisional, lost, rescued = effects.fates(snapshot, fx, rng, overrides)
+  else:
+    interactions.apply(decision)
+    grade, provisional, lost, rescued = test_fates(snapshot, rng, overrides) if overrides else cp.fates(snapshot, rng)
   result = dict(outcome=grade, provisional=provisional, lost=lost, rescued=rescued, injured=[],
                 buffers=0, universal=0, badge=False, holo=None, crystals=0)
+  if fx:
+    fx.save(result)
+    if rescued is not None:
+      result["rescue_effect"] = fx.rescue
   if grade == "lethal":
     if snapshot["mission"]["difficulty"] != 0 and rng.random() < .33:
       result["universal"] = 1
@@ -338,10 +445,23 @@ def resolve(snapshot, owned, rng=random, overrides=None):
   rates = {"success": (.045, .064, .075), "failure": (.12, .14, .17)}
   chance = rates.get(grade, (0, 0, 0))[snapshot["mission"]["difficulty"]]
   chance *= .65 * (.70, 1, 1.30)[decision["choice"]]
+  if fx and grade in rates:
+    chance += .03 * (fx.factor("delayed_treatment") - fx.factor("preventive_medicine"))
+    fx.mark("delayed_treatment", "preventive_medicine")
   injured = grade == "catastrophic" or injury.random() < chance
-  if (overrides or {}).get("injury", injured):
+  if fx and "emergency_treatment" in fx.used:
+    result["injured"] = [rescued]
+  elif (overrides or {}).get("injury", injured):
     result["injured"] = [injury.choice([i for i in range(3) if i not in lost])]
-  checkpoint_rewards(snapshot, result, owned, rng)
+  if fx:
+    if (not overrides and grade == "success" and not lost and not result["injured"]
+        and fx.roll("promising_results", .045)):
+      result["outcome"] = "exceptional"
+      fx.mark("promising_results")
+    effects.recovery(snapshot, result, fx, rng, REST_HOURS, INJURY_HOURS)
+  checkpoint_rewards(snapshot, result, owned, rng, fx)
+  if fx:
+    fx.save(result)
   if overrides and "recruitment" in overrides:
     if not overrides["recruitment"]:
       result["holo"] = None
@@ -355,7 +475,7 @@ def payout_quantity(count):
   return (6 * count + 4) // 5
 
 
-def checkpoint_rewards(snapshot, result, owned, rng):
+def checkpoint_rewards(snapshot, result, owned, rng, fx=None):
   """Roll checkpoint rewards. Settlement checks the minimum after attempting the badge grant."""
   mission = snapshot["mission"]
   d = mission["difficulty"]
@@ -365,6 +485,13 @@ def checkpoint_rewards(snapshot, result, owned, rng):
   chance = UUU_CHANCES[grade][route][d]
   result["universal"] = int(d != 0 and rng.random() < chance)
   if grade not in ("success", "exceptional"):
+    rescue = {"failure": ("room_for_one_more", .018), "catastrophic": ("unexpected_opportunity", .012)}
+    if fx and grade in rescue and fx.roll(*rescue[grade]):
+      blocked = {family(k) for k in snapshot["crew"]}
+      pool = [k for k in RECRUITS[mission["discipline"]]["Common"] if family(k) not in blocked]
+      if pool:
+        result["holo"] = rng.choice(pool)
+        fx.mark(rescue[grade][0])
     return result
 
   factor = decision["reward_factors"][route]
@@ -376,19 +503,37 @@ def checkpoint_rewards(snapshot, result, owned, rng):
   crystals = (.85, .855, 1.098)[d]
   second = (.50, .696, 1.)[d]
 
-  def roll(chance):
-    return rng.random() < min(1, chance * factor)
+  def mod(key, branch=None):
+    if not fx or not fx.factor(key, branch):
+      return 0
+    fx.mark(key)
+    return fx.factor(key, branch)
 
+  material = factor + .04*mod("orderly_withdrawal") - .06*mod("cargo_limitations")
+  personnel = fx.recruitment_factor() if fx else factor
+  if fx:
+    fx.mark("open_invitation", "early_departure")
+    if fx.tradeoffs:
+      material -= .02*(mod("protective_measures") + mod("calculated_risk"))
   critical = d == 2
-  if roll(buffers):
+  tradeoff = mod("cargo_priority") - mod("personnel_priority")
+  if rng.random() < effects.clip(buffers*material + .035*(tradeoff - mod("excessive_overhead"))):
     result["buffers"] = 2 if critical else 1
-  result["badge"] = roll(badges)
+  badge_mod = mod("favorable_terms") - mod("disputed_claim") - mod("mistaken_identity", "materials")
+  result["badge"] = rng.random() < effects.clip(badges*material + .03*badge_mod)
   recruitment += .05 if extra else 0
-  if rng.random() < min(1, recruitment * factor):
-    result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng, missing_weight=4)
-  for _ in range(1 + extra):
-    if roll(crystals):
-      result["crystals"] += 1 + int(rng.random() < min(1., second))
+  recruit_mod = (mod("first_contact") - mod("translation_delay") - tradeoff - mod("mistaken_identity", "recruit")
+                 - mod("restricted_passage" if extra else "protocol_dispute"))
+  if result["buffers"]:
+    recruit_mod -= mod("conflicting_priorities")
+  if rng.random() < effects.clip(recruitment*personnel + .025*recruit_mod):
+    result["holo"] = bonus_holo(mission, snapshot["crew"], owned, rng, missing_weight=4, fx=fx)
+  for attempt in range(1 + extra):
+    penalty = mod("collateral_damage", "materials") + (mod("limited_capacity") if attempt else 0)
+    if grade == "success":
+      penalty += mod("sample_decay")
+    if rng.random() < effects.clip(crystals*material - .05*penalty):
+      result["crystals"] += 1 + int(rng.random() < effects.clip(second - .075*mod("unstable_sample")))
       if critical and rng.random() < .40:
         result["crystals"] += 1
   return result
@@ -401,7 +546,19 @@ def supplemental_recruit(snapshot, result, roster, rng):
   decision = snapshot["checkpoint"]
   size = sum(k in CARDS and CARDS[k]["rarity"] in BONUS and roster.count(k) > 0 for k in roster.copies)
   weight = 1 / (1 + (size / 180) ** 2)
-  if rng.random() >= .20 * weight * decision["reward_factors"][decision["choice"]]:
+  factor = decision["reward_factors"][decision["choice"]]
+  penalty = 0
+  if cp.has_effects(snapshot):
+    fx = effects.Effects(snapshot)
+    factor = fx.recruitment_factor()
+    penalty = .025*fx.factor("missed_introduction")
+    fx.used.update(result["applied"])
+    fx.mark("missed_introduction")
+    if result["outcome"] == "exceptional":
+      penalty += .025*fx.factor("unwelcome_attention")
+      fx.mark("unwelcome_attention")
+    fx.save(result)
+  if rng.random() >= .20 * weight * factor - penalty:
     return
   blocked = {family(k) for k in snapshot["crew"]}
   pool = RECRUITS[snapshot["mission"]["discipline"]]["Common"]

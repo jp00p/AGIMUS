@@ -1,15 +1,18 @@
 """Private offer and request editor with snapshot-based trade review."""
-from views.shared.notification_dms import send_notification
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 
 import discord
 
+from common.channel_utils import get_channel_id
 from queries import holodeck as db
 from rendering.holodeck import cards as art
 from services.holodeck.catalog import CARDS, name, rarity_label
 from views.shared.components import BadgeContainer
+from views.shared.notification_dms import send_notification
 from . import public as pub
 
 PRIMARY = discord.ButtonStyle.primary
@@ -90,6 +93,13 @@ async def add_side(panel, files, heading, rows, empty="", *, levels=None, grid_t
 
 def channel(i):
   from .hub import destination, BAZAAR
+  if not i.guild:
+    # A DM has no Member. Resolve the same guild and permissions used by server trades.
+    channel_id = get_channel_id(BAZAAR)
+    target = i.client.get_channel(channel_id) if channel_id else None
+    member = target.guild.get_member(i.user.id) if target else None
+    db.require(member, "Open Holo Trading on the server to review this offer.")
+    i = SimpleNamespace(guild=target.guild, user=member)
   target = destination(i, BAZAAR)
   db.require(target, f"Cannot announce trades in {pub.location(BAZAAR)}.")
   return target
@@ -149,7 +159,7 @@ async def receipts(i, sender, recipient, sides, title, url):
         await add_side(panel, files, heading, rows, levels={})
     panel.add_row(discord.ui.Button(label="Trade Announcement", url=url))
     try:
-      user = i.guild.get_member(int(owner)) or await i.client.fetch_user(int(owner))
+      user = i.client.get_user(int(owner)) or await i.client.fetch_user(int(owner))
       await send_notification(user, "trade_dms", view=pub.public(panel), files=files, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       logging.getLogger(__name__).warning("Could not deliver Holo receipt to %s", owner, exc_info=True)
@@ -344,20 +354,71 @@ async def offer_history(v):
             v.go("Older", replace(s, page=s.page+1), disabled=not older))
 
 
-async def notify_counter(i, sender, recipient, diff):
-  if recipient not in await db.trade_notifications(sender, recipient):
+async def offer_details(p, files, sides, viewer, other, sent, help_text, *, before=(), exclude=None):
+  """Render both sides from the viewer's perspective using the reviewed inventory snapshot."""
+  timers = [owner.recovery_until(line["key"]) for owner, side in zip((viewer, other) if sent else (other, viewer), sides)
+            for line in side if owner.recovery_until(line["key"])]
+  if timers:
+    help_text += f"\n-# Away Mission cooldowns carry over • {len(timers)} affected • Latest expiry <t:{max(timers)}:R>"
+  giver = viewer if sent else other
+  shared, separate = [], []
+  for entry in sides[0]:
+    key = entry["key"]
+    promised = giver.promised(key, exclude)
+    if promised.intersection(entry["ids"]):
+      shared.append(name(key))
+    elif promised and sent and exclude is None:
+      separate.append(name(key))
+  if shared:
+    help_text += ("\n\n⚠️ **Competing offers** • " + ", ".join(shared)
+                  + "\nThe first acceptance wins. Other offers stay open only if eligible copies of the same Variants remain.")
+  if separate:
+    help_text += ("\n\n⚠️ **Also offered elsewhere** • " + ", ".join(separate)
+                  + "\nSeparate copies are available for these Variants.")
+  p.add_text(help_text)
+  give, get = sides if sent else reversed(sides)
+  if before:
+    after = db.trade_quantities((give, get))
+    p.add_separator()
+    p.add_text("## What Changed\n" + changes(before, after))
+  reviewed_last = set()
+  for heading, side in (("You Give", give), ("You Receive", get)):
+    owner = viewer if heading == "You Give" else other
+    rows = [(e["key"], len(e["ids"]), warning(e, owner, exclude is not None and owner is giver)) for e in side]
+    if heading == "You Give":
+      reviewed_last = {key for key, _, note in rows if note}
+    await add_side(p, files, heading, rows, "Nothing", levels=owner.enhancements)
+  if reviewed_last:
+    p.add_notices("⚠️ Giving away your last copy clears its pinned positions. "
+                  "If it was your Prime, another owned Variant becomes Prime when available.")
+  return reviewed_last
+
+
+async def notify_offer(i, trade_id, sides, proposer, recipient, before=()):
+  """Send the recipient one snapshot after the offer or replacement commits."""
+  sender, owner = proposer.owner, recipient.owner
+  if owner not in await db.trade_notifications(sender, owner):
     return
+  noun = "Counter-Offer" if before else "Trade" if sides[1] else "Gift"
   panel = BadgeContainer(color=pub.GOLD)
-  pub.heading(panel, "New Holo Counter-Offer")
-  panel.add_text(f"<@{sender}> sent a counter-offer. The previous offer has been replaced.")
+  files = [pub.file(await art.render(art.banner, TITLE), "holo-trading-banner.png")]
+  pub.gallery(panel, TITLE, files[0].filename)
   panel.add_separator()
-  panel.add_text("## What Changed\n" + diff)
-  panel.add_notices("Open **Holodeck → Trading → Incoming Trades** on the server to respond.")
+  panel.add_text(f"# Incoming {noun} from <@{sender}>")
+  help_text = "Review the current offer before accepting or declining."
+  if before:
+    help_text = "This counter-offer replaces the previous offer. " + help_text
+  # The roster snapshots predate the new reservation, just like the draft review.
+  await offer_details(panel, files, sides, recipient, proposer, False, help_text, before=before)
+  if 0 < trade_id <= 0xFFFFFFFF:
+    panel.add_row(pub.ReviewOffer(trade_id))
+  else:
+    panel.add_notices("Open **Holodeck → Trading → Incoming Trades** on the server to respond.")
   try:
-    user = i.guild.get_member(int(recipient)) or await i.client.fetch_user(int(recipient))
-    await send_notification(user, "trade_dms", view=pub.public(panel))
+    user = i.client.get_user(int(owner)) or await i.client.fetch_user(int(owner))
+    await send_notification(user, "trade_dms", view=pub.public(panel), files=files)
   except discord.HTTPException:
-    logging.getLogger(__name__).warning("Could not deliver Holo counter-offer to %s", recipient, exc_info=True)
+    logging.getLogger(__name__).warning("Could not deliver incoming Holo offer to %s", owner, exc_info=True)
 
 
 async def draft(v):
@@ -439,11 +500,12 @@ async def quantity(v):
   p.add_text(f"Select the total number of copies to include in your {s.side}.")
   p.add_separator()
   quantity_text = (f"### {name(s.key)}\n`{rarity_label(CARDS[s.key]['rarity'])}` • **Available:** `{count}`"
-                   f" • **Currently in Draft:** `{items.get(s.key, 0)}`\n-# {CARDS[s.key]['traits']}")
+                   f" • **Currently in Draft:** `{items.get(s.key, 0)}`")
   p.add_text(quantity_text)
   p.add_separator()
-  owner = v.i.guild.get_member(int(d.partner)) if s.side == "request" else v.i.user
+  owner = channel(v.i).guild.get_member(int(d.partner)) if s.side == "request" else v.i.user
   await v.picture(name(s.key), art.single, s.key, await art.owner_plate(owner))
+  p.add_notices(f"### Traits\n-# {CARDS[s.key]['traits']}")
   p.add_separator()
 
   replacing = s.key not in items and len(items) >= db.MAX_VARIANTS
@@ -525,6 +587,8 @@ async def review(v):
   else:
     current = next((t for t in await db.trades(v.actor) if str(t["id"]) == s.key), None)
     db.require(current, "That trade is no longer active.")
+    if s.mode == "incoming_dm":
+      db.require(current["recipient"] == v.actor, "This offer is unavailable.")
     previous = await db.previous_offer(current)
     sender, recipient = current["sender"], current["recipient"]
     sides = json.loads(current["terms"])
@@ -567,63 +631,38 @@ async def review(v):
     help_text += f" Only the completed trade posts in {target.mention}."
   elif d or not sent:
     help_text += f"\n\n-# Trade announcements post in {target.mention}."
-  timers = [owner.recovery_until(line["key"]) for owner, side in zip((v.r, other) if sent else (other, v.r), sides)
-            for line in side if owner.recovery_until(line["key"])]
-  if timers:
-    help_text += f"\n-# Away Mission cooldowns carry over • {len(timers)} affected • Latest expiry <t:{max(timers)}:R>"
-  giver = v.r if sent else other
-  exclude = None if d else current["id"]
-  shared, separate = [], []
-  for entry in sides[0]:
-    key = entry["key"]
-    promised = giver.promised(key, exclude)
-    if promised.intersection(entry["ids"]):
-      shared.append(name(key))
-    elif promised and d:
-      separate.append(name(key))
-  if shared:
-    help_text += ("\n\n⚠️ **Competing offers** • " + ", ".join(shared)
-                  + "\nThe first acceptance wins. Other offers stay open only if eligible copies of the same Variants remain.")
-  if separate:
-    help_text += ("\n\n⚠️ **Also offered elsewhere** • " + ", ".join(separate)
-                  + "\nSeparate copies are available for these Variants.")
-  p.add_text(help_text)
-  give, get = sides if sent else reversed(sides)
-  if previous or (d and d.previous):
-    before = d.original if d else perspective(previous, v.actor)
-    after = db.trade_quantities((give, get))
-    p.add_separator()
-    p.add_text("## What Changed\n" + changes(before, after))
-  reviewed_last = set()
-  for heading, side in (("You Give", give), ("You Receive", get)):
-    owner = v.r if heading == "You Give" else other
-    rows = [(e["key"], len(e["ids"]), warning(e, owner, not d and owner.owner == sender)) for e in side]
-    if heading == "You Give":
-      reviewed_last = {key for key, _, note in rows if note}
-    await add_side(p, v.files, heading, rows, "Nothing", levels=owner.enhancements)
-  if reviewed_last:
-    p.add_notices("⚠️ Giving away your last copy clears its pinned positions. "
-                  "If it was your Prime, another owned Variant becomes Prime when available.")
+  before = d.original if d else perspective(previous, v.actor) if previous else ()
+  reviewed_last = await offer_details(p, v.files, sides, v.r, other, sent, help_text,
+                                      before=before, exclude=None if d else current["id"])
 
   async def send(i):
     channel(i)
     if d.previous:
       new_id = await db.send_counter(sender, recipient, d.previous, d.offer, d.request, sides)
-      await notify_counter(i, sender, recipient, changes(d.original[::-1], (d.request, d.offer)))
-      parent = s.ancestor("trade")
-      return parent.child("pending", key=str(new_id)), "Counter-offer sent."
-    await db.send_trade(sender, recipient, d.offer, d.request, sides)
-    return await announce(i, sender, recipient, sides, "Holo Gift Offered" if gift else "Holo Trade Offered", True)
+      await notify_offer(i, new_id, sides, v.r, other, d.original[::-1])
+      if not i.guild:
+        from .hub import Screen
+        return Screen("pending", key=str(new_id)), "Counter-offer sent."
+      return s.ancestor("trade").child("pending", key=str(new_id)), "Counter-offer sent."
+    new_id = await db.send_trade(sender, recipient, d.offer, d.request, sides)
+    title = "Holo Gift Offered" if gift else "Holo Trade Offered"
+    result, _ = await asyncio.gather(
+      announce(i, sender, recipient, sides, title, True),
+      notify_offer(i, new_id, sides, v.r, other),
+    )
+    return result
 
   def decide(action):
     async def resolve(i):
       channel(i)
       reason = await db.decide(v.actor, current, action, reviewed_last=reviewed_last)
-      if reason:
-        return s.ancestor("trade"), f"**{noun} Cancelled** • {reason}"
-      if action == "accepted":
+      if not reason and action == "accepted":
         return await announce(i, sender, recipient, sides, "Holo Gift Complete!" if gift else "Holo Trade Complete!")
-      return s.ancestor("trade"), f"{noun} {action}."
+      notice = f"**{noun} Cancelled** • {reason}" if reason else f"{noun} {action}."
+      if not i.guild:
+        from .hub import Screen
+        return Screen("receipt", receipt_title="Holo Trading", receipt_text=notice), ""
+      return s.ancestor("trade"), notice
     return resolve
 
   if d:

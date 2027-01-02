@@ -413,14 +413,14 @@
     "title": "The Long Afternoon",
     "meta": "Routine • Science",
     "opening": "Two hours after sunset, the children of Harra Valley were still playing in the shadow of the schoolhouse. Their parents had spent the last hour moving trays of seedlings into it.\n\n@A asked the growers how long they had. The oldest grower tipped a seedling out of its pot. The fine roots had already turned brown. \"Twenty minutes, at most. That's next year's crop out there.\"\n\nThe real sun had set on time. The second sun above the ridge was an orbital mirror, built to warm the valley through the last frosts of spring. Tonight it had failed to close.\n\nFrom the Away Team's maintenance shuttle, @B could see a kink in the shutter track. The mirror was still tracking the fields perfectly. If they cut power, the mirror would drift and sweep the full glare across the village.\n\n@C checked the orbit. Forty minutes until the mirror passed into the planet's shadow. Twice as long as the seedlings had.",
-    "recruit": "At the schoolhouse, visiting instructor @R showed the team a small mirror the children had built. A spring snapped its shutter closed whenever the timer failed. With a dozen more valleys using the old design, @R joined the Away Team and brought the model home to Starfleet for testing.",
+    "recruit": "At the schoolhouse, visiting instructor @R showed the team a small mirror the children had built as a class project. It used the same technology as its orbital counterpart. A spring snapped its shutter closed whenever the timer failed. With a dozen more valleys using the old design, @R joined the Away Team and brought the model home to Starfleet for testing.",
     "paths": [
       {
         "name": "Shade the seed beds.",
         "body": "@A called the valley and asked for every roll of shade cloth the growers could find. From orbit, @B marked the hottest fields on a map and sent it to the crews below.",
         "ends": [
           "The growers finished with two minutes to spare. When the mirror went dark, @C straightened the shutter track. The next evening the oldest grower called to show the team a tray of seedlings standing upright again.",
-          "The last screen went up just before the leaves began to curl. The screens held until the mirror slipped into shadow. For the first time that night the children could see the stars.",
+          "The last screen went up just before the leaves began to curl. The screens held until the mirror slipped into shadow. For the first time that night the children could see the fireflies among the fields.",
           "The growers saved the seed beds, but there was no cloth left for the grain terraces. At last light the valley had enough to plant and very little left to eat.",
           "A gust tore the cloth from its pegs. By the time the mirror entered shadow, every seedling in the nursery had wilted beyond saving."
         ],
@@ -2220,7 +2220,7 @@
     "meta": "Priority • Science",
     "brief": "Free a family caught in a time loop.",
     "log": "A courier bound for Kelan is sending the same distress call every twenty seconds. So far we've answered it six times.",
-    "opening": "\"Starfleet, my engines are at full power. Why aren't we moving?\"\n\n\"Mum, can I have a spoon?\"\n\n\"Use your fingers, love.\"\n\nOn the shuttle screen, the pilot's son dipped a finger into a jam jar. A red streak down his shirt. A flash of blue light.\n\nThe shirt was spotless.\n\n\"Starfleet, my engines are at full power...\"\n\nA shimmering distortion surrounded the courier. The rescue shuttle lay just outside it.\n\n\"I'm detecting chronitons. That distortion is a temporal anomaly,\" said @B. \"Each flash resets everything inside. They won't remember us.\"\n\nWith each flash a gap opened behind the courier. Each time it closed a little sooner.\n\n@A hailed the pilot. \"Turn around!\"\n\n\"Who is this?\"\n\nBlue light.\n\n@C checked the communications log. \"We could give her the heading in our distress transponder's automatic reply.\"\n\n\"Or turn her with the tractor beam,\" @B suggested. \"If the gap closes on the beam, we're going in too.\"\n\nThe distortion blocked transport. To get a lock on both of them, the shuttle would have to fly nose first into the gap.",
+    "opening": "\"Starfleet, my engines are at full power. Why aren't we moving?\"\n\n\"Mum, can I have a spoon?\"\n\n\"Try a biscuit, love.\"\n\nOn the shuttle screen, the pilot's son dipped a biscuit into the jam jar. It snapped. A blob of jam landed on his shirt. A flash of blue light.\n\nThe shirt was spotless.\n\n\"Starfleet, my engines are at full power...\"\n\nA shimmering distortion surrounded the courier. The rescue shuttle lay just outside it.\n\n\"I'm detecting chronitons. That distortion is a temporal anomaly,\" said @B. \"Each flash resets everything inside. They won't remember us.\"\n\nWith each flash a gap opened behind the courier. Each time it closed a little sooner.\n\n@A hailed the pilot. \"Turn around!\"\n\n\"Who is this?\"\n\nBlue light.\n\n@C checked the communications log. \"We could give her the heading in our distress transponder's automatic reply.\"\n\n\"Or turn her with the tractor beam,\" @B suggested. \"If the gap closes on the beam, we're going in too.\"\n\nThe distortion blocked transport. To get a lock on both of them, the shuttle would have to fly nose first into the gap.",
     "recruit": "At Kelan, @R joined the away team to chart a route around the anomaly for the next courier.",
     "paths": [
       {
@@ -2231,7 +2231,7 @@
         "hurt": "Shrapnel injured @I.",
         "ends": [
           "The pilot turned with four seconds to spare. On her way out she switched on her own beacon. Its signal traced the whole moving gap.\n\nBy dinner every courier on the route had a map of the anomaly. The boy had a spoon. His mother had jam in her hair.",
-          "The courier shot through the gap. The boy looked at his fingers. \"Mum, did I miss something?\"\n\nHis mother listened to the recordings of herself telling him to use his fingers. \"Apparently I owe you the whole jar.\"",
+          "The courier shot through the gap. The boy held up half a biscuit. \"Mum, can I have a spoon now?\"\n\nHis mother played back the distress calls. He'd asked for a spoon in every one.\n\n\"Love, you can have the whole cutlery drawer.\"",
           "The pilot made the turn. The gap closed on the engine compartment and tore it away. The cockpit spun free.\n\nA patrol took mother and son home. The pilot sold her route to pay for a new engine.",
           "The gap sealed before the courier could turn. The distress call started over. On the screen the pilot and her son were still alive, still twenty seconds from the same closed door.\n\nKelan put a permanent watch on the channel. A year later the pilot was still asking for help."
         ],
@@ -3373,7 +3373,7 @@
     "place": "Velis • Auction Exchange",
     "brief": "Recover a clinic's shipment of antitoxin before the auction closes.",
     "log": "We've come to bid on a shipment Starfleet already paid for. The auctioneer has offered us a discount on the catalog.",
-    "opening": "\"Lot nine. Forty doses of K'karee antitoxin. Any opening bids?\"\n\n\"Those are mine,\" said a doctor on the wall screen.\n\n\"An assertion of ownership. Do I hear money?\"\n\n@A stopped the bidding with a formal protest. The freight company had gone bankrupt with the medicine in transit. Under Velis law the highest bidder got everything in the cold room, including the refrigeration debt.\n\n@C noticed frost creeping up the auctioneer's microphone. Downstairs the coolant tank was leaking. At the clinic forty patients were already showing signs of venom poisoning.\n\nThe auctioneer gave @B three options before he evacuated to the security office. File a claim from the booth and wait for a judge. Buy the debt at the cashier's window beside the leak. Or enter the cold room and take the shipment under an emergency exemption.\n\n\"If you break the seal,\" he added, \"you assume responsibility for every other lot in there.\"",
+    "opening": "\"Lot nine. Forty doses of K'karee antitoxin. Any opening bids?\"\n\n\"Those are mine,\" said a doctor on the wall screen.\n\n\"An assertion of ownership. Do I hear money?\"\n\n@A stopped the bidding with a formal protest. The freight company had gone bankrupt with the medicine in transit. Under Velis law the highest bidder got everything in the cold room, including the refrigeration debt.\n\n@C noticed frost creeping up the foot of the auctioneer's podium. Downstairs the coolant tank was leaking. At the clinic forty patients were already showing signs of venom poisoning.\n\nThe auctioneer gave @B three options before he evacuated to the security office. File a claim from the booth and wait for a judge. Buy the debt at the cashier's window beside the leak. Or enter the cold room and take the shipment under an emergency exemption.\n\n\"If you break the seal,\" he added, \"you assume responsibility for every other lot in there.\"",
     "recruit": "After the delivery, @R left the clinic with the away team to check the manifests of the company's remaining warehouses.",
     "paths": [
       {
@@ -4205,8 +4205,8 @@
     "title": "The Memory Of Water",
     "place": "Ossa • Lake District",
     "brief": "Restore the memories of a town whose residents woke up unable to recognize each other.",
-    "log": "The mayor asked me to find her husband. He was standing beside her, holding a photograph of the two of them. Neither could say who took it.",
-    "opening": "\"I know how to repair this,\" the mayor said, turning a water pump over on the clinic table. \"I know I hate the color. Why did I buy it?\"\n\nSomeone had painted two names inside a heart on the handle.\n\n@C traced every case to a newly tapped lake beneath an abandoned Betazoid settlement. In the pump house @A played a recording from the settlers' computer. A woman sat beside the lake.\n\n\"When my father started forgetting us, he asked if we could keep his memories somewhere for him.\"\n\nShe dipped a hand in the lake. A scanner displayed the same neural patterns in her brain and in a colony of microorganisms in the water.\n\n@B paused the recording. \"The transfer works both ways. The new pump stirred up the colony. Everyone who drank the water this morning gave it a lifetime of memories.\"\n\nThe organisms were still in the pipes. At sundown the automatic irrigation cycle would scatter them over the fields. The control panel had been recently worked on, and no one remembered how to put it back together.\n\nThe mayor authorized the team to use the settlers' reader. It could match memories to saliva on individual cups. Or, they could jury rig the clinic's neural scanner to treat a whole group at once. It had been developed for individual use for the occasional emergency, not for restoring an entire town.\n\n\"Who decides which memories are mine?\" her husband asked.",
+    "log": "The mayor asked me to find her husband. He was across the square, holding a photograph of the two of them. Neither could say who took it.",
+    "opening": "\"I know how to repair this,\" the mayor said, turning a water pump over on the clinic table. \"I know I hate the color. Why did I buy it?\"\n\nSomeone had painted two names inside a heart on the handle.\n\n@C traced every case to a newly tapped lake beneath an abandoned Betazoid settlement. In the pump house @A played a recording from the settlers' computer. A woman sat beside the lake.\n\n\"When my father started forgetting us, he asked if we could keep his memories somewhere for him.\"\n\nShe waved a hand over the lake. A scanner displayed the same neural patterns in her brain and in a colony of microorganisms in the water.\n\n@B paused the recording. \"The transfer works both ways. The new pump stirred up the colony. Everyone who drank the water this morning gave it a lifetime of memories.\"\n\nThe organisms were still in the pipes. At sundown the automatic irrigation cycle would scatter them over the fields. The control panel had been recently worked on, and no one remembered how to put it back together.\n\nThe mayor authorized the team to use the settlers' reader. It could match memories to saliva on individual cups. Or, they could jury rig the clinic's neural scanner to treat a whole group at once. It had been developed for individual use for the occasional emergency, not for restoring an entire town.\n\n\"Who decides which memories are mine?\" her husband asked.",
     "recruit": "At the clinic, @R recognized the lake on an old irrigation plan and joined the away team to check the farms downstream.",
     "paths": [
       {
@@ -4801,22 +4801,22 @@
     "place": "Rala • Defense Grid Control",
     "brief": "Stop an orbital defense grid from firing on the cities below.",
     "log": "I've been following a red dot across the capital on a tactical display. Every time it stops, a satellite fires. The dot has just pulled over to let an ambulance pass.",
-    "opening": "\"It's a bus,\" said @C.\n\nThe controller enlarged the street view. Passengers poured out of the bus as a column of fire struck the empty road behind it.\n\nThe automated grid had spent years listening for the landing signal of an enemy invasion force. After the armistice, a surplus dealer sold the transit authority a warehouse full of the enemy's transponders. The city had switched them on this morning. Every bus within 50 kilometers now carried one.\n\n@A ordered the drivers to shut down. The dots stayed red. Each transponder had its own battery. Grid control needed a full minute of uninterrupted contact with all the satellites to shut them down. Each new target broke the connection.\n\n\"We can send the buses into the empty quarries outside the towns,\" said the controller. \"They'll follow the depot signal without drivers.\"\n\n@B could also flood the network with false targets over the ocean. Or the team could turn on the original military transmitter here in the bunker. Its priority signal would draw every satellite while the controller entered a shutdown code.\n\nA red dot stopped directly above the bunker. The morning shift had arrived.\n\n\"Get that bus moving,\" said @A.",
+    "opening": "\"It's a transport,\" said @C.\n\nThe controller enlarged the street view. Passengers poured out of the transport as a column of fire struck the empty road behind it.\n\nThe automated grid had spent years listening for the landing signal of an enemy invasion force. After the armistice, a surplus dealer sold the transit authority a warehouse full of the enemy's transponders. The city had switched them on this morning. Every transport within 50 kilometers now carried one.\n\n@A ordered the drivers to shut down. The dots stayed red. Each transponder had its own battery. Grid control needed a full minute of uninterrupted contact with all the satellites to shut them down. Each new target broke the connection.\n\n\"We can send the transports into the empty quarries outside the towns,\" said the controller. \"They'll follow the depot signal without drivers.\"\n\n@B could also flood the network with false targets over the ocean. Or the team could turn on the original military transmitter here in the bunker. Its priority signal would draw every satellite while the controller entered a shutdown code.\n\nA red dot stopped directly above the bunker. The morning shift had arrived.\n\n\"Get that transport moving,\" said @A.",
     "recruit": "The dispatcher, @R, joined the away team to track down the company that sold the transponders.",
     "paths": [
       {
-        "name": "Divert the empty buses to the quarries.",
-        "body": "@C checked the passenger counters. @B shifted each depot signal out of town. @A asked the controller why one bus was still at the hospital.\n\n\"The driver went back for somebody.\"",
+        "name": "Divert the empty transports to the quarries.",
+        "body": "@C checked the passenger counters. @B shifted each depot signal out of town. @A asked the controller why one transport was still at the hospital.\n\n\"The driver went back for somebody.\"",
         "incident": "A strike on the road above shook the bunker.",
         "death": "Falling concrete killed @D.",
         "hurt": "Dust and debris injured @I.",
         "ends": [
-          "The driver got the last patient inside. With every bus parked in a quarry, the grid held its targets long enough to accept the shutdown code. The dispatcher saved the entire fleet.\n\nBy noon the hospital driver was back at work with a paper route number taped to the windshield.",
-          "Every bus cleared the city limits before the satellites fired again. The last red dot went dark in a quarry.\n\nThe hospital driver walked back to work the next morning.",
-          "Three buses stalled on a bridge. The controller cleared the traffic before the satellites destroyed the crossing.\n\nTwo halves of the capital woke to the sound of ferries.",
-          "The depot signals failed. The buses turned back toward their usual stops and a line of impacts followed them home.\n\nThe controller had to use the old street map to show rescuers where the streets had been."
+          "The driver got the last patient inside. With every transport parked in a quarry, the grid held its targets long enough to accept the shutdown code. The dispatcher saved the entire fleet.\n\nBy noon the hospital driver was back at work with a paper route number taped to the windshield.",
+          "Every transport cleared the city limits before the satellites fired again. The last red dot went dark in a quarry.\n\nThe hospital driver walked back to work the next morning.",
+          "Three transports stalled on a bridge. The controller cleared the traffic before the satellites destroyed the crossing.\n\nTwo halves of the capital woke to the sound of ferries.",
+          "The depot signals failed. The transports turned back toward their usual stops and a line of impacts followed them home.\n\nThe controller had to use the old street map to show rescuers where the streets had been."
         ],
-        "lethalDisaster": "A strike above the bunker brought down the ceiling over the away team. The controller called for help from the adjoining room. The rescuers recovered three bodies.\n\nThe diversion signal kept repeating until every bus was outside the city.",
+        "lethalDisaster": "A strike above the bunker brought down the ceiling over the away team. The controller called for help from the adjoining room. The rescuers recovered three bodies.\n\nThe diversion signal kept repeating until every transport was outside the city.",
         "lossEpilogues": [
           "",
           "The hospital driver brought the recovery crew back to the bunker.",
@@ -4839,10 +4839,10 @@
         "ends": [
           "The satellites held their aim on the decoys for a full minute. Their response exposed a maintenance frequency that let the controller shut them down and recover every transponder intact.\n\nThe evidence won the cities a full refund plus damages to buy a new transportation fleet.",
           "The satellites drained their power cells firing into empty water. Technicians removed every battery before the grid could recharge.\n\nThe weather office recorded a remarkably straight line of thunderstorms.",
-          "Half the grid followed the decoys. The rest destroyed the bus depots after the passengers escaped.\n\nThe city put every available freight vehicle on the morning run.",
+          "Half the grid followed the decoys. The rest destroyed the transport depots after the passengers escaped.\n\nThe city put every available freight vehicle on the morning run.",
           "The satellites identified the decoys as interference and fired on every weather station along the coast.\n\nThe next storm arrived without warning."
         ],
-        "lethalDisaster": "A direct hit destroyed the array control room. The weather office confirmed the loss of all three operators.\n\nThe last set of false targets drew the grid offshore long enough to disarm the buses.",
+        "lethalDisaster": "A direct hit destroyed the array control room. The weather office confirmed the loss of all three operators.\n\nThe last set of false targets drew the grid offshore long enough to disarm the transports.",
         "lossEpilogues": [
           "",
           "The weather office gave the investigators a recording of the strike that hit the array.",
@@ -4863,8 +4863,8 @@
         "death": "A steel door killed @D.",
         "hurt": "A broken hinge injured @I.",
         "ends": [
-          "The grid accepted the code and returned the location of every dormant targeting device on the planet.\n\nThe transit authority canceled a second order. This one was for school buses.",
-          "The controller got the full minute and shut down the grid as it prepared a second shot.\n\nOn the tactical display the last red dot turned into a small blue square marked \"Bus Stop.\"",
+          "The grid accepted the code and returned the location of every dormant targeting device on the planet.\n\nThe transit authority canceled a second order. This one was for school transports.",
+          "The controller got the full minute and shut down the grid as it prepared a second shot.\n\nOn the tactical display the last red dot turned into a small blue square marked \"Transport Stop.\"",
           "Two satellites ignored the code. They exhausted their charges on the bunker, destroying the city's emergency power reserve.\n\nThe hospitals ran on portable generators for a month.",
           "The code failed. The transmitter burned out under sustained fire and the grid went back to hunting.\n\nThe controller emerged from the tunnel to find the city burning."
         ],
@@ -5121,7 +5121,7 @@
     "place": "Leth • First Contact Pavilion",
     "brief": "Establish peaceful contact with the people who rescued a Federation pilot.",
     "log": "Our missing pilot is alive. Her rescuers have given her a room, a change of clothes and a small brass instrument. She says the last time she thanked them they shot it out of her hand.",
-    "opening": "On the pavilion steps the pilot showed @C a second instrument. \"They brought me another one. I think they're trying to be polite.\"\n\nA Lethan elder approached and held out an open palm. @A switched off the universal translator. The Lethan relaxed.\n\nAcross the square two Lethans seemed to be arguing in a rapid series of hand signs. One made a low sound with their throat. Every adult in sight reached for a weapon. The pilot turned the volume on her combadge all the way down.\n\n\"Voices are a threat,\" the pilot wrote on a padd. \"That much I've figured out.\"\n\n@B examined the instrument. A thin metal tongue vibrated against the wrist of whoever held it. There was no mouthpiece. The elder wore a matching instrument. When the pilot squeezed hers, the elder looked down.\n\nThe elder placed a drawing stick at the pilot's feet and waited. The team could draw a greeting in the sand, try exchanging vibrations through the instrument, or walk into the square unarmed and repeat the open palm sign. The pilot wrote another warning and underlined the last word. \"They only do that to strangers.\"",
+    "opening": "On the pavilion steps the pilot showed @C a second instrument. \"They brought me another one. I think they're trying to be polite.\"\n\nA Lethan elder approached and held out an open palm. @A switched off the universal translator. The Lethan relaxed.\n\nAcross the square two Lethans seemed to be arguing in a rapid series of hand signs. One made a low sound with their throat. Every adult in sight reached for a weapon. The pilot turned the volume on her combadge all the way down.\n\n\"Voices are a threat,\" the pilot wrote on a padd. \"That much I've figured out.\"\n\n@B examined the instrument. A thin metal pedal vibrated against the wrist of whoever held it. There was no mouthpiece. The elder wore a matching instrument. When the pilot squeezed hers, the elder looked down.\n\nThe elder placed a drawing stick at the pilot's feet and waited. The team could draw a greeting in the sand, try exchanging vibrations through the instrument, or walk into the square unarmed and repeat the open palm sign. The pilot wrote another warning and underlined the last word. \"They only do that to strangers.\"",
     "recruit": "Watching from the shuttle, @R had kept a careful record of the signs. The pilot asked @R to join the away team and help translate the rest.",
     "paths": [
       {
@@ -5152,7 +5152,7 @@
       },
       {
         "name": "Tap a reply on the pilot's instrument.",
-        "body": "@B tapped the metal tongue twice. The elder pressed the other instrument to one wrist. @C set a tricorder against the brass to record the reply.\n\n@A recognized the intervals. Three short, three long, three short.",
+        "body": "@B tapped the metal pedal twice. The elder pressed the other instrument to one wrist. @C set a tricorder against the brass to record the reply.\n\n@A recognized the intervals. Three short, three long, three short.",
         "incident": "A high note escaped the casing. A guard fired at close range.",
         "death": "The discharge killed @D.",
         "hurt": "The pulse injured @I.",
@@ -5160,7 +5160,7 @@
           "The elder had learned the pilot's distress signal by heart. The Lethans taught the team a silent reply and supplied a device that could send it through a shuttle hull.\n\nThe first message the pilot sent without help was \"Thank you.\"",
           "The two instruments carried a conversation the translator could finally follow. The Lethans offered the pilot safe passage and asked for a second meeting.\n\nThe pilot asked the question that had bothered her all week. \"May I keep this one?\"",
           "The team learned the pattern for safe passage but accidentally accepted an obligation to leave immediately.\n\nA brass instrument arrived at the border a month later, still tapping out a question.",
-          "The metal tongue cracked. The resulting vibration summoned the city guard and the Lethans confined the pilot to the pavilion.\n\nStarfleet received the two pieces in separate boxes."
+          "The metal pedal cracked. The resulting vibration summoned the city guard and the Lethans confined the pilot to the pavilion.\n\nStarfleet received the two pieces in separate boxes."
         ],
         "lethalDisaster": "The guards fired together. The pilot recorded the deaths of the three officers on her padd.\n\nThrough the instrument she felt the same short pattern repeated by every guard. Months later she learned it meant \"Cease fire.\"",
         "lossEpilogues": [

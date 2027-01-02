@@ -204,6 +204,29 @@ class ManageHolo(discord.ui.Button):
     await choose_result(interaction, wishlist=False)
 
 
+class ReviewOffer(discord.ui.Button):
+  """Open the original offer in a fresh private review, including after a restart."""
+  def __init__(self, trade_id=None):
+    super().__init__(label="Review Offer", style=discord.ButtonStyle.primary,
+                     custom_id="agimus:holodeck:review_offer", id=trade_id)
+
+  async def callback(self, interaction):
+    from .hub import Hub, Screen
+
+    await interaction.response.defer(ephemeral=True, invisible=False)
+    control = interaction.message.get_component(self.custom_id)
+    try:
+      db.require(interaction.guild_id is None and control and control.id, "Open Holo Trading to check your offers.")
+      view = await Hub(interaction, Screen("pending", key=str(control.id), mode="incoming_dm")).build()
+    except TradeConflict as error:
+      panel = BadgeContainer(color=GOLD)
+      heading(panel, "Offer Unavailable")
+      panel.add_text(str(error))
+      await interaction.edit_original_response(view=public(panel))
+      return
+    await view.display(interaction)
+
+
 class OpenCheckpoint(discord.ui.Button):
   def __init__(self):
     super().__init__(label="Mission Checkpoint", style=discord.ButtonStyle.primary,
@@ -216,8 +239,17 @@ class OpenCheckpoint(discord.ui.Button):
     await view.display(interaction)
 
 
+def browse_label(characters):
+  return "🔘 Viewing Characters" if characters else "🔘 Viewing Variants"
+
+
+def story_label(concise):
+  return "🔘 Displaying • Concise" if concise else "🔘 Displaying • Full"
+
+
 def report_label(action):
-  return f"🔘 {action}" if action in ("Full", "Concise") else action
+  # Persistent report IDs encode the destination. Display the mode currently on screen.
+  return story_label(action == "Full") if action in ("Full", "Concise") else action
 
 
 class ReportControl(discord.ui.Button):
@@ -280,7 +312,7 @@ def persistent_controls():
                                  *(discord.ui.ActionRow(VariantGrids([discord.SelectOption(label="Grid", value="00000")],
                                                                       wishlist=True, characters=characters))
                                    for characters in (True, False)),
-                                 discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True), OpenCheckpoint()), timeout=None)
+                                 discord.ui.ActionRow(Turn(-1), Turn(1), Inspect(characters=True), OpenCheckpoint(), ReviewOffer()), timeout=None)
 
 
 def summary(item):

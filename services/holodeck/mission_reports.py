@@ -62,7 +62,9 @@ def story_report(a, result, remaining, reward=None):
       if injured:
         hurt = path["hurt"].replace("@I was ", "@I were ") if len(injured) > 1 else path["hurt"]
         incident += " " + hurt.replace("@I", _join([crew[i] for i in injured]))
-      if rescue is not None:
+      if rescue is not None and result.get("rescue_effect"):
+        incident += f" {crew[rescue]} survived thanks to {result['rescue_effect']}."
+      elif rescue is not None:
         incident += (f" Transporter Lock beamed {crew[rescue]} straight to Sixbay." if rescue in injured
                      else f" Transporter Lock pulled {crew[rescue]} clear.")
       parts.insert(0 if m.get("incident_before_result") else 1, incident)
@@ -77,10 +79,14 @@ def story_report(a, result, remaining, reward=None):
       detail = f"{remaining[i]} remaining" if remaining[i] else "❗ Last copy lost"
       rows.append(f"💀 {who} • Killed in Action • {detail}")
     else:
-      status = "Saved by Transporter Lock" if i == rescue else "Returned"
+      source = result.get("rescue_effect", "Transporter Lock")
+      status = f"Saved by {source}" if i == rescue else "Returned"
       detail = " • Injured" if i in injured else ""
       expires = result.get("recovery", {}).get(a["crew"][i])
-      if expires:
+      hours = result.get("hours", {}).get(a["crew"][i])
+      if hours:
+        detail = (detail or " • Resting") + f" for {hours} hours"
+      elif expires:
         detail = (detail or " • Resting") + f" until <t:{expires}:f>"
       symbol = "🩼" if i in injured else "✅"
       rows.append(f"{symbol} {who} • {status}{detail}")
